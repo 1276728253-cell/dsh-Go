@@ -451,6 +451,11 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change('chunks/chunk-5ATEFZLC.js', 'p=t!==null?b(t,l):new Date',
            'p=t!==null?b(t,i?"UTC":l):new Date')
 
+    # When copying into an existing directory, strip trailing separators only
+    # for an ordinary final source component. Keep dot/root fallbacks intact.
+    change('chunks/chunk-H42OAUJL.js', 'if(f){let c=t.split("/").pop()||t;r=',
+           'if(f){let ohosName=t.replace(/\\/+$/,"").split("/").pop(),c=ohosName&&ohosName!=="."&&ohosName!==".."?ohosName:t.split("/").pop()||t;r=')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this

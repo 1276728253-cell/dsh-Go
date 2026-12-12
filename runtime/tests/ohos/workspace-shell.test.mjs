@@ -85,3 +85,43 @@ test('narrower task scope is rejected rather than expanded to the whole grant',a
  const f=await fixture(t);assert.throws(()=>authority.issue([f.descriptor],{workspaceRoot:f.mountPoint+'/sub'}),{code:'ERR_WORKSPACE_SCOPE_UNSUPPORTED'});
  assert.throws(()=>authority.issue([f.descriptor]),{code:'ERR_WORKSPACE_SCOPE_UNSUPPORTED'});assert.equal(publisher.workspaceGrant('status',f.id,1).leases,0);
 });
+
+
+test('recursive cp into an existing directory keeps one basename and preserves the source with a trailing slash', async t => {
+  const marker = Buffer.from('S82-marker\0尾\n', 'utf8');
+  assert.equal(marker.length, 15);
+  const readMarker = async filename => {
+    try { return await fsp.readFile(filename); }
+    catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+  };
+  for (const form of ['plain', 'relative-trailing', 'absolute-trailing']) {
+    const f = await fixture(t);
+    await fsp.mkdir(path.join(f.selected, 'parent/src'), { recursive: true });
+    await fsp.mkdir(path.join(f.selected, 'dest/parent'), { recursive: true });
+    await fsp.writeFile(path.join(f.selected, 'parent/src/marker'), marker);
+    const source = form === 'plain' ? 'parent/src'
+      : form === 'relative-trailing' ? 'parent/src/' : `${f.mountPoint}/parent/src/`;
+    const response = await run(f, `cp -r -v '${source}' dest`);
+    const sourceMarker = await readMarker(path.join(f.selected, 'parent/src/marker'));
+    const targetMarker = await readMarker(path.join(f.selected, 'dest/src/marker'));
+    const wrongMarker = await readMarker(path.join(f.selected, 'dest/parent/src/marker'));
+    const destination = (await fsp.readdir(path.join(f.selected, 'dest'))).sort();
+    const preservedParent = await fsp.readdir(path.join(f.selected, 'dest/parent'));
+    const leases = publisher.workspaceGrant('status', f.id, 1).leases;
+    t.diagnostic(JSON.stringify({ form, source, root: f.root, grantId: f.id,
+      failure: response.failure ?? null, result: response.result,
+      sourceMarkerHex: sourceMarker?.toString('hex') ?? null,
+      targetMarkerHex: targetMarker?.toString('hex') ?? null,
+      wrongMarkerHex: wrongMarker?.toString('hex') ?? null, destination, preservedParent, leases }));
+    assert.equal(response.failure, undefined);
+    assert.equal(response.result.exitCode, 0, JSON.stringify(response));
+    assert.equal(response.result.stderr, '');
+    assert.equal(response.result.stdout, `'${source}' -> '${f.mountPoint}/dest/src'\n`);
+    assert.deepEqual(targetMarker, marker);
+    assert.deepEqual(sourceMarker, marker);
+    assert.equal(wrongMarker, null);
+    assert.deepEqual(preservedParent, []);
+    assert.deepEqual(destination, ['parent', 'src']);
+    assert.equal(leases, 0);
+  }
+});
