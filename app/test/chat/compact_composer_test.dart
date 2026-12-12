@@ -113,6 +113,21 @@ void main() {
     expect(find.byType(FullscreenDraft), findsNothing);
   });
 
+  testWidgets('offline plus keeps attachments disabled but can still expand a local draft', (tester) async {
+    usePhoneView(tester);
+    final harness = ChatHarness(connected: false);
+    await tester.pumpWidget(testApp(const ChatScreen(), overrides: harness.overrides));
+    await pumpFrames(tester);
+    final plus = find.byType(AttachButton);
+    expect(tester.widget<AttachButton>(plus).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'offline');
+    await pumpFrames(tester);
+    await tester.longPress(plus);
+    await pumpFrames(tester);
+    expect(find.byType(FullscreenDraft), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'offline');
+  });
+
   testWidgets('fullscreen reuses the focused field through composition, rotation and Done', (tester) async {
     final input = await _open(tester, size: const Size(390, 844), keyboard: 320);
     final field = find.byType(TextField);
