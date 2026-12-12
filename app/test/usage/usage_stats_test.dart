@@ -129,10 +129,10 @@ class _RecordingLocalConnection extends DshConnection {
 class _MutableRuntime extends FakeRuntime {
   _MutableRuntime(super.initial);
 
-  void setPhase(RuntimePhase phase, {String? mode}) {
+  void setPhase(RuntimePhase phase, {String? mode, String? error}) {
     state = LocalRuntimeState(
       loaded: true,
-      status: RuntimeStatus(phase: phase, currentExecutionMode: mode),
+      status: RuntimeStatus(phase: phase, currentExecutionMode: mode, error: error),
     );
   }
 }
@@ -591,6 +591,75 @@ void main() {
     final saved = UsageLedger.decode((await stored())[UsageStatsController.daysKey] as String?);
     expect(saved.days['2026-10-28']?.counts[UsageCount.turns], 3);
   });
+
+  for (final (name, error, terminal, expected) in <(String, String?, RuntimePhase, List<int>)>[
+    (
+      'startup failure during cleanup counts once as failed',
+      'start failed: no startup token received within 180s',
+      RuntimePhase.error,
+      [1, 0, 1, 0, 0],
+    ),
+    (
+      'ordinary startup cancellation counts once as cancelled',
+      null,
+      RuntimePhase.installed,
+      [1, 0, 0, 1, 0],
+    ),
+  ]) {
+    test(name, () async {
+      now = DateTime.utc(2026, 10, 28, 9);
+      SharedPreferences.setMockInitialValues(noticed);
+      late _MutableRuntime runtime;
+      final c = ProviderContainer(
+        overrides: [
+          usageClockProvider.overrideWithValue(() => now),
+          usageHttpProvider.overrideWithValue(http),
+          usageDeviceProvider.overrideWithValue(() async => testDevice),
+          usageLanguageProvider.overrideWithValue(() => 'zh'),
+          usageResumesProvider.overrideWithValue((onResume) {
+            resume = onResume;
+            return () => resume = null;
+          }),
+          phoneChannelProvider.overrideWithValue(NoPhone()),
+          operatingSystemProvider.overrideWithValue('android'),
+          localRuntimeProvider.overrideWith(() {
+            return runtime = _MutableRuntime(
+              const LocalRuntimeState(
+                loaded: true,
+                status: RuntimeStatus(phase: RuntimePhase.installed),
+              ),
+            );
+          }),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.read(usageStatsProvider);
+      await settle();
+      expect(c.read(usageStatsProvider).collecting, isTrue);
+
+      runtime.setPhase(RuntimePhase.starting, mode: 'proot');
+      await settle();
+      runtime.setPhase(RuntimePhase.stopping, mode: 'proot', error: error);
+      await settle();
+      runtime.setPhase(terminal, mode: 'proot', error: error);
+      await settle();
+
+      now = DateTime.utc(2026, 10, 29, 9);
+      await c.comeBack();
+      final report = http.requests.singleWhere(
+        (body) => body['v'] == 4 && body['day'] == '2026-10-28',
+      );
+      final extra = report['extra']! as Map<String, Object?>;
+      expect(
+        extra.keys.where((key) => key.startsWith('runtime_')),
+        ['runtime_proot'],
+      );
+      expect(
+        (extra['runtime_proot']! as List).take(5).toList(),
+        expected,
+      );
+    });
+  }
 
   testWidgets('background pauses usage lease timer when local engine is stopped, keeps renewing while running', (
     tester,
