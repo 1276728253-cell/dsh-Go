@@ -166,7 +166,7 @@ void main() {
       expect(find.text(title), findsWidgets);
       expect(find.text(lookupL10n(language.locale!).engineSettingsReadFailed), findsOneWidget);
       expect(container.read(pluginConfigProvider).hasError, isTrue);
-      await tester.pageBack();
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
     }
     expect(tester.takeException(), isNull);
@@ -187,7 +187,7 @@ void main() {
       for (final title in titles) {
         expect(find.descendant(of: find.byType(SchemaConfigSeat), matching: find.text(title)), findsOneWidget);
       }
-      await tester.pageBack();
+      await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
     }
     expect(tester.takeException(), isNull);
