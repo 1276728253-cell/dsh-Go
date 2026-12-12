@@ -19,4 +19,7 @@ for arg in $(cat /proc/cmdline); do
 done
 case "$epoch" in ''|*[!0-9a-f]*) echo __DSH_INSTALL_FAILED__; exit 1 ;; esac
 [ ${#epoch} -eq 64 ] || exit 1
+if [ ! -e /etc/resolv.conf ] && [ ! -L /etc/resolv.conf ]; then
+ printf 'nameserver 10.0.2.3\n' > /etc/resolv.conf
+fi
 exec /usr/bin/python3 -u /usr/local/lib/dsh/guest-agent.py --epoch "$epoch"
