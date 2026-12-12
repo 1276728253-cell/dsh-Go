@@ -603,7 +603,7 @@
     "dsh-file-reference-local.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-file-reference-local/lib/index.js": {
-          "after": "b0b5207cdcb3c3820d6c0bf86ba3efeacf4020bba0b383ed903ebf2fdb4da558",
+          "after": "c4d928903a9c5b978ae30719ebb3aa033996d6c5f1853cbf4bc5a0744f58c0fa",
           "before": "432b70aa344d952124ee56012021416861afa102bb139ad1c8f1cba5b471124c"
         }
       }
