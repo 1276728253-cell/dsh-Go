@@ -303,3 +303,81 @@ test('dispose取消运行与排队任务并等待全部线程退出', async () =
   }
   assert.equal(separate.live.size, 0);
 });
+
+test('physical rmdir removes empty directories and preserves nonempty contents', async t => {
+  const directory = join(work, 'physical-removal');
+  await fs.mkdir(join(directory, 'empty'), { recursive: true });
+  await fs.mkdir(join(directory, 'blocked'));
+  const keep = Buffer.from('KEEP\0BYTES\n');
+  await fs.writeFile(join(directory, 'blocked', 'keep'), keep);
+  await fs.writeFile(join(directory, 'removable.txt'), 'ordinary file\n');
+  const exists = path => fs.lstat(path).then(() => true, error => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  const state = async () => ({
+    directoryExists: await exists(directory),
+    emptyExists: await exists(join(directory, 'empty')),
+    blockedExists: await exists(join(directory, 'blocked')),
+    keep: await fs.readFile(join(directory, 'blocked', 'keep')).then(
+      bytes => ({ bytes: bytes.length, hex: bytes.toString('hex') }),
+      error => ({ errorCode: error.code, errorMessage: error.message }),
+    ),
+    removableExists: await exists(join(directory, 'removable.txt')),
+  });
+  const beforeState = await state();
+  const observations = [];
+  for (const command of ['rmdir empty', 'rmdir blocked', 'rm removable.txt']) {
+    const result = await run(['bash', '-c', command], { cwd: directory });
+    const waitForExit = await result.handle.waitForExit();
+    observations.push({
+      command, exitCode: result.exitCode, signal: result.signal,
+      stdout: result.stdout, stderr: result.stderr, waitForExit,
+      runtimeAfterExit: { live: runtime.live.size, prepared: runtime.prepared.size },
+      state: await state(),
+    });
+  }
+  const { createFilesystem } = await import('../../ohos/process/filesystem.mjs');
+  const filesystem = createFilesystem([directory], { mode: 'workspace-write' });
+  filesystem.seal();
+  const nonrecursive = { rejected: false, closed: false };
+  try {
+    await filesystem.fs.rm(join(directory, 'blocked'), { recursive: false, force: false });
+  } catch (error) {
+    nonrecursive.rejected = true;
+    nonrecursive.error = { code: error.code, message: error.message };
+  } finally {
+    filesystem.close();
+    nonrecursive.closed = true;
+  }
+  nonrecursive.state = await state();
+  t.diagnostic(JSON.stringify({ fixtureRoot: base, directory, beforeState, observations, nonrecursive }));
+  for (const row of observations) {
+    assert.equal(row.waitForExit, true, row.command);
+    assert.deepEqual(row.runtimeAfterExit, { live: 0, prepared: 0 }, row.command);
+    assert.equal(row.signal, null, row.command);
+    assert.equal(row.state.directoryExists, true, row.command);
+    assert.equal(row.state.blockedExists, true, row.command);
+    assert.deepEqual(row.state.keep, { bytes: keep.length, hex: keep.toString('hex') }, row.command);
+  }
+  assert.equal(nonrecursive.rejected, true, 'nonrecursive removal must reject a nonempty directory');
+  assert.equal(nonrecursive.closed, true);
+  assert.equal(nonrecursive.state.directoryExists, true);
+  assert.equal(nonrecursive.state.blockedExists, true);
+  assert.deepEqual(nonrecursive.state.keep, { bytes: keep.length, hex: keep.toString('hex') });
+  const [empty, blocked, file] = observations;
+  assert.equal(empty.exitCode, 0, empty.stderr);
+  assert.equal(empty.stdout, '');
+  assert.equal(empty.stderr, '');
+  assert.equal(empty.state.emptyExists, false);
+  assert.equal(blocked.exitCode, 1);
+  assert.equal(blocked.stdout, '');
+  assert.match(blocked.stderr, /Directory not empty/);
+  assert.equal(blocked.state.emptyExists, false);
+  assert.equal(blocked.state.removableExists, true);
+  assert.equal(file.exitCode, 0, file.stderr);
+  assert.equal(file.stdout, '');
+  assert.equal(file.stderr, '');
+  assert.equal(file.state.emptyExists, false);
+  assert.equal(file.state.removableExists, false);
+});

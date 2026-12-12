@@ -68,6 +68,12 @@ def rewrite(inputs):
     # buffered output must preserve a longer tail written by another open.
     # This is not a path-equality merge and does not change persistent FDs.
     change(index, 'A.append?await e.fs.appendFile(A.path,P,N):await e.fs.writeFile(A.path,P,N)', 'A.append?await e.fs.appendFile(A.path,P,N):await e.fs.writeFile(A.path,P,{encoding:N,ohosOverwriteAtStart:true})')
+    # Node rm rejects directories without recursion. Use a nonrecursive
+    # directory operation so children added after inspection still stop removal.
+    change(index,
+           'await O.promises.rm(s,{recursive:n?.recursive??!1,force:n?.force??!1})',
+           'i.isDirectory()&&!n?.recursive?await O.promises.rmdir(s):await O.promises.rm(s,{recursive:n?.recursive??!1,force:n?.force??!1})')
+
     # Keep the fixed ReadWriteFs mutation queue, canonical-path validation,
     # special-file refusal and copy-on-write policy. Empty append isolates a
     # multiply-linked inode using the existing bounded copy implementation;
