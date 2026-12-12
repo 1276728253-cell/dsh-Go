@@ -295,11 +295,17 @@ class UsageStatsController extends Notifier<UsageStatsState> {
         // Listening with no native side reports an error: only once it answered.
         if (disposed || !first.ready) return;
         var last = first.task;
-        (String, int)? owner;
+        (int, String)? owner;
         void Function(UsageOutcome, {UsageOperation? actual})? task;
         sub = channel.statusChanges.listen((s) {
           final next = s.task;
-          if (owner != null && owner == (next.endedRunId, next.endedGeneration)) {
+          // Ending a native scope advances its generation; match its current receipt.
+          if (owner != null &&
+              owner == (next.id, next.runId) &&
+              !next.active &&
+              next.endedRunId == next.runId &&
+              next.endedGeneration != null &&
+              next.endedGeneration == next.generation) {
             task?.call(switch (next) {
               PhoneTaskStatus(cleanupFailed: true) => UsageOutcome.failed,
               PhoneTaskStatus(stopped: true) => UsageOutcome.cancelled,
@@ -311,10 +317,10 @@ class UsageStatsController extends Notifier<UsageStatsState> {
           }
           if (phoneTaskStarted(last, next)) {
             count(UsageCount.phone);
-            if ((next.runId, next.generation) case (final run?, final generation?)) {
+            if ((next.id, next.runId) case (final id?, final run?) when id > 0 && next.generation != null) {
               task?.call(UsageOutcome.unknown);
               task = beginOperation(UsageOperation.phoneTask);
-              owner = (run, generation);
+              owner = (id, run);
             }
           }
           last = next;
