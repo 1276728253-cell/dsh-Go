@@ -303,3 +303,88 @@ test('dispose取消运行与排队任务并等待全部线程退出', async () =
   }
   assert.equal(separate.live.size, 0);
 });
+
+test('gzip list preserves Unicode filenames while binary output stays exact', async t => {
+  const { createHash } = await import('node:crypto');
+  const directory = join(work, 'gzip-list');
+  await fs.mkdir(directory);
+  const payload = Buffer.concat([
+    Buffer.from([0, 1, 127, 128, 255]),
+    Buffer.from('中文🙂\n'),
+    Buffer.from([0, 254, 65]),
+  ]);
+  await fs.writeFile(join(directory, 'payload.bin'), payload);
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+  const snapshot = async name => {
+    try {
+      const bytes = await fs.readFile(join(directory, name));
+      return { exists: true, bytes: bytes.length, hex: bytes.toString('hex'), sha256: hash(bytes) };
+    } catch (error) {
+      return { exists: false, errorCode: error.code, errorMessage: error.message };
+    }
+  };
+  const commands = [
+    "gzip -c payload.bin > '中文🙂.gz'",
+    "gzip -l '中文🙂.gz'",
+    "gunzip -l '中文🙂.gz'",
+    "zcat -l '中文🙂.gz'",
+    "gunzip -c '中文🙂.gz' > gunzip.bin",
+    "zcat '中文🙂.gz' > zcat.bin",
+  ];
+  const observations = [];
+  for (const command of commands) {
+    const result = await run(['bash', '-c', command], { cwd: directory });
+    const waitForExit = await result.handle.waitForExit();
+    const stdout = result.handle.collected.stdout.snapshot();
+    const stderr = result.handle.collected.stderr.snapshot();
+    observations.push({
+      command, exitCode: result.exitCode, signal: result.signal,
+      stdout: result.stdout, stderr: result.stderr,
+      stdoutHex: stdout.bytes.toString('hex'), stderrHex: stderr.bytes.toString('hex'),
+      stdoutTotalBytes: stdout.totalBytes, stderrTotalBytes: stderr.totalBytes,
+      waitForExit, runtimeAfterExit: { live: runtime.live.size, prepared: runtime.prepared.size },
+      files: {
+        input: await snapshot('payload.bin'), archive: await snapshot('中文🙂.gz'),
+        gunzip: await snapshot('gunzip.bin'), zcat: await snapshot('zcat.bin'),
+      },
+    });
+  }
+  t.diagnostic(JSON.stringify({
+    fixtureRoot: base, directory,
+    input: { bytes: payload.length, hex: payload.toString('hex'), sha256: hash(payload) },
+    observations,
+  }));
+
+  // Check the binary routes before the list-text assertions.
+  for (const row of observations) {
+    assert.equal(row.waitForExit, true, row.command);
+    assert.deepEqual(row.runtimeAfterExit, { live: 0, prepared: 0 }, row.command);
+    assert.equal(row.signal, null, row.command);
+    assert.equal(row.files.input.hex, payload.toString('hex'), row.command);
+  }
+  for (const row of [observations[0], observations[4], observations[5]]) {
+    assert.equal(row.exitCode, 0, `${row.command}: ${row.stderr}`);
+    assert.equal(row.stdoutHex, '', row.command);
+    assert.equal(row.stderrHex, '', row.command);
+  }
+  assert.equal(observations[0].files.archive.exists, true, 'compression must create the archive');
+  const compressed = Buffer.from(observations[0].files.archive.hex, 'hex');
+  assert(compressed.length > 18);
+  assert.deepEqual([...compressed.subarray(0, 3)], [0x1f, 0x8b, 8]);
+  assert.equal(compressed[3] & 8, 0, 'the fixture archive must not embed an original filename');
+  for (const row of observations) {
+    assert.equal(row.files.archive.hex, compressed.toString('hex'), row.command);
+  }
+  assert.equal(observations[4].files.gunzip.hex, payload.toString('hex'));
+  assert.equal(observations[5].files.gunzip.hex, payload.toString('hex'));
+  assert.equal(observations[5].files.zcat.hex, payload.toString('hex'));
+
+  const name = '中文🙂\n', nameBytes = Buffer.from(name);
+  for (const row of observations.slice(1, 4)) {
+    assert.equal(row.exitCode, 0, `${row.command}: ${row.stderr}`);
+    assert.equal(row.stderrHex, '', row.command);
+    const bytes = Buffer.from(row.stdoutHex, 'hex');
+    assert.deepEqual(bytes.subarray(-nameBytes.length), nameBytes, row.command);
+    assert.equal(row.stdout.endsWith(name), true, row.command);
+  }
+});

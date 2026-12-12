@@ -451,6 +451,12 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change('chunks/chunk-5ATEFZLC.js', 'p=t!==null?b(t,l):new Date',
            'p=t!==null?b(t,i?"UTC":l):new Date')
 
+    # The shared gzip wrappers advertise binary stdout. Encode list text once
+    # before it enters that carrier so filenames keep their UTF-8 bytes.
+    change('chunks/chunk-MHZF23KB.js',
+           'return{stdout:h,stderr:l,exitCode:d}}if(n.test)',
+           'return{stdout:b(h),stderr:l,exitCode:d}}if(n.test)')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
