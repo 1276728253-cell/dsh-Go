@@ -263,8 +263,12 @@
     "dsh-agent-preset-registry.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-agent-preset-registry/lib/index.js": {
-          "after": "edb87d87e2532b0bc2ed8b35e2d5a32a14854409ab08600d94a7b9c86e7cd6fe",
-          "before": "32973f2c22646c67ed66d1081f08f2915a75408a197b2159eec0994637590bdd"
+          "before": "32973f2c22646c67ed66d1081f08f2915a75408a197b2159eec0994637590bdd",
+          "after": "c5fb6a865c0a8b771f171b7484846cda733b9171c0a0cb112f821e7cc99374fb"
+        },
+        "node_modules/@deepseek-ai/dsh-agent-preset-registry/src/index.ts": {
+          "before": "ec7fe68ac296c19be8d3f65135a7840dabaee6c3adee1198368f8ebf407e2687",
+          "after": "ae3677864a34352cdfc6a8a34b5b6fa54a6ab7788278292d053187a6b2e591b6"
         }
       }
     },
