@@ -42,7 +42,6 @@ internal class CompanionFloatView(
     private var seenBounds = false
     private var state = PetPack.IDLE
     private var reduced = false
-    private var webPaused = false
     private val freezing = CompanionFloatFreeze()
     private val timeout = Runnable { fail("companion_start_timeout") }
 
@@ -155,20 +154,8 @@ internal class CompanionFloatView(
     }
 
     private fun freezeCommand(type: String?) {
-        if (type == null || closed) return
-        if (type == "thaw") {
-            if (webPaused) {
-                webPaused = false
-                if (!rendererGone) runCatching { view.onResume() }
-            }
-            command(JSONObject().put("type", type))
-        } else if (type == "freeze") {
-            command(JSONObject().put("type", type))
-            if (!webPaused) {
-                webPaused = true
-                if (!rendererGone) runCatching { view.onPause() }
-            }
-        }
+        // A paused WebView hides its page and releases the float; dimming only stops stage animation.
+        if (type != null) command(JSONObject().put("type", type))
     }
 
     private fun command(value: JSONObject) {
