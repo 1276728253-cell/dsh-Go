@@ -51,6 +51,8 @@ class _QuestionCardState extends State<QuestionCard> {
     final draft = PageStorage.maybeOf(context)?.readState(context, identifier: _draftId);
     if (draft case (List<Set<int>> picked, List<String> texts, List<bool> open)) {
       for (var i = 0; i < _picked.length; i++) {
+        // 带补充条件的旧草稿不能去掉文字后直接当成授权选择。
+        if (_isScheduleAuthorization(i) && open[i] && texts[i].trim().isNotEmpty) continue;
         _picked[i].addAll(picked[i]);
         _custom[i].text = texts[i];
         _customOpen[i] = open[i];
@@ -76,9 +78,15 @@ class _QuestionCardState extends State<QuestionCard> {
     super.dispose();
   }
 
-  // 用户主动收起的自填内容只留作草稿,不参与校验和提交。
+  bool _isScheduleAuthorization(int i) =>
+      widget.request.raw['purpose'] == 'schedule-authorization' &&
+      widget.request.questions[i].id.startsWith('dsh-go-schedule-authorization-');
+
+  // 计划授权只接受明确选择;即使草稿里有自填内容,也不能让它启用提交或随选择发出。
+  bool _customActive(int i) => _customOpen[i] && !_isScheduleAuthorization(i);
+
   String? _customAnswer(int i) {
-    if (!_customOpen[i]) return null;
+    if (!_customActive(i)) return null;
     final text = _custom[i].text.trim();
     return text.isEmpty ? null : text;
   }
@@ -175,13 +183,11 @@ class _QuestionCardState extends State<QuestionCard> {
                 if (i > 0) const SizedBox(height: 24),
                 _QuestionBlock(
                   question: questions[i],
-                  scheduleAuthorization:
-                      widget.request.raw['purpose'] == 'schedule-authorization' &&
-                      questions[i].id.startsWith('dsh-go-schedule-authorization-'),
+                  scheduleAuthorization: _isScheduleAuthorization(i),
                   index: questions.length > 1 ? i + 1 : null,
                   picked: _picked[i],
                   controller: _custom[i],
-                  customOpen: _customOpen[i],
+                  customOpen: _customActive(i),
                   enabled: !_sending,
                   onToggle: (option) => _toggle(i, option, questions[i].multiSelect),
                   onToggleCustom: () {
@@ -298,7 +304,7 @@ class _QuestionBlock extends StatelessWidget {
             enabled: enabled,
             onTap: () => onToggle(i),
           ),
-        if (question.options.isNotEmpty)
+        if (!scheduleAuthorization && question.options.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Align(
