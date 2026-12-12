@@ -21,6 +21,7 @@
     "lib/client.js",
     "lib/companion/*.js",
     "lib/native/*.js",
+    "lib/exec-hosts/*.js",
     "cordis.patch.yml",
     "PRESET-NOTICE.txt",
     "PDF-DEPENDENCY.md",
