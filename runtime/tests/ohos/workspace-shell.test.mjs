@@ -85,3 +85,58 @@ test('narrower task scope is rejected rather than expanded to the whole grant',a
  const f=await fixture(t);assert.throws(()=>authority.issue([f.descriptor],{workspaceRoot:f.mountPoint+'/sub'}),{code:'ERR_WORKSPACE_SCOPE_UNSUPPORTED'});
  assert.throws(()=>authority.issue([f.descriptor]),{code:'ERR_WORKSPACE_SCOPE_UNSUPPORTED'});assert.equal(publisher.workspaceGrant('status',f.id,1).leases,0);
 });
+
+
+test('rmdir parents reports a nonempty parent and continues later operands', async t => {
+ const f = await fixture(t);
+ const keep = Buffer.from('KEEP\0BYTES\n');
+ for (const name of ['empty/leaf', 'blocked/leaf', 'next/leaf']) {
+  await fsp.mkdir(path.join(f.selected, name), { recursive: true });
+ }
+ await fsp.writeFile(path.join(f.selected, 'blocked/keep'), keep);
+ const observe = async () => ({
+  selectedExists: fs.existsSync(f.selected),
+  emptyExists: fs.existsSync(path.join(f.selected, 'empty')),
+  emptyLeafExists: fs.existsSync(path.join(f.selected, 'empty/leaf')),
+  blockedExists: fs.existsSync(path.join(f.selected, 'blocked')),
+  blockedLeafExists: fs.existsSync(path.join(f.selected, 'blocked/leaf')),
+  nextExists: fs.existsSync(path.join(f.selected, 'next')),
+  nextLeafExists: fs.existsSync(path.join(f.selected, 'next/leaf')),
+  markerHex: (await fsp.readFile(path.join(f.selected, 'marker'))).toString('hex'),
+  keepHex: (await fsp.readFile(path.join(f.selected, 'blocked/keep'))).toString('hex'),
+  grant: publisher.workspaceGrant('status', f.id, 1),
+ });
+ const first = { command: 'rmdir -p empty/leaf' };
+ first.response = await run(f, first.command);
+ first.state = await observe();
+ const second = { command: 'rmdir -pv blocked/leaf next/leaf' };
+ second.response = await run(f, second.command);
+ second.state = await observe();
+ // Record both operations and completed filesystem effects before asserting
+ // the failed parent's result, including the later operand's successful work.
+ t.diagnostic(JSON.stringify({ fixtureRoot: f.root, observations: [first, second] }));
+ for (const entry of [first, second]) {
+  assert.equal(entry.response.failure, undefined, JSON.stringify(entry));
+  assert.equal(entry.state.selectedExists, true, JSON.stringify(entry));
+  assert.equal(entry.state.markerHex, Buffer.from('MARKER').toString('hex'), JSON.stringify(entry));
+  assert.equal(entry.state.keepHex, keep.toString('hex'), JSON.stringify(entry));
+  assert.equal(entry.state.grant.leases, 0, JSON.stringify(entry));
+ }
+ assert.equal(first.response.result.exitCode, 0, JSON.stringify(first));
+ assert.equal(first.response.result.stdout, '', JSON.stringify(first));
+ assert.equal(first.response.result.stderr, '', JSON.stringify(first));
+ assert.equal(first.state.emptyExists, false, JSON.stringify(first));
+ assert.equal(first.state.emptyLeafExists, false, JSON.stringify(first));
+ assert.equal(first.state.blockedLeafExists, true, JSON.stringify(first));
+ assert.equal(first.state.nextLeafExists, true, JSON.stringify(first));
+ assert.equal(second.state.emptyExists, false, JSON.stringify(second));
+ assert.equal(second.state.blockedExists, true, JSON.stringify(second));
+ assert.equal(second.state.blockedLeafExists, false, JSON.stringify(second));
+ assert.equal(second.state.nextExists, false, JSON.stringify(second));
+ assert.equal(second.state.nextLeafExists, false, JSON.stringify(second));
+ assert.equal(second.response.result.stdout,
+  "rmdir: removing directory, 'blocked/leaf'\nrmdir: removing directory, 'next/leaf'\nrmdir: removing directory, 'next'\n", JSON.stringify(second));
+ assert.equal(second.response.result.exitCode, 1, JSON.stringify(second));
+ assert.equal(second.response.result.stderr,
+  "rmdir: failed to remove 'blocked': Directory not empty\n", JSON.stringify(second));
+});
