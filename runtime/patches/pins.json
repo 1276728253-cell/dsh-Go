@@ -767,7 +767,7 @@
     "dsh-mcp-client.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-mcp-client/lib/index.js": {
-          "after": "ae4658f99ebadbd0f54005c82792f04979c236aec0a1a355d7e24dd0da3d28a6",
+          "after": "dc870cd10804a5d300acd462f3cb1a8b8372e9e306c2d6a7d3586af4aa68a94b",
           "before": "2b75e7f32dd32674cc634eaadd62d51a2686c38eafc5cf9504089472cb39cd5b"
         },
         "node_modules/@deepseek-ai/dsh-mcp-client/lib/phone-runs.js": {
@@ -795,7 +795,7 @@
           "before": "3c93df7524b3f23bc99f38e8f79832175b21d3ca140de5814f4dcec2fc8a51d8"
         },
         "node_modules/@deepseek-ai/dsh-mcp-client/lib/types/tools.js": {
-          "after": "b67f9ab67a7f6414c05f8a0d9e38942079d43efc5e5ffc9972be5e2dc16950ff",
+          "after": "f3f206497597def0d89fb996826ad7037668afd6085c31aada2362156ddac8b2",
           "before": "394af8f388b6300a06646ff754d0c8c62bc89b54cf83081402c520533064a051"
         }
       }
