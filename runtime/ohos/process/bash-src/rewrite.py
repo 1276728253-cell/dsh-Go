@@ -451,6 +451,17 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change('chunks/chunk-5ATEFZLC.js', 'p=t!==null?b(t,l):new Date',
            'p=t!==null?b(t,i?"UTC":l):new Date')
 
+    # A literal '-' uses the existing batch stdin byte carrier. Only ordinary
+    # files add input accounting; metadata headers still need UTF-8 encoding.
+    head_tail = 'chunks/chunk-CGI6V2HW.js'
+    change(head_tail, 'let p=e.fs.resolvePath(e.cwd,c);if((await e.fs.stat(p)).size>',
+           'let p=c==="-"?null:e.fs.resolvePath(e.cwd,c);if(p!==null&&(await e.fs.stat(p)).size>')
+    change(head_tail, 'let d=await b(e.fs,p);', 'let d=p===null?e.stdin:await b(e.fs,p);')
+    change(head_tail, 'g+=d.length,e.executionScope?.consumeInput(d.length,i),B&&',
+           'g+=d.length,p!==null&&e.executionScope?.consumeInput(d.length,i),B&&')
+    change(head_tail, 'o.append(I(`==> ${c} <==\n`))',
+           'o.append(I(`==> ${p===null?"standard input":c} <==\n`))')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
