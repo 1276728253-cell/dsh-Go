@@ -108,17 +108,7 @@ class MentionTextController extends TextEditingController {
       }
     }
     final text = widened ? prev.text.replaceRange(start, end, inserted) : next.text;
-    final delta = inserted.length - (end - start);
-    final added =
-        _incoming ??
-        (inserted.length > 1 && !next.composing.isValid && inserted.contains('@')
-            ? parseDraftMentions(text, start, start + inserted.length)
-            : const <MentionToken>[]);
-    _tokens = [
-      for (final t in _tokens)
-        if (t.end <= start) t else if (t.start >= end) t.shifted(delta),
-      ...added,
-    ]..sort((a, b) => a.start.compareTo(b.start));
+    _replaceTokens(text, start, end, inserted, composing: next.composing.isValid);
     if (_provisional.isValid && (_provisional.end > text.length || _provisional.end > start)) {
       _provisional = TextRange.empty;
     }
@@ -129,6 +119,32 @@ class MentionTextController extends TextEditingController {
       selection: _snap(prev.selection, selection),
       composing: widened ? TextRange.empty : next.composing,
     );
+  }
+
+  // A shared suffix can fool _diff into seeing a one-character deletion
+  // inside a chip. Dictation knows the entire replacement in the original
+  // draft; on cancel restore even picked tokens that cannot be parsed.
+  void setDictationValue(TextEditingValue next, List<MentionToken> original, {(int, int, String)? replacement}) {
+    _tokens = original;
+    if (replacement != null) {
+      final (start, end, inserted) = replacement;
+      _replaceTokens(next.text, start, end, inserted);
+    }
+    super.value = next;
+  }
+
+  void _replaceTokens(String text, int start, int end, String inserted, {bool composing = false}) {
+    final delta = inserted.length - (end - start);
+    final added =
+        _incoming ??
+        (inserted.length > 1 && !composing && inserted.contains('@')
+            ? parseDraftMentions(text, start, start + inserted.length)
+            : const <MentionToken>[]);
+    _tokens = [
+      for (final t in _tokens)
+        if (t.end <= start) t else if (t.start >= end) t.shifted(delta),
+      ...added,
+    ]..sort((a, b) => a.start.compareTo(b.start));
   }
 
   /// The edit from [a] to [b] as `[start, end)` of [a] replaced by a string,

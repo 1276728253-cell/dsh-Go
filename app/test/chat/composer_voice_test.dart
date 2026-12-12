@@ -242,6 +242,47 @@ void main() {
     expect(rig.sent, 0);
   });
 
+  testWidgets('dictating a chip label keeps the words; cancel restores the chip and selection', (tester) async {
+    final rig = _Rig();
+    const draft = TextEditingValue(
+      text: '@README.md tail',
+      selection: TextSelection(baseOffset: 10, extentOffset: 0),
+    );
+    rig.input.value = draft;
+    await rig.pump(tester);
+    await rig.voice.start();
+    rig.bridge.emit(const VoicePartial('README.md'));
+    await tester.pump();
+    expect(rig.input.text, 'README.md tail');
+    expect(rig.input.tokens, isEmpty);
+    expect(rig.input.provisional, const TextRange(start: 0, end: 9));
+
+    await rig.voice.cancel();
+    expect(rig.input.value, draft);
+    expect(rig.input.tokens.single.label, 'README.md');
+    expect(rig.input.provisional, TextRange.empty);
+
+    // The same text delta from a forward delete must still remove the whole chip.
+    rig.input.selection = const TextSelection.collapsed(offset: 0);
+    rig.input.value = const TextEditingValue(text: 'README.md tail', selection: TextSelection.collapsed(offset: 0));
+    expect(rig.input.text, ' tail');
+  });
+
+  testWidgets('a final transcript replaces the selected chip without reparsing its neighbours', (tester) async {
+    final rig = _Rig();
+    rig.input.text = '@README.md ';
+    rig.input.insertMention('@LICENSE', start: 11, end: 11);
+    rig.input.selection = const TextSelection(baseOffset: 0, extentOffset: 10);
+    await rig.pump(tester);
+    await rig.voice.start();
+    rig.bridge.emit(const VoiceFinal('README.md'));
+    await _settle(tester);
+    expect(rig.input.text, 'README.md @LICENSE ');
+    expect(rig.input.selection, const TextSelection.collapsed(offset: 9));
+    final token = rig.input.tokens.single;
+    expect((token.start, token.end, token.label), (10, 18, 'LICENSE'));
+  });
+
   testWidgets('no recognizer and no engine: no mic', (tester) async {
     final rig = _Rig(bridge: FakeVoiceBridge(caps: VoiceCapabilities.none));
     await rig.pump(tester);

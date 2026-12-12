@@ -20,6 +20,7 @@ import '../../../l10n/l10n.dart';
 import '../../../speech/voice_cloud.dart';
 import '../../../state/voice_settings.dart';
 import '../../speech/speech_ui.dart';
+import '../mention/mention_syntax.dart';
 import '../mention/mention_text_controller.dart';
 import 'voice_bridge.dart';
 
@@ -178,6 +179,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   Timer? _finalTimeout;
 
   TextEditingValue? _base;
+  List<MentionToken> _baseTokens = const [];
   // The last text owned by this dictation; external edits keep their draft.
   String? _draftText;
   int _anchorStart = 0;
@@ -346,12 +348,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       }
       if (!_current(operation)) return;
       if (cloud != null) {
-        final value = input.value;
-        _base = value;
-        _draftText = value.text;
-        _anchorStart = value.selection.isValid ? value.selection.start : value.text.length;
-        _anchorEnd = value.selection.isValid ? value.selection.end : value.text.length;
-        _heard = '';
+        _captureDraft();
         await _startCloud(operation, cloud);
         return;
       }
@@ -386,12 +383,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       );
       return;
     }
-    final value = input.value;
-    _base = value;
-    _draftText = value.text;
-    _anchorStart = value.selection.isValid ? value.selection.start : value.text.length;
-    _anchorEnd = value.selection.isValid ? value.selection.end : value.text.length;
-    _heard = '';
+    _captureDraft();
     if (system && _runMode == VoiceMode.auto && _caps.recorder && _modelReady()) {
       // The voice model first: phone services on Chinese ROMs report
       // themselves available and then fail. The engine has the last word; a
@@ -669,13 +661,36 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
+  void _captureDraft() {
+    final controller = input;
+    final value = controller.value;
+    _base = value;
+    _baseTokens = controller is MentionTextController ? controller.tokens : const [];
+    _draftText = value.text;
+    _anchorStart = value.selection.isValid ? value.selection.start : value.text.length;
+    _anchorEnd = value.selection.isValid ? value.selection.end : value.text.length;
+    _heard = '';
+  }
+
+  void _writeDraft(TextEditingValue next, {String? inserted}) {
+    final controller = input;
+    _draftText = next.text;
+    if (controller is MentionTextController) {
+      controller.provisional = TextRange.empty;
+      controller.setDictationValue(
+        next,
+        _baseTokens,
+        replacement: inserted == null || next.text == _base?.text ? null : (_anchorStart, _anchorEnd, inserted),
+      );
+    } else {
+      controller.value = next;
+    }
+  }
+
   void _restoreDraft() {
     final base = _base;
     if (base == null || input.text != _draftText) return;
-    final mentions = input;
-    if (mentions is MentionTextController) mentions.provisional = TextRange.empty;
-    _draftText = base.text;
-    input.value = base;
+    _writeDraft(base);
   }
 
   bool get cancelling => _cancelling != null;
@@ -765,16 +780,12 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     final trail = spoken.isNotEmpty && _needsSpace(spoken, after) ? ' ' : '';
     final inserted = '$lead$spoken$trail';
     final caret = _anchorStart + inserted.length;
-    final mentions = input;
-    if (mentions is MentionTextController) {
-      mentions.provisional = TextRange.empty;
-    }
-    final nextText = '$before$inserted$after';
-    _draftText = nextText;
-    input.value = TextEditingValue(
-      text: nextText,
+    final next = TextEditingValue(
+      text: '$before$inserted$after',
       selection: TextSelection.collapsed(offset: caret - trail.length),
     );
+    _writeDraft(next, inserted: inserted);
+    final mentions = input;
     if (mentions is MentionTextController && provisional && spoken.isNotEmpty) {
       mentions.provisional = TextRange(
         start: _anchorStart + lead.length,
@@ -816,6 +827,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
       mentions.provisional = TextRange.empty;
     }
     _base = null;
+    _baseTokens = const [];
     _draftText = null;
     _engine = null;
     level.value = 0;
