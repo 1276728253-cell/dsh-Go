@@ -1,3 +1,4 @@
+# Retain the writer rollback boundary through failed cleanup: rc.1 retries uncertain bytes and duplicates seqs; jsonl-rollback-retry.test.mjs checks later acknowledgements against cold reads.
 # Bound decoder allocation, reuse frozen events and identical cold reads; upstream still duplicates these costs (jsonl-* tests).
 # Isolate unreadable listing entries while strict open/stat still reject; retain retry after a failed root scan (session-artifact-isolation, jsonl-root-check-retry).
 # Retain hard-link-denied publication under writer leases; upstream still propagates EPERM/EACCES (session-deletion-migration-stage).
@@ -568,3 +569,57 @@
  	}
  	async exists(path) {
  		try {
+--- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
+@@ -252,10 +252,10 @@
+ 			this.state.tornTruncateTo = void 0;
+ 		}
+ 		if (this.state.recoveredTail !== void 0) {
+-			if (this.state.recoveredTail.length > 0) await this.storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount);
++			if (this.state.recoveredTail.length > 0) await this.storage.persistBatch(this.header, this.state.recoveredTail, this.state.materialized, this.state.inheritedEventCount, this.state);
+ 			this.state.recoveredTail = void 0;
+ 		}
+-		await this.storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount);
++		await this.storage.persistBatch(this.header, batch, this.state.materialized, this.state.inheritedEventCount, this.state);
+ 		this.state.materialized = true;
+ 		this.state.cursor += batch.length;
+ 		this.state.primed = void 0;
+@@ -3051,10 +3051,10 @@
+ 	* @param isMaterialized - whether the session already has a durable artifact.
+ 	* @param inheritedEventCount - the exact fork-inherited prefix length written into a materializing header line.
+ 	*/
+-	async persistBatch(header, events, isMaterialized, inheritedEventCount) {
++	async persistBatch(header, events, isMaterialized, inheritedEventCount, recovery) {
+ 		this.coldLogMemo.delete(header.id);
+ 		await this.ensureRootEncoding();
+-		if (isMaterialized) await this.appendLines(header, events);
++		if (isMaterialized) await this.appendLines(header, events, recovery);
+ 		else {
+ 			await this.materialize(header, inheritedEventCount, events);
+ 			this.tracker.materialized(header.id);
+@@ -3521,7 +3521,7 @@
+ 	* previous size before rethrowing because the unchanged cursor will retry the
+ 	* batch; leaving partial bytes would create duplicate sequence numbers.
+ 	*/
+-	async appendLines(meta, events) {
++	async appendLines(meta, events, recovery) {
+ 		const content = await this.encodeEventBatch(events);
+ 		const path = logPath(this.root, meta.cwd, meta.id, this.compression);
+ 		const handle = await open(path, "a");
+@@ -3533,6 +3533,8 @@
+ 		};
+ 		try {
+ 			const { size: before } = await handle.stat();
++			// Retain this writer's boundary if append or its rollback cannot finish.
++			if (recovery !== void 0) recovery.tornTruncateTo = before;
+ 			try {
+ 				await handle.writeFile(content);
+ 				await handle.sync();
+@@ -3548,6 +3550,7 @@
+ 		} finally {
+ 			await closeAppendHandle();
+ 		}
++		if (recovery !== void 0) recovery.tornTruncateTo = void 0;
+ 	}
+ 	async rollbackAppend(path, size) {
+ 		const handle = await open(path, "r+");
