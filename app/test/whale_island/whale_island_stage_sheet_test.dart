@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:dsh_app/feel/feel.dart';
 import 'package:dsh_app/l10n/l10n.dart';
