@@ -1,4 +1,4 @@
-import type { ContributionsIssue, ContributionsPlugin } from './index.js'
+import type { ContributionsIssue, ContributionsLimits, ContributionsPlugin } from './index.js'
 
 export type Budget = 'toolCard' | 'panel' | 'strip'
 
@@ -31,6 +31,11 @@ export interface ViewCheck {
 export function checkView(view: unknown, options?: { budget?: Budget; data?: unknown; lang?: 'zh' | 'en' }): ViewCheck
 
 export const BUDGETS: Readonly<Record<Budget, { name: Budget; bytes: number; nodes: number; depth: number; children: number; text: number }>>
+
+export const LIMITS: Readonly<Omit<Required<ContributionsLimits>, 'perPlugin' | 'textChars'>> & {
+  readonly perPlugin: Readonly<Required<NonNullable<ContributionsLimits['perPlugin']>>>
+  readonly textChars: Readonly<Required<NonNullable<ContributionsLimits['textChars']>>>
+}
 
 /** The bridge's reading of a package.json `dshGo`, in zh-CN and en-US, plus app-side icon checks. Null without dshGo. */
 export function checkManifest(pkgJson: Record<string, unknown>, options?: {
@@ -70,7 +75,10 @@ export function exitCode(report: unknown): 0 | 1 | 2 | 3
 /** Human-readable lines, like the CLI prints. */
 export function formatReport(report: unknown, lang?: 'zh' | 'en'): string
 /** The CLI. */
-export function main(argv: string[]): Promise<number>
+export function main(argv: string[], io?: {
+  stdin: string | URL | Uint8Array | number
+  stdout: { write(text: string): void }
+}): Promise<number>
 
 export class SchemaSet {
   constructor(schemas?: Record<string, object>)
