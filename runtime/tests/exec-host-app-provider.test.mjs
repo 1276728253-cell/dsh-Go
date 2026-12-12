@@ -118,7 +118,7 @@ integration('raw command and binary streams survive a delayed App open; collecti
   remote.stdout.write(bytes);
   remote.stderr.write(Buffer.from('xx汉字'));
   remote.finish({ exitCode: null, signal: 'TERM' });
-  assert.deepEqual(await handle.done, { exitCode: null, signal: 'TERM' });
+  assert.deepEqual(await handle.done, { exitCode: null, signal: 'SIGTERM' });
   assert.deepEqual(Buffer.concat(await received), bytes);
   assert.deepEqual(Buffer.concat(remote.input), bytes);
   assert.equal(remote.eof, true);
@@ -130,6 +130,22 @@ integration('raw command and binary streams survive a delayed App open; collecti
     text: source.subarray(-5).toString(), nextOffset: source.length, lossy: true,
   });
   assert.equal(await handle.waitForExit(), true);
+});
+
+integration('SSH exit signals preserve Node names and leave unsupported signal exits unknown', async t => {
+  let remote;
+  const f = await fixture(t, { open: async () => remote, status() {} });
+  const runtime = await f.adapter();
+  for (const [source, expected] of [['SIGTERM', 'SIGTERM'], ['HUP', 'SIGHUP'], ['INT', 'SIGINT'],
+    ['KILL', 'SIGKILL'], ['custom@example.invalid', null], ['SIGCUSTOM', null], [null, null]]) {
+    remote = controlledChannel();
+    const handle = runtime.spawn(spec('synthetic-signal', {
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 16 }, stderr: { maxBytes: 16 } },
+    }));
+    remote.finish({ exitCode: null, signal: source });
+    assert.deepEqual(await handle.done, { exitCode: null, signal: expected }, String(source));
+    assert.equal(await handle.waitForExit(), true);
+  }
 });
 
 integration('incremental collected output holds an incomplete UTF-8 suffix until the next chunk', async t => {

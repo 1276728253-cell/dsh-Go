@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { constants } from 'node:os';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { execHostError } from './channel.js';
@@ -204,7 +205,12 @@ export function createAppSshSubprocessPlugin(SubprocessRuntime, { host, broker, 
         if (input === 'ignore') value.stdin.end();
         const outcome = await value.done;
         await drained;
-        return outcome;
+        // SSH omits SIG; the official subprocess contract uses Node names.
+        // Extension signals cannot be represented by that public contract.
+        const signal = outcome.signal === null ? null
+          : outcome.signal.startsWith('SIG') ? outcome.signal : `SIG${outcome.signal}`;
+        return { exitCode: outcome.exitCode,
+          signal: signal !== null && Object.hasOwn(constants.signals, signal) ? signal : null };
       }).catch(error => {
         const clean = safe(error);
         closeChannel();
