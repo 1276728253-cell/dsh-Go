@@ -185,6 +185,14 @@ export function createLookup({ resolvConf, hostsFile, Resolver = dns.Resolver, w
         if (useTtlOption) resolver[method](asciiName, { ttl: true }, onReply);
         else resolver[method](asciiName, onReply);
       });
+      const cacheResponse = (cacheKey, response) => {
+        if (answerCache && current === snapshot && !response.error && response.answers.length && response.ttlMs > 0) {
+          cachePut(cacheKey, {
+            answers: response.answers.map(({ address, family }) => ({ address, family })),
+            expiresAt: Date.now() + response.ttlMs,
+          });
+        }
+      };
       const now = answerCache ? Date.now() : 0;
       const responses = await Promise.all(families.map(async (value) => {
         const cacheKey = answerCache ? `${value}:${normalized}` : '';
@@ -198,12 +206,7 @@ export function createLookup({ resolvConf, hostsFile, Resolver = dns.Resolver, w
           }
         }
         const response = await query(value, snapshot.resolvers[value]);
-        if (answerCache && current === snapshot && !response.error && response.answers.length && response.ttlMs > 0) {
-          cachePut(cacheKey, {
-            answers: response.answers.map(({ address, family }) => ({ address, family })),
-            expiresAt: Date.now() + response.ttlMs,
-          });
-        }
+        cacheResponse(cacheKey, response);
         return response;
       }));
       // Node passes REFUSED through instead of trying the other configured servers.
@@ -219,6 +222,7 @@ export function createLookup({ resolvConf, hostsFile, Resolver = dns.Resolver, w
             resolver.setServers([server]);
             const response = await query(value, resolver);
             responses[index] = response;
+            cacheResponse(`${value}:${normalized}`, response);
             if (!response.error || NOT_FOUND.has(response.error.code)) break;
           }
         }));
