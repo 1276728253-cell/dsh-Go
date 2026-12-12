@@ -63,11 +63,13 @@ async function fixture(t, video = false) {
   const context = { signal: new AbortController().signal, hostStateDir, sessionId: 'diagnostic-session',
     keyRef, budget: snapshot.budget, approve, authorizeWorkspace: async () => policy };
   const registered = new Map(), disposers = [];
+  let jobs = 0;
   const fiber = { assertActive() {} };
   const ctx = {
     fiber, effect(callback) { const dispose = callback(); disposers.push(dispose); return dispose; },
     on: () => () => {},
-    jobs: { events: { subscribe: () => () => {} } },
+    jobs: { events: { subscribe: () => () => {} },
+      start() { jobs++; throw new Error('Unexpected background job'); } },
     approval: { request: approve },
     credentials: {
       describe: async () => ({ configured: true }),
@@ -87,13 +89,14 @@ async function fixture(t, video = false) {
     await rm(root, { recursive: true, force: true });
   });
   const ledger = createBudgetLedger(directory);
-  return { config, ctx, exec, context, counts, directory, filename, registered, ledger,
+  return { config, ctx, exec, context, counts, directory, filename, registered, ledger, jobCount: () => jobs,
     async install() {
       const installed = installMedia(ctx, config, { engineOptions: {
         client: { async create() { counts.creates++; throw new Error('Unexpected provider create'); } },
         async transport() { counts.network++; throw new Error('Unexpected network request'); },
       } });
       await installed.ready;
+      return installed;
     },
     async submitted() {
       const admission = await admitGeneration(request, context);
@@ -152,4 +155,49 @@ test('recovery settlement reports storage failure without releasing or settling 
   assert.equal(saved.state.requests[0].state, 'submitted');
   assert.equal(saved.state.requests[0].estimateMicros, f.context.budget.unknownHoldMicros);
   assert.deepEqual(f.counts, { approvals: 1, credentials: 0, creates: 0, network: 0 });
+});
+
+test('recovery cancelled during directory I/O keeps cancellation instead of a budget diagnosis', async t => {
+  const f = await fixture(t, true), saved = await f.submitted();
+  const installed = await f.install(), tool = f.registered.get('resume_media');
+  assert.ok(tool);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const original = fs.open;
+  let paused = false, disposed = false, disposing;
+  const delayed = t.mock.method(fs, 'open', async function (path, ...args) {
+    const handle = await original.call(this, path, ...args);
+    if (path === f.directory && !paused) {
+      assert.equal((await handle.stat()).isDirectory(), true);
+      paused = true;
+      entered.resolve();
+      await release.promise;
+    }
+    return handle;
+  });
+  syncBuiltinESMExports();
+  let outcome;
+  try {
+    const execution = tool.execute({ rid: saved.admission.rid }, f.exec)
+      .then(value => ({ value }), error => ({ error }));
+    await entered.promise;
+    disposing = installed.dispose().then(() => { disposed = true; });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(disposed, false);
+    assert.equal(f.registered.has('resume_media'), false);
+    release.resolve();
+    outcome = await execution;
+    await disposing;
+  } finally {
+    release.resolve();
+    delayed.mock.restore();
+    syncBuiltinESMExports();
+    await disposing;
+  }
+  assert.equal(outcome.value, undefined);
+  assert.equal(outcome.error?.code, 'cancelled');
+  assert.ok(outcome.error instanceof MediaError);
+  assert.equal(f.jobCount(), 0);
+  assert.deepEqual(f.counts, { approvals: 1, credentials: 0, creates: 0, network: 0 });
+  assert.deepEqual(await readFile(f.filename), saved.before);
+  assert.deepEqual(await f.ledger.snapshot(), saved.state);
 });

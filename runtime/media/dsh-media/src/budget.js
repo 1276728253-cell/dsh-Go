@@ -73,7 +73,7 @@ export async function recoverAdmission(rid, context) {
   if (!/^m_[a-f0-9-]{36}$/.test(rid)) fail('invalid_request');
   const ledger = createBudgetLedger(join(context.hostStateDir, 'budget'));
   const state = await ledger.snapshot({ signal: context.signal })
-    .catch(error => { throw budgetFailure(error); });
+    .catch(error => { checkAbort(context.signal); throw budgetFailure(error); });
   const record = state.requests.find(row => row.rid === rid);
   if (!record || record.request.sessionId !== context.sessionId || !record.payload) fail('permission');
   if (!['submitted', 'settled'].includes(record.state) || !record.providerTaskId) fail('recovery_unavailable');
