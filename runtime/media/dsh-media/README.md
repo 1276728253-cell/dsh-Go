@@ -29,7 +29,7 @@ DSH Go 主机侧媒体生成插件（`0.3.2`，兼容 DSH `0.2.1-rc.4`、`0.2.2-
 
 0.3 主机由 `tool-registry-native` 选择原生工具根；0.2.2 使用 `tool-executor-native`，0.2.1 使用原有 `tools.mode`。插件的工具注册与媒体结果协议保持一致；声明的兼容范围不等于每个中间版本都做过运行验证。
 
-发包走 npm 可信发布（`.github/workflows/publish-dsh-media.yml`），不需要令牌，也不需要两步验证：
+发包走 `.github/workflows/publish-dsh-media.yml`，用仓库 Secret `NPM_TOKEN`（npm 细粒度令牌，允许跳过两步验证）发布，不用人工验证。令牌到期后在 npm 重新生成，用 `gh secret set NPM_TOKEN --repo ccch1mneyyy/dsh-Go` 换掉。
 1. 在 PR 里改 `package.json` 的 `version` 和 `CHANGELOG.md`。这个 PR 会列出打包内容（`npm pack --dry-run`），用来核对只含 `files` 白名单（不含测试、凭据、开发依赖）；同时确认测试全绿后合进 main。
 2. 在 main 上运行 `gh workflow run publish-dsh-media.yml --ref main`，或在 Actions 页手动运行「Publish dsh-media」。npm 上这一版会附带来源证明，指向构建它的提交。
 3. 仅在 npm 发布验证完成后，再更新 `market/plugins/@ccch1mneyyy__dsh-media.json` 的 `version` 并重建市场索引（见 [market/README.md](../../../market/README.md)）。

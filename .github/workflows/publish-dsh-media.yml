@@ -1,6 +1,7 @@
 # Publishes runtime/media/dsh-media to npm from main, at the version in its
-# package.json. npm trusts this workflow (trusted publishing), so it needs no
-# token and no second factor:
+# package.json, with provenance pointing at the commit. It signs in with the
+# NPM_TOKEN repository secret, a granular npm token allowed to publish without
+# a second factor:
 #
 #   gh workflow run publish-dsh-media.yml --ref main
 #
@@ -41,4 +42,6 @@ jobs:
       - name: Publish
         if: github.event_name == 'workflow_dispatch'
         working-directory: runtime/media/dsh-media
-        run: npm publish
+        run: npm publish --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
