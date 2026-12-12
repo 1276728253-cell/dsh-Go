@@ -57,8 +57,8 @@ export interface Caps {
   app: string
   /** BCP 47, e.g. "zh-CN". */
   locale: string
-  surfaces: string[]
-  components: string[]
+  surfaces: readonly string[]
+  components: readonly string[]
 }
 
 export type FileSelection = InvokeFileSelection
