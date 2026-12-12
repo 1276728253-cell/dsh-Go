@@ -53,6 +53,7 @@
   },
   "processRemoveFiles": {
     "node_modules/isomorphic-git/cli.cjs": "不用 isogit CLI；git 由同进程 API 后端提供",
+    "node_modules/isomorphic-git/index.js": "私有Git后端的固定Node条件使用index.cjs；省去非Node默认分发副本，保留Node实现、HTTP及manager/model子路径和许可",
     "node_modules/abort-controller/polyfill.mjs": "未使用的旧全局polyfill入口；Node24已有AbortController，库的正式dist入口保留",
     "node_modules/diff/eslint.config.mjs": "上游lint配置；Git使用的ESM/CJS API和许可保留",
     "node_modules/hasown/eslint.config.mjs": "上游lint配置，不是运行时入口",
