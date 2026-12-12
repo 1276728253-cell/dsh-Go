@@ -113,7 +113,8 @@ abstract interface class SshExecChannel {
   int? get exitCode;
   String? get exitSignal;
 
-  /// Completes after dartssh2 has consumed this chunk, respecting its window.
+  /// Completes once the chunk has entered the backpressured SSH input pipe.
+  /// Await each write before submitting another chunk.
   Future<void> write(Uint8List data);
   Future<void> endStdin();
   Future<void> close();
@@ -556,9 +557,8 @@ class _DartExecChannel implements SshExecChannel {
   @override
   Future<void> write(Uint8List data) async {
     if (_closed || _ended || _inputEnded) throw const SshExecClosed();
-    // add() and flush() alone can acknowledge bytes still waiting for the SSH
-    // window. addStream propagates the channel consumer's pause to this one
-    // chunk's source; its completion precedes accepting another chunk.
+    // addStream propagates pipe backpressure; awaiting writes bounds queued
+    // chunks. Completion can precede transmission of every byte in this chunk.
     await _session.stdin.addStream(Stream<Uint8List>.value(data));
     if (_closed || _ended) throw const SshExecClosed();
     await _session.flush();

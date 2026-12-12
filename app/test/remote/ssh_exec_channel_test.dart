@@ -98,7 +98,7 @@ Future<void> _until(bool Function() ready) async {
 }
 
 void main() {
-  test('raw exec uses no PTY and write completion follows the real SSH receive window', () async {
+  test('raw exec preserves bytes with bounded SSH input and EOF at an exact window boundary', () async {
     final session = _Session();
     final client = _Client(Future.value(session.session));
     final transport = DartSshTransport.fromClient(client);
@@ -112,27 +112,50 @@ void main() {
     addTearDown(err.cancel);
     expect(client.command, command);
 
-    var written = false;
-    final write = channel.write(Uint8List.fromList([0, 255, 128, 3, 4])).then<void>((_) {
-      written = true;
-    });
+    const chunkSize = 32768;
+    final chunks = [for (final value in [0, 255, 128]) Uint8List(chunkSize)..fillRange(0, chunkSize, value)];
+    var completed = 0;
+    final writing = () async {
+      for (final chunk in chunks) {
+        await channel.write(chunk);
+        completed++;
+      }
+    }();
     await Future<void>.delayed(Duration.zero);
     expect(session.bytes, isEmpty);
-    expect(written, isFalse);
-    expect(session.flushes, 0);
+    // A bounded lookahead may accept a chunk at zero credit, but it cannot
+    // complete every write or send bytes beyond the peer's granted window.
+    expect(completed, lessThan(chunks.length));
     session.grant(2);
     await _until(() => session.bytes.length == 2);
-    expect(session.bytes, [0, 255]);
-    expect(written, isFalse);
-    session.grant(4);
-    await write;
-    expect(written, isTrue);
-    expect(session.bytes, [0, 255, 128, 3, 4]);
-    expect(session.flushes, 1);
+    await Future<void>.delayed(Duration.zero);
+    expect(session.bytes, [0, 0]);
+    expect(completed, lessThan(chunks.length));
+    session.grant(chunkSize - 2);
+    await _until(() => session.bytes.length == chunkSize);
+    await Future<void>.delayed(Duration.zero);
+    expect(session.bytes, chunks.first);
+    expect(completed, lessThan(chunks.length));
+    session.grant(1);
+    await _until(() => session.bytes.length == chunkSize + 1);
+    await Future<void>.delayed(Duration.zero);
+    expect(session.bytes.last, 255);
+    expect(completed, lessThan(chunks.length));
 
-    await channel.endStdin();
+    // Exactly enough credit for all remaining bytes; EOF needs no extra byte
+    // of window and must follow every queued chunk without truncation.
+    session.grant(chunkSize * 2 - 1);
+    await writing.timeout(const Duration(seconds: 2));
+    await channel.endStdin().timeout(const Duration(seconds: 2));
     await _until(() => session.sent.whereType<SSH_Message_Channel_EOF>().isNotEmpty);
+    expect(completed, chunks.length);
+    expect(session.flushes, chunks.length);
+    expect(session.bytes, [for (final chunk in chunks) ...chunk]);
     expect(session.sent.whereType<SSH_Message_Channel_EOF>().length, 1);
+    expect(
+      session.sent.lastWhere((m) => m is SSH_Message_Channel_Data || m is SSH_Message_Channel_EOF),
+      isA<SSH_Message_Channel_EOF>(),
+    );
     await channel.close();
     await channel.close();
     expect(session.closeRequests, 1);
