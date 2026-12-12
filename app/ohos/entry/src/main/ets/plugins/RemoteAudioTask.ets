@@ -41,6 +41,7 @@ export class RemoteAudioTask {
       backgroundTaskManager.on('continuousTaskSuspend', this.onSuspend);
       const request = new backgroundTaskManager.ContinuousTaskRequest();
       request.backgroundTaskModes = [backgroundTaskManager.BackgroundTaskMode.MODE_AUDIO_PLAYBACK];
+      request.backgroundTaskSubmodes = [backgroundTaskManager.BackgroundTaskSubmode.SUBMODE_NORMAL_NOTIFICATION];
       request.wantAgent = notificationTarget;
       const result = await backgroundTaskManager.startBackgroundRunning(this.context, request);
       const id = result.continuousTaskId;
