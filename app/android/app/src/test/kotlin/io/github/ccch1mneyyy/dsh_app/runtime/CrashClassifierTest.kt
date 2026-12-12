@@ -51,6 +51,44 @@ class CrashClassifierTest {
         assertTrue(failure.summary!!.contains("token="))
     }
 
+    private val envLoaderError =
+        "/usr/bin/env: error while loading shared libraries: /lib/aarch64-linux-gnu/libc.so.6: file too short"
+
+    @Test fun envLoaderFailureIsALaunchFailureWithoutPluginStrikes() {
+        val failure = CrashClassifier.classify(127, null, 180_000L, 123L, listOf(envLoaderError), false)
+        assertEquals(FailureKind.LAUNCH_FAILED, failure.kind)
+        assertEquals(envLoaderError, failure.summary)
+        assertNull(failure.upSeconds)
+        assertFalse(failure.kind.counts)
+        val outcome = SafePolicy.onFailure(SafeState.OFF, 1, failure, true)
+        assertEquals(1, outcome.strikes)
+        assertFalse(outcome.restartSafe)
+        assertEquals(FailureKind.LAUNCH_FAILED,
+            CrashClassifier.classify(127, null, 180_000L, 123L, listOf(envLoaderError), true).kind)
+    }
+
+    @Test fun envLoaderFailureRequiresTheFixedExecutableAndLaunchContext() {
+        fun kind(line: String = envLoaderError, code: Int = 127, ready: Long? = null, direct: Boolean = false) =
+            CrashClassifier.classify(code, ready, 180_000L, 123L, listOf(line), false, direct).kind
+        assertEquals(FailureKind.KILLED, kind(ready = 0L))
+        assertEquals(FailureKind.KILLED, kind(direct = true))
+        for (code in listOf(0, 126)) assertEquals(FailureKind.KILLED, kind(code = code))
+        for (line in listOf(
+            "plugin says: $envLoaderError",
+            envLoaderError.replace("/usr/bin/env", "/tmp/plugin-helper"),
+            "error while loading shared libraries: libc.so.6: file too short",
+            "/usr/bin/env: error while loading shared libraries: ",
+        )) assertEquals(line, FailureKind.KILLED, kind(line))
+    }
+
+    @Test fun envLoaderFailureKeepsDiskFullAndDshFatalPriority() {
+        val failed = CrashClassifier.classify(127, null, 180_000L, 123L, listOf(envLoaderError) + fatal, false)
+        assertEquals(FailureKind.STARTUP_FAILED, failed.kind)
+        assertEquals("startup failed: required row missing", failed.summary)
+        val full = CrashClassifier.classify(127, null, 180_000L, 123L, listOf(envLoaderError, "ENOSPC"), false)
+        assertEquals(FailureKind.NO_SPACE, full.kind)
+    }
+
     @Test fun tawcRecoveryMatchesTheObservedEarlyProotFailure() {
         val cwd = "sh: 0: getcwd() failed: Function not implemented"
         val exec = "/bin/sh: 1: exec: /usr/local/bin/dsh: Bad address"
