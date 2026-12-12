@@ -99,9 +99,12 @@ test('host replacement cancels old execution without an invented exit or late st
 });
 
 test('disconnect fails in-flight work and a new app socket never replays open', async t => {
-  const { broker, app } = fixture(t), { channel } = await open(broker, app);
+  const { broker, app } = fixture(t), { id, channel } = await open(broker, app);
+  app.receive({ type: 'stdout', id, seq: 0, data: Buffer.alloc(EXEC_HOST_CHUNK_BYTES).toString('base64') });
   app.close(1006);
   await assert.rejects(channel.done, { code: 'EXEC_HOST_APP_OFFLINE' });
+  assert.equal(channel.stdout.destroyed, true, 'disconnect releases an unread, backpressured output');
+  assert.equal(channel.stderr.destroyed, true);
   const next = new AppSocket();
   broker.attach(next);
   next.receive({ v: 1, type: 'hosts', hosts: [host] });

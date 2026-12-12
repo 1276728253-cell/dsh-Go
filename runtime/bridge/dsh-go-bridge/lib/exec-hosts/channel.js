@@ -211,12 +211,16 @@ export class AppExecHostBroker extends EventEmitter {
     request.unlisten();
     request.input?.reject(error ?? execHostError('EXEC_HOST_SSH_CHANNEL_CLOSED'));
     request.channel.stdin.destroy();
-    request.channel.stdout.end();
-    request.channel.stderr.end();
     if (error) {
+      request.channel.stdout.destroy(error);
+      request.channel.stderr.destroy(error);
       request.open.reject(error);
       request.completion.reject(error);
-    } else request.completion.resolve(outcome);
+    } else {
+      request.channel.stdout.end();
+      request.channel.stderr.end();
+      request.completion.resolve(outcome);
+    }
   }
 
   dispose() {
