@@ -123,6 +123,15 @@
     "require-builtin": "libdsh_require_builtin.so"
   },
   "dshRemoveFiles": {
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/api-catalog.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/guard.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/index.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/inspect-config.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/inspect-providers.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/inspect-registry.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/lifecycle.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/registry.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
+    "node_modules/@deepseek-ai/dsh-cordis-host-runner/lib/types/sandbox.js": "公开根入口已内联的未导出JS副本；仅裁设备产物，保留公开types/typert/remote/src入口与准备输入",
     "node_modules/@deepseek-ai/dsh-app-cast/native/*": "桌面应用投射的Swift/MSVC构建输入；同进程移动端不编译或启动桌面helper，保留服务入口与不可用结果",
     "node_modules/@deepseek-ai/dsh-cua-animations/native/*": "桌面动画的Swift/.NET构建输入与测试；移动端无animator子进程，保留插件入口及无helper时不注册监听的行为",
     "node_modules/@aws-sdk/*/dist-es/*": "固定包的Node条件选择dist-cjs；dist-es是带无扩展名导入的bundler输入，不供Node直接执行",
