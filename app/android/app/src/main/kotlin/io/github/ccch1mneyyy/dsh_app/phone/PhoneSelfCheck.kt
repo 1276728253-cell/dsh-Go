@@ -80,7 +80,20 @@ internal class PhoneSelfCheck(
             sessions.releaseSelfCheck(lease) // No peer was pinned and no operation was dispatched.
             return abandonStart(ticket, Reason.CHANNEL_UNAVAILABLE)
         }
-        val run = Run(client, live, lease, borrow, profile, host)
+        val run = try {
+            Run(client, live, lease, borrow, profile, host)
+        } catch (_: IllegalStateException) {
+            // Returning the borrow can disconnect; keep starting held until the worker releases it.
+            worker.execute {
+                background.releaseSelfCheckBorrow(borrow)
+                sessions.releaseSelfCheck(lease)
+                abandonStart(ticket, Reason.TARGET_CLEANUP_PENDING)
+            }
+            return synchronized(lock) {
+                responseLocked(false, if (ticket.cancelled || !ticket.live()) Reason.CANCELLED
+                    else Reason.TARGET_CLEANUP_PENDING)
+            }
+        }
         val accepted = synchronized(lock) {
             val active = !ticket.cancelled && ticket.live()
             starting = null
