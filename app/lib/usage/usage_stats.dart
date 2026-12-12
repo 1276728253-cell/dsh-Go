@@ -197,6 +197,7 @@ class UsageStatsController extends Notifier<UsageStatsState> {
         switch (next.phase) {
           RuntimePhase.running when next.isRunning => UsageOutcome.ready,
           RuntimePhase.error => UsageOutcome.failed,
+          RuntimePhase.stopping when next.error?.startsWith('start failed: ') == true => UsageOutcome.failed,
           RuntimePhase.stopping => UsageOutcome.cancelled,
           _ => UsageOutcome.unknown,
         },
