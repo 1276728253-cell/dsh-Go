@@ -306,6 +306,7 @@ class PluginInstallsController extends Notifier<Map<String, PluginInstallJob>> {
       _settle(finished);
       settleUsage?.call(switch (finished.phase) {
         PluginInstallPhase.succeeded => UsageOutcome.ready,
+        PluginInstallPhase.failed when finished.failure?.kind == PluginFailureKind.resultUnknown => UsageOutcome.unknown,
         PluginInstallPhase.failed => UsageOutcome.failed,
         PluginInstallPhase.cancelled => UsageOutcome.cancelled,
         _ => UsageOutcome.unknown,
