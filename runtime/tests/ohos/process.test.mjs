@@ -303,3 +303,98 @@ test('dispose取消运行与排队任务并等待全部线程退出', async () =
   }
   assert.equal(separate.live.size, 0);
 });
+
+test('chmod X respects directories and prior symbolic clauses', async t => {
+  const { createHash } = await import('node:crypto');
+  const directory = join(work, 'chmod-X');
+  const entries = [
+    { path: 'plain.txt', mode: 0o644, kind: 'file' },
+    { path: 'directory', mode: 0o644, kind: 'directory' },
+    { path: 'executable.txt', mode: 0o744, kind: 'file' },
+    { path: 'add.txt', mode: 0o644, kind: 'file' },
+    { path: 'remove.txt', mode: 0o744, kind: 'file' },
+    { path: 'tree', mode: 0o755, kind: 'directory' },
+    { path: 'tree/plain.txt', mode: 0o644, kind: 'file' },
+    { path: 'tree/nested', mode: 0o644, kind: 'directory' },
+  ];
+  const inputBytes = new Map(entries.filter(entry => entry.kind === 'file').map(entry =>
+    [entry.path, Buffer.from(`MODE\0${entry.path}\n`)]));
+  const snapshot = async () => {
+    const result = {};
+    for (const entry of entries) {
+      try {
+        const path = join(directory, entry.path), stat = await fs.lstat(path);
+        const row = {
+          mode: stat.mode, permissions: stat.mode & 0o7777,
+          octal: (stat.mode & 0o7777).toString(8).padStart(4, '0'),
+          kind: stat.isDirectory() ? 'directory' : stat.isFile() ? 'file' : 'other',
+          size: stat.size, dev: stat.dev, ino: stat.ino, nlink: stat.nlink,
+        };
+        if (stat.isFile()) {
+          const bytes = await fs.readFile(path);
+          row.content = { bytes: bytes.length, hex: bytes.toString('hex'),
+            sha256: createHash('sha256').update(bytes).digest('hex') };
+        }
+        result[entry.path] = row;
+      } catch (error) {
+        result[entry.path] = { errorCode: error.code, errorMessage: error.message };
+      }
+    }
+    return result;
+  };
+  try {
+    await fs.mkdir(directory);
+    for (const entry of entries.filter(entry => entry.kind === 'directory')) {
+      await fs.mkdir(join(directory, entry.path), { recursive: true });
+    }
+    for (const [path, bytes] of inputBytes) await fs.writeFile(join(directory, path), bytes);
+    for (const entry of entries) await fs.chmod(join(directory, entry.path), entry.mode);
+    const initial = await snapshot(), observations = [];
+    for (const command of [
+      'chmod a+X plain.txt',
+      'chmod a+X directory',
+      'chmod a+X executable.txt',
+      'chmod u+x,g+X add.txt',
+      'chmod a-x,a+X remove.txt',
+      'chmod -R a+X tree',
+    ]) {
+      const result = await run(['bash', '-c', command], { cwd: directory });
+      const waitForExit = await result.handle.waitForExit();
+      observations.push({
+        command, exitCode: result.exitCode, signal: result.signal,
+        stdout: result.stdout, stderr: result.stderr, waitForExit,
+        runtimeAfterExit: { live: runtime.live.size, prepared: runtime.prepared.size },
+        entries: await snapshot(),
+      });
+    }
+    t.diagnostic(JSON.stringify({ fixtureRoot: base, directory, initial, observations }));
+
+    for (const entry of entries) {
+      assert.equal(initial[entry.path].permissions, entry.mode, `fixture mode: ${entry.path}`);
+      assert.equal(initial[entry.path].kind, entry.kind, `fixture kind: ${entry.path}`);
+    }
+    for (const row of observations) {
+      assert.equal(row.exitCode, 0, `${row.command}: ${row.stderr}`);
+      assert.equal(row.signal, null, row.command);
+      assert.equal(row.stdout, '', row.command);
+      assert.equal(row.stderr, '', row.command);
+      assert.equal(row.waitForExit, true, row.command);
+      assert.deepEqual(row.runtimeAfterExit, { live: 0, prepared: 0 }, row.command);
+      for (const [path, bytes] of inputBytes) {
+        assert.equal(row.entries[path].content?.hex, bytes.toString('hex'), `${row.command}: ${path}`);
+      }
+    }
+    assert.equal(observations[1].entries.directory.permissions, 0o755);
+    assert.equal(observations[2].entries['executable.txt'].permissions, 0o755);
+    assert.equal(observations[3].entries['add.txt'].permissions, 0o754);
+    assert.equal(observations[5].entries.tree.permissions, 0o755);
+    assert.equal(observations[5].entries['tree/nested'].permissions, 0o755);
+    assert.equal(observations[0].entries['plain.txt'].permissions, 0o644);
+    assert.equal(observations[4].entries['remove.txt'].permissions, 0o644);
+    assert.equal(observations[5].entries['tree/plain.txt'].permissions, 0o644);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+    const removed = await fs.lstat(directory).then(() => false, error => error.code === 'ENOENT');
+    t.diagnostic(JSON.stringify({ cleanupDirectory: directory, removed }));
+  }
+});
