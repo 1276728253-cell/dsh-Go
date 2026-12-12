@@ -29,14 +29,17 @@ function installPromiseWithResolvers() {
 function installAbortSignalThrowIfAborted() {
   if (typeof AbortSignal.prototype.throwIfAborted === "function") return;
   const aborted = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "aborted").get;
-  const reason = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "reason").get;
+  const reason = Object.getOwnPropertyDescriptor(AbortSignal.prototype, "reason")?.get;
   Object.defineProperty(AbortSignal.prototype, "throwIfAborted", {
     configurable: true,
     enumerable: true,
     writable: true,
     value: {
       throwIfAborted() {
-        if (aborted.call(this)) throw reason.call(this);
+        if (aborted.call(this)) {
+          // Older signals predate abort reasons; keep the rest of page boot usable.
+          throw reason ? reason.call(this) : new DOMException("signal aborted", "AbortError");
+        }
       },
     }.throwIfAborted,
   });

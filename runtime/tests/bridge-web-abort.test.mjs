@@ -5,9 +5,10 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { injectPromiseWithResolvers } from '../bridge/dsh-go-bridge/lib/web-promise.js';
 
-function page({ missing = true } = {}) {
+function page({ missing = true, reason = true } = {}) {
   class PageSignal extends AbortSignal {}
-  for (const name of ['aborted', 'reason']) {
+  if (!reason) Object.setPrototypeOf(PageSignal.prototype, EventTarget.prototype);
+  for (const name of reason ? ['aborted', 'reason'] : ['aborted']) {
     Object.defineProperty(PageSignal.prototype, name, Object.getOwnPropertyDescriptor(AbortSignal.prototype, name));
   }
   if (missing) {
@@ -110,6 +111,25 @@ test('fallback methods preserve WebIDL conversion and receiver boundaries', () =
     assert.equal(descriptor.value.length, length);
     assert.equal(Object.hasOwn(descriptor.value, 'prototype'), false);
   }
+  const legacy = page({ reason: false });
+  legacy.inject();
+  const controller = new legacy.Controller();
+  assert.equal(controller.signal.throwIfAborted(), undefined);
+  controller.abort();
+  assert.throws(() => controller.signal.throwIfAborted(), error => error.name === 'AbortError');
+});
+
+test('signals without native reasons do not interrupt the existing page bootstrap', () => {
+  // Chromium 97 has aborted but no reason attribute; 98 added reason.
+  const p = page({ reason: false });
+  const owner = new p.Controller();
+  assert.equal('reason' in owner.signal, false);
+  p.inject();
+  assert.equal(typeof p.Signal.any, 'function');
+  const combined = p.Signal.any([owner.signal]);
+  assert.equal(combined.aborted, false);
+  owner.abort();
+  assert.equal(combined.aborted, true);
 });
 
 test('existing browser methods and repeated injections retain their identity', () => {
