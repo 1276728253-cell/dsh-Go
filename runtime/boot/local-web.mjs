@@ -12,7 +12,15 @@ const [{ initProfile, readProfileManifest, resolveProfileDir }, { PROFILE_TEMPLA
     import('../dsh/node_modules/@deepseek-ai/dsh-atomic-write/lib/index.js'),
   ]);
 
-const dir = resolveProfileDir('web');
+// The shim also admits Android's exact rescue invocation. Consume its official
+// reset before adding the bundle, so the CLI cannot replace the result again.
+const name = process.argv[2] === '--profile' ? process.argv[3] : 'web';
+if (name !== 'web') {
+  const { initializeProfileFromDefault } = await import('../dsh/node_modules/@deepseek-ai/dsh/lib/profile-boot.js');
+  initializeProfileFromDefault(name, 'web');
+  process.argv.splice(4, 2);
+}
+const dir = resolveProfileDir(name);
 const filename = join(dir, 'package.json');
 const bundle = '@deepseek-ai/dsh-client-ui-exec-host';
 await mkdir(dir, { recursive: true });

@@ -1081,7 +1081,8 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
       "#!/bin/sh\n"
       "# dsh-app shim: run the bundled DeepSeek Harness CLI with the bundled Node.\n"
       "# `dsh web` prepares the local profile and preloads the boot cache.\n"
-      "if [ \"$1\" = web ]; then\n"
+      "if [ \"$1\" = web ] || { [ \"$1\" = --profile ] && [ \"$2\" = dsh-app-safe ] &&\n"
+      "    [ \"$3\" = --from-default-profile ] && [ \"$4\" = web ]; }; then\n"
       "  exec /opt/node/bin/node --import=" + LOCAL_WEB + " /opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js \"$@\"\n"
       "fi\n"
       "exec /opt/node/bin/node /opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js \"$@\"\n", 0o755)
