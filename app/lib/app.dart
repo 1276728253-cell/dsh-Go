@@ -226,6 +226,8 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     if (Platform.isAndroid) {
       ref.watch(companionPhoneSessionsBridgeProvider);
       ref.watch(phoneOperatorBridgeProvider);
+    }
+    if (Platform.isAndroid || Platform.operatingSystem == 'ohos') {
       ref.listen(execHostBridgeStatusProvider, (_, _) {});
     }
     ref.watch(companionAlwaysOnOwnerProvider);
