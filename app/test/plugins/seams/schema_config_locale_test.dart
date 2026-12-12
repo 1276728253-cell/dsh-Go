@@ -1,11 +1,14 @@
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/plugins/seams/seams.dart';
-import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/engine_settings_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/locale_state.dart';
 import 'package:dsh_app/state/plugin_config/plugin_config_state.dart';
 import 'package:dsh_app/ui/common/list_page_row.dart';
 import 'package:dsh_app/ui/plugins/config/plugin_config_page.dart';
+import 'package:dsh_app/ui/plugins/plugin_detail_sheet.dart';
+import 'package:dsh_app/ui/plugins/seats/plugin_seat_page.dart';
+import 'package:dsh_app/ui/plugins/seats/plugin_settings_tiles.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -13,9 +16,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../plugin_config/plugin_config_memory.dart';
 import '../../support/test_fonts.dart' show withTestFonts;
 import '../seats/support.dart';
-import '../support/fake_plugin_host.dart' show bundleJson;
+import '../support/fake_plugin_host.dart' show FakePluginCarrier, bundleJson, fakeHost, pluginOverrides;
 
 const _first = 'native-a';
 const _second = 'native-b';
@@ -24,15 +28,23 @@ const _titles = {
   _second: {'zh': '第二项', 'en': 'Second entry'},
 };
 
-class _Config extends PluginConfigController {
-  _Config(this.config);
-  final PluginConfigState config;
+class _Settings extends EngineSettingsController {
+  _Settings(this.settings);
+  final EngineSettings settings;
 
   @override
-  Future<PluginConfigState?> build() async => config;
+  Future<EngineSettings?> build() async => settings;
 }
 
-Future<ProviderContainer> _pump(WidgetTester tester, List<String> namespaces) async {
+class _FailedConfig extends MemoryPluginConfigApi {
+  _FailedConfig() : super(const []);
+
+  @override
+  Future<PluginConfigCatalog> describe() async =>
+      throw const PluginConfigFailure(PluginConfigFailureKind.unreachable, 'Plugin configuration unavailable');
+}
+
+Future<ProviderContainer> _pump(WidgetTester tester, List<String> namespaces, {bool settingsSection = false}) async {
   final bundle = PluginBundle.fromJson({
     ...bundleJson(probe, title: {'zh': '插件设置', 'en': 'Plugin settings'}),
     'rows': [
@@ -59,33 +71,53 @@ Future<ProviderContainer> _pump(WidgetTester tester, List<String> namespaces) as
         'revision': 1,
       }),
   };
-  // Older hosts have no occupancy report; keep the real inventory inference
-  // and standard adapter registry on the path from PluginSeat to the page.
+  // A missing occupancy report still permits the bundle-config inference.
+  // Settings sections use a reported cell, whose label is a plain string.
   final inventory = SeatInventory.from(
     ClientInventory.combine(
       bundles: [bundle],
       boot: const WebBootGraph(
-        rev: 'legacy-boot',
+        rev: 'test-boot',
         entries: [WebBootEntry(id: probe)],
       ),
+      bridge: settingsSection
+          ? BridgeInventory.fromJson({
+              'v': 1,
+              'bootRev': 'test-boot',
+              'slots': {
+                Slots.settingsSection: [
+                  {'package': probe, 'cell': probe, 'label': 'Settings group'},
+                ],
+              },
+            })
+          : null,
     ),
     namespaces: views,
     webReachable: true,
   );
-  final config = PluginConfigState(
-    forms: {for (final entry in views.entries) entry.key: PluginConfigForm(entry.value, allLive: true)},
-    scope: PluginConfigScope.of([bundle]),
-  );
+  final client = DshClient.withCarrier(FakePluginCarrier());
+  addTearDown(client.close);
   final container = ProviderContainer(
     overrides: [
-      ...seatOverrides(inventory: inventory, host: const HostRef.ssh('locale-test'), bundles: [bundle]),
-      activeConnectionProvider.overrideWithValue(const AsyncData(null)),
+      ...pluginOverrides(fakeHost(client, kind: HostKind.ssh, label: 'Fixture host'), selectHost: false),
+      ...seatOverrides(
+        inventory: inventory,
+        host: const HostRef.ssh('fake-host'),
+        bundles: [bundle],
+        engineSettings: false,
+      ),
+      engineSettingsProvider.overrideWith(
+        () => _Settings(EngineSettings(namespaces: views, local: false, hostLabel: 'Fixture host')),
+      ),
       seatOverridesProvider.overrideWithValue(SeatOverrides.none),
-      pluginConfigProvider.overrideWith(() => _Config(config)),
+      pluginConfigApiProvider.overrideWithValue(_FailedConfig()),
     ],
   );
   addTearDown(container.dispose);
   await container.read(appLanguageProvider.notifier).set(AppLanguage.en);
+  // The independent settings read can already have schemas when the first
+  // plugin-config catalog read fails; keep that failure visible on the page.
+  await container.read(engineSettingsProvider.future);
   await tester.pumpWidget(
     UncontrolledProviderScope(
       container: container,
@@ -98,8 +130,10 @@ Future<ProviderContainer> _pump(WidgetTester tester, List<String> namespaces) as
             locale: locale,
             supportedLocales: AppLocale.supported,
             localizationsDelegates: L10n.localizationsDelegates,
-            home: const Scaffold(
-              body: PluginSeat(slot: Slots.bundleConfig, placement: SeatPlacement.row, package: probe),
+            home: Scaffold(
+              body: settingsSection
+                  ? Consumer(builder: (context, ref, _) => Column(children: pluginSettingsTiles(ref)))
+                  : BundleSheet(name: probe, initial: bundle),
             ),
           );
         },
@@ -107,48 +141,54 @@ Future<ProviderContainer> _pump(WidgetTester tester, List<String> namespaces) as
     ),
   );
   await tester.pumpAndSettle();
-  expect(find.byType(SchemaConfigSeat), findsOneWidget);
   return container;
 }
 
 Finder _rows() => find.descendant(of: find.byType(SchemaConfigSeat), matching: find.byType(ListPageRow));
 
-Future<void> _expectPage(WidgetTester tester, String ns, String title) async {
-  await tester.pumpAndSettle();
-  final page = tester.widget<PluginConfigPage>(find.byType(PluginConfigPage));
-  expect((page.ns, page.title), (ns, title));
-  expect(find.text(title), findsWidgets);
-  await tester.pageBack();
-  await tester.pumpAndSettle();
-}
-
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
   tearDown(() => AppLocale.use(AppLocale.zhCN));
 
-  testWidgets('single namespace opens the bundle title in the current app language', (tester) async {
+  testWidgets('a failed catalog keeps the localized bundle title and the visible read failure', (tester) async {
     final container = await _pump(tester, [_first]);
     for (final (language, title) in [(AppLanguage.en, 'Plugin settings'), (AppLanguage.zh, '插件设置')]) {
       await container.read(appLanguageProvider.notifier).set(language);
       await tester.pumpAndSettle();
+      expect(container.read(pluginConfigProvider).hasError, isTrue);
+      expect(container.read(pluginConfigProvider).isLoading, isFalse);
+      await tester.scrollUntilVisible(_rows().first, 150, scrollable: find.byType(Scrollable).first);
       expect(_rows(), findsOneWidget);
       await tester.tap(_rows());
-      await _expectPage(tester, _first, title);
+      await tester.pumpAndSettle();
+      final page = tester.widget<PluginConfigPage>(find.byType(PluginConfigPage));
+      expect((page.ns, page.title), (_first, title));
+      expect(find.text(title), findsWidgets);
+      expect(find.text(lookupL10n(language.locale!).engineSettingsReadFailed), findsOneWidget);
+      expect(container.read(pluginConfigProvider).hasError, isTrue);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
     }
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('multiple namespaces show and open row titles in the current app language', (tester) async {
-    final container = await _pump(tester, [_first, _second]);
+  testWidgets('a settings tile opens namespace groups in the current app language', (tester) async {
+    final container = await _pump(tester, [_first, _second], settingsSection: true);
     for (final (language, titles) in [
       (AppLanguage.en, ['First entry', 'Second entry']),
       (AppLanguage.zh, ['第一项', '第二项']),
     ]) {
       await container.read(appLanguageProvider.notifier).set(language);
       await tester.pumpAndSettle();
-      expect(tester.widgetList<ListPageRow>(_rows()).map((row) => row.title), titles);
-      await tester.tap(_rows().last);
-      await _expectPage(tester, _second, titles.last);
+      await tester.tap(find.byType(PluginSettingsTile));
+      await tester.pumpAndSettle();
+      expect(tester.widget<PluginSeatPage>(find.byType(PluginSeatPage)).request.slot, Slots.settingsSection);
+      expect(tester.widget<SchemaConfigSeat>(find.byType(SchemaConfigSeat)).placement, SeatPlacement.page);
+      for (final title in titles) {
+        expect(find.descendant(of: find.byType(SchemaConfigSeat), matching: find.text(title)), findsOneWidget);
+      }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
     }
     expect(tester.takeException(), isNull);
   });
