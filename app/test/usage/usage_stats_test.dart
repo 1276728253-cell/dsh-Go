@@ -562,6 +562,127 @@ void main() {
     expect((http.requests.single['counts']! as Map)['phone'], 3);
   });
 
+  test('phone task completion matches the terminal generation once', () async {
+    now = DateTime.utc(2026, 10, 28, 9);
+    final phone = FakePhone();
+    addTearDown(phone.pushes.close);
+    final c = await start(prefs: noticed, phone: phone, platform: 'android');
+    const terminal = PhoneTaskStatus(
+      id: 1,
+      runId: 'epoch:1',
+      generation: 3,
+      endedRunId: 'epoch:1',
+      endedGeneration: 3,
+      completion: 'completed',
+    );
+    for (final task in const [
+      PhoneTaskStatus(id: 1, runId: 'epoch:1', generation: 1, active: true),
+      PhoneTaskStatus(id: 1, runId: 'epoch:1', generation: 2, active: true),
+      terminal,
+      terminal,
+      PhoneTaskStatus(id: 2, runId: 'epoch:2', generation: 1, active: true),
+    ]) {
+      phone.pushes.add(PhoneStatus(task: task));
+      await settle();
+    }
+    now = now.add(const Duration(days: 1));
+    await c.comeBack();
+    final report = http.requests.singleWhere((body) => body['v'] == 4);
+    final bins = (report['extra']! as Map)['phone_task'] as List?;
+    expect(bins?.take(5).toList(), [1, 1, 0, 0, 0]);
+  });
+
+  test('phone task ignores another task, run or stale terminal owner', () async {
+    now = DateTime.utc(2026, 10, 28, 9);
+    final phone = FakePhone();
+    addTearDown(phone.pushes.close);
+    final c = await start(prefs: noticed, phone: phone, platform: 'android');
+    for (final task in const [
+      PhoneTaskStatus(id: 1, runId: 'epoch:1', generation: 1, active: true),
+      PhoneTaskStatus(
+        id: 1,
+        runId: 'epoch:1',
+        generation: 3,
+        active: true,
+        endedRunId: 'epoch:1',
+        endedGeneration: 3,
+        completion: 'completed',
+      ),
+      PhoneTaskStatus(
+        id: 2,
+        runId: 'epoch:1',
+        generation: 3,
+        endedRunId: 'epoch:1',
+        endedGeneration: 3,
+        completion: 'completed',
+      ),
+      PhoneTaskStatus(
+        id: 1,
+        runId: 'epoch:2',
+        generation: 3,
+        endedRunId: 'epoch:2',
+        endedGeneration: 3,
+        completion: 'completed',
+      ),
+      PhoneTaskStatus(
+        id: 1,
+        runId: 'epoch:1',
+        generation: 3,
+        endedRunId: 'epoch:2',
+        endedGeneration: 3,
+        completion: 'completed',
+      ),
+      PhoneTaskStatus(
+        id: 1,
+        runId: 'epoch:1',
+        generation: 4,
+        endedRunId: 'epoch:1',
+        endedGeneration: 3,
+        completion: 'completed',
+      ),
+      PhoneTaskStatus(
+        id: 1,
+        runId: 'epoch:1',
+        endedRunId: 'epoch:1',
+        completion: 'completed',
+      ),
+      PhoneTaskStatus(id: 3, runId: 'epoch:3', generation: 1, active: true),
+    ]) {
+      phone.pushes.add(PhoneStatus(task: task));
+      await settle();
+    }
+    now = now.add(const Duration(days: 1));
+    await c.comeBack();
+    final report = http.requests.singleWhere((body) => body['v'] == 4);
+    final bins = (report['extra']! as Map)['phone_task'] as List?;
+    expect(bins?.take(5).toList(), [1, 0, 0, 0, 1]);
+  });
+
+  test('phone task requires a generation when its start is observed', () async {
+    now = DateTime.utc(2026, 10, 28, 9);
+    final phone = FakePhone();
+    addTearDown(phone.pushes.close);
+    final c = await start(prefs: noticed, phone: phone, platform: 'android');
+    for (final task in const [
+      PhoneTaskStatus(id: 1, runId: 'epoch:1', active: true),
+      PhoneTaskStatus(
+        id: 1,
+        runId: 'epoch:1',
+        generation: 3,
+        endedRunId: 'epoch:1',
+        endedGeneration: 3,
+        completion: 'completed',
+      ),
+    ]) {
+      phone.pushes.add(PhoneStatus(task: task));
+      await settle();
+    }
+    now = now.add(const Duration(days: 1));
+    await c.comeBack();
+    final report = http.requests.singleWhere((body) => body['v'] == 4);
+    expect((report['extra']! as Map).containsKey('phone_task'), isFalse);
+  });
+
   test('phoneTaskStarted: a new number or active again', () {
     const idle = PhoneTaskStatus();
     expect(phoneTaskStarted(idle, const PhoneTaskStatus(active: true)), isTrue);
