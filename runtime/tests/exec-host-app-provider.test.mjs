@@ -193,6 +193,33 @@ integration('removing a saved host closes its in-flight official bootstrap and p
   assert.equal(statuses.length, oldStatusCount);
 });
 
+integration('renaming a saved host preserves its active channel and updates the label on registry replacement', async t => {
+  const entered = deferred(), remote = controlledChannel();
+  const f = await fixture(t, { open: async () => { entered.resolve(); return remote; }, status() {} });
+  await f.manager.syncHosts([saved]);
+  let settled = false;
+  const connection = f.ctx.execHosts.capabilities(f.ctx.execHosts.handle(`app-ssh-${saved.id}`), { signal: signal() });
+  connection.then(() => { settled = true; }, () => { settled = true; });
+  await entered.promise;
+  const renamed = { ...saved, name: '新的电脑名称' };
+  await f.manager.syncHosts([renamed]);
+  assert.equal(remote.closeCount, 0, 'a metadata-only rename must not close the active App channel');
+  assert.equal(settled, false);
+  // rc.1 has no metadata update operation. Preserve the registered label until
+  // the provider is naturally mounted in a replacement public registry.
+  assert.deepEqual(f.ctx.execHosts.list(), [{ handle: `app-ssh-${saved.id}`, displayName: saved.name }]);
+  await f.registryFiber.dispose();
+  await assert.rejects(connection);
+  assert.equal(remote.closeCount, 1);
+  const ready = deferred();
+  f.ctx.on('exec-hosts/change', () => {
+    if (f.ctx.get('execHosts')?.list().some(host => host.handle === `app-ssh-${saved.id}`)) ready.resolve();
+  });
+  await f.ctx.plugin(f.Registry, { connectTimeoutMs: 5000 });
+  await ready.promise;
+  assert.deepEqual(f.ctx.execHosts.list(), [{ handle: `app-ssh-${saved.id}`, displayName: renamed.name }]);
+});
+
 integration('disposal before queued setup prevents a late registration', async t => {
   const f = await fixture(t);
   const setup = f.manager.syncHosts([saved]);

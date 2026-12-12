@@ -27,19 +27,20 @@ after(async () => {
 async function load() {
   const require = createRequire(join(resolve(prefix), 'package.json'));
   const engine = name => import(pathToFileURL(require.resolve(name)).href);
-  const [{Context}, {default: WebServer}, Connection, {default: WebSocket}, Bridge] = await Promise.all([
+  const [{Context}, {default: WebServer}, Connection, {default: WebSocket}, {default: Registry}, Bridge] = await Promise.all([
     engine('@deepseek-ai/cordis'), engine('@deepseek-ai/dsh-host-webserver'),
-    engine('@deepseek-ai/dsh-client-connection'), engine('ws'), import(pathToFileURL(resolve(entry)).href),
+    engine('@deepseek-ai/dsh-client-connection'), engine('ws'), engine('@deepseek-ai/dsh-exec-host'),
+    import(pathToFileURL(resolve(entry)).href),
   ]);
   runtime = await mkdtemp(join(tmpdir(), 'dsh-app-exec-host-routes-'));
   priorHome = process.env.DSH_HOME;
   process.env.DSH_HOME = join(runtime, 'home');
   await mkdir(process.env.DSH_HOME);
-  return {Context, WebServer, Connection, WebSocket, Bridge};
+  return {Context, WebServer, Connection, WebSocket, Registry, Bridge};
 }
 
-async function fixture(t, {enabled = true, pause = false} = {}) {
-  const {Context, WebServer, Connection, WebSocket, Bridge} = await (modules ??= load());
+async function fixture(t, {enabled = true, pause = false, registry = false} = {}) {
+  const {Context, WebServer, Connection, WebSocket, Registry, Bridge} = await (modules ??= load());
   const ctx = new Context(), clients = [];
   const arrived = Promise.withResolvers(), release = Promise.withResolvers();
   t.after(async () => {
@@ -49,6 +50,10 @@ async function fixture(t, {enabled = true, pause = false} = {}) {
   });
   await ctx.plugin(WebServer, {host: '127.0.0.1', port: 0, compression: 'none'});
   await ctx.plugin(Connection);
+  if (registry) {
+    ctx.provide('profileContext', {installAnchor: join(resolve(prefix), 'package.json')});
+    await ctx.plugin(Registry);
+  }
   const owner = ctx.connection.createPeer({principal: {kind: 'owner'}});
   const guest = ctx.connection.createPeer({principal: {kind: 'guest'}});
   ctx.connection.authentication.register({authenticate(request) {
@@ -126,6 +131,24 @@ test('saved-host wire data exposes metadata and owner revocation settles active 
   await rejected;
   assert.equal(broker.connected, false);
   assert.deepEqual(broker.hosts, []);
+});
+
+test('App host metadata reaches the official registry through the mounted bridge and retires on disconnect', options, async t => {
+  const f = await fixture(t, {registry: true}), app = f.connect();
+  assert.equal((await app.opened).opened, true);
+  await app.next('ready');
+  const registered = Promise.withResolvers(), removed = Promise.withResolvers();
+  f.ctx.on('exec-hosts/change', () => {
+    if (f.ctx.execHosts.list().length) registered.resolve();
+    else removed.resolve();
+  });
+  app.send({v: 1, type: 'hosts', hosts: [saved]});
+  await registered.promise;
+  assert.deepEqual(f.ctx.execHosts.list(), [{handle: 'app-ssh-desk', displayName: saved.name}]);
+  assert.equal((await (await f.request()).json()).available, true);
+  app.ws.close();
+  await removed.promise;
+  assert.deepEqual(f.ctx.execHosts.list(), []);
 });
 
 test('execution host channel refuses missing credentials, guests and disabled local transport', options, async t => {

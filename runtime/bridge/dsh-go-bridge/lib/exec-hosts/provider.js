@@ -15,7 +15,10 @@ async function loadEngine(ctx) {
 
 // The owner-authenticated broker already validates, selects and freezes these
 // public fields. Keep one wire boundary rather than a second metadata schema.
-const hostRecords = hosts => new Map(hosts.map(host => [host.id, { host, signature: JSON.stringify(host) }]));
+const hostRecords = hosts => new Map(hosts.map(host => {
+  const { name, ...connection } = host;
+  return [host.id, { host, signature: JSON.stringify(connection) }];
+}));
 
 /** Register only the current owner's public saved-host metadata in execHosts. */
 export function createAppExecHostProviders(ctx, broker) {
@@ -37,7 +40,11 @@ export function createAppExecHostProviders(ctx, broker) {
   async function reconcile(request, revision) {
     if (closed || revision !== generation) return;
     for (const [id, record] of mounted) {
-      if (request.get(id)?.signature !== record.signature) await remove(id, record);
+      const entry = request.get(id);
+      if (entry?.signature !== record.signature) await remove(id, record);
+      // rc.1 cannot update registered metadata. Keep active work on a rename;
+      // a later dependency remount reads the latest display name instead.
+      else record.host = entry.host;
     }
     if (closed || revision !== generation || request.size === 0) return;
     const engine = await (modules ??= loadEngine(ctx).catch(error => { modules = undefined; throw error; }));
