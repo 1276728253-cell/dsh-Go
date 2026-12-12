@@ -346,6 +346,7 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
   }
   function resultCapability() {
     const tool = defineTool({ name: 'get_media_result', description: '读取本会话媒体后台任务的最终文件与卡片；不会重新生成或再次收费。',
+      host: 'independent',
       parameters: { job_id: { type: 'string', required: true } }, output,
       isConcurrencySafe: () => true,
       execute(args, exec) {
