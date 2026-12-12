@@ -336,16 +336,39 @@ class ArtifactFiles {
         onProgress: onProgress,
       );
 
+  // Android share_plus uses the input path's basename and may settle a
+  // superseded call before native preparation reads it. Keep named copies
+  // in the artifact cache, independent of that call's completion.
+  Future<File> _namedSnapshotShare(File source, String name) async {
+    final root = await _cacheRoot();
+    final directory = Directory('${root.path}/artifacts/snapshot-${source.uri.pathSegments.last}');
+    final target = File('${directory.path}/${_safeName(name)}');
+    if (await target.exists()) return target;
+    await directory.create(recursive: true);
+    final staging = await directory.createTemp('.part-');
+    try {
+      final part = await source.copy('${staging.path}/image');
+      return await part.rename(target.path);
+    } finally {
+      await staging.delete(recursive: true);
+    }
+  }
+
   /// The system share sheet with the file.
   Future<void> share(String sessionId, Artifact artifact, {void Function(double?)? onProgress}) => _fileAction(
     sessionId,
     artifact,
-    (file) => _share(
-      ShareParams(
-        files: [XFile(file.path, mimeType: artifact.mimeType, name: artifact.name)],
-        fileNameOverrides: [artifact.name],
-      ),
-    ),
+    (file) async {
+      if (_operatingSystem == 'android' && artifact.snapshotImage && artifact.kind == ArtifactKind.image) {
+        file = await _namedSnapshotShare(file, artifact.name);
+      }
+      await _share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: artifact.mimeType, name: artifact.name)],
+          fileNameOverrides: [artifact.name],
+        ),
+      );
+    },
     onProgress: onProgress,
   );
 
