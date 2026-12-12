@@ -30,29 +30,32 @@ class _FullscreenDraftState extends State<FullscreenDraft> {
   Widget _editor(BuildContext context) {
     final l10n = context.l10n;
     return BlockSemantics(
-      child: MediaQuery.fromView(
-        view: View.of(context),
-        child: Scaffold(
-          backgroundColor: Theme.of(context).colorScheme.surface,
-          body: SafeArea(
-            child: TextFieldTapRegion(
-              groupId: widget.groupId,
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(child: Text(l10n.commonEdit, style: Theme.of(context).textTheme.titleMedium)),
-                            TextButton(onPressed: widget.onDone, child: Text(l10n.commonDone)),
-                          ],
-                        ),
-                        Expanded(child: widget.child),
-                      ],
+      // Keep keyboard traversal inside the overlay while the chat stays mounted.
+      child: FocusScope(
+        child: MediaQuery.fromView(
+          view: View.of(context),
+          child: Scaffold(
+            backgroundColor: Theme.of(context).colorScheme.surface,
+            body: SafeArea(
+              child: TextFieldTapRegion(
+                groupId: widget.groupId,
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: AppSpace.floatingWidth),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: Text(l10n.commonEdit, style: Theme.of(context).textTheme.titleMedium)),
+                              TextButton(onPressed: widget.onDone, child: Text(l10n.commonDone)),
+                            ],
+                          ),
+                          Expanded(child: widget.child),
+                        ],
+                      ),
                     ),
                   ),
                 ),

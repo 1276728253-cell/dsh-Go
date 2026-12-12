@@ -529,11 +529,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
         child: ListenableBuilder(
           // The editor listens to text, selection and composing changes itself.
           // Its surrounding controls only need the draft's empty/nonempty edge.
-          listenable: Listenable.merge([
-            _draftEmpty,
-            ?voice,
-            if (widget.onFullscreenChanged != null) ?widget.focusNode,
-          ]),
+          listenable: Listenable.merge([_draftEmpty, ?voice]),
           builder: (context, _) {
             final fullscreen = widget.fullscreen;
             final phase = voice?.phase ?? VoicePhase.idle;
@@ -683,24 +679,6 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               },
             );
             final footer = widget.footer;
-            final expand =
-                widget.onFullscreenChanged != null &&
-                    !keyBusy &&
-                    phase == VoicePhase.idle &&
-                    (widget.focusNode?.hasFocus == true || !_draftEmpty.value)
-                ? TextFieldTapRegion(
-                    groupId: widget.groupId,
-                    child: SizedBox.square(
-                      dimension: _keySize,
-                      child: IconButton(
-                        padding: EdgeInsets.zero,
-                        tooltip: l10n.viewAppFullscreen,
-                        icon: const Icon(AppIcons.fullscreen, size: 20),
-                        onPressed: () => widget.onFullscreenChanged!(true),
-                      ),
-                    ),
-                  )
-                : null;
             final accessorySlot = SmoothSize(
               duration: AppMotion.of(context, AppMotion.quick),
               curve: AppMotion.std,
@@ -723,7 +701,6 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
               ),
             );
             final actions = <Widget>[
-              if (footer == null) ?expand,
               accessorySlot,
               if (micAvailable && !empty && !keyBusy)
                 Padding(
@@ -758,18 +735,10 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                         ? const SizedBox.shrink()
                         : FadeTransition(
                             opacity: _footerFade,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Flexible(
-                                  child: Listener(
-                                    behavior: HitTestBehavior.translucent,
-                                    onPointerDown: (_) => _clearHiddenKeyboardFocus(),
-                                    child: footer,
-                                  ),
-                                ),
-                                ?expand,
-                              ],
+                            child: Listener(
+                              behavior: HitTestBehavior.translucent,
+                              onPointerDown: (_) => _clearHiddenKeyboardFocus(),
+                              child: footer,
                             ),
                           ),
                     // Exactly a key tall, whatever sits beside the key: the row's height is

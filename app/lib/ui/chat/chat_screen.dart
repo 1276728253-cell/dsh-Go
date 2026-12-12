@@ -2650,8 +2650,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                       onDismiss: _dismissSendToolbar,
                                       panel: _SendModeToolbar(onPick: _pickSendToolbarMode),
                                       bar: Composer(
-                                        // Undo history belongs to this draft, not to the shared controller.
-                                        key: ObjectKey(_draftScope),
+                                        // Same-host reconnects must not detach an active hold or its editor.
+                                        key: ValueKey((host, sessionId)),
                                         fullscreen: _fullscreenDraft,
                                         onFullscreenChanged: _setDraftEditor,
                                         hardwareEnterSends: ref.watch(
@@ -2699,7 +2699,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                         onContentInserted: connected ? _pasteContent : null,
                                         onStop: _stop,
                                         hasAttachments: _drafts.isNotEmpty,
-                                        leading: AttachButton(onPressed: connected ? _attach : null),
+                                        leading: TextFieldTapRegion(
+                                          groupId: _composerGroup,
+                                          child: AttachButton(
+                                            onPressed: connected ? _attach : null,
+                                            onExpand: _creating == null && _syncWait == null
+                                                ? () => _setDraftEditor(true)
+                                                : null,
+                                          ),
+                                        ),
                                         keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
                                         footer: _composerOpens(context) && !isChild
                                             ? ComposerModelPill(

@@ -5,6 +5,8 @@ import 'package:dsh_app/ui/chat/chat_list.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
 import 'package:dsh_app/ui/chat/fullscreen_draft.dart';
+import 'package:dsh_app/ui/chat/widgets/attachments.dart';
+import 'package:dsh_app/ui/chat/widgets/plus_panel.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
@@ -53,6 +55,64 @@ Future<TextEditingController> _open(
 const _draft = 'first\nsecond\nthird\nfourth\nfifth\nsixth';
 
 void main() {
+  testWidgets('holding plus previews expansion in place; dragging away or cancellation keeps the draft', (
+    tester,
+  ) async {
+    final input = await _open(tester, size: const Size(390, 844));
+    await tester.enterText(find.byType(TextField), 'keep this');
+    await pumpFrames(tester);
+    final plus = find.byType(AttachButton);
+    final bounds = tester.getRect(plus);
+    expect(find.byIcon(AppIcons.fullscreen), findsNothing);
+    for (final interrupted in [true, false]) {
+      final hold = await tester.startGesture(bounds.center);
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.descendant(of: plus, matching: find.byIcon(AppIcons.scrollToTop)), findsOneWidget);
+      expect(find.byIcon(AppIcons.add), findsNothing);
+      expect(find.byType(FullscreenDraft), findsNothing);
+      expect(tester.getRect(plus), bounds);
+      if (interrupted) {
+        await hold.cancel();
+      } else {
+        await hold.moveBy(const Offset(70, 0));
+        await tester.pump();
+        expect(find.byIcon(AppIcons.add), findsOneWidget);
+        await hold.up();
+      }
+      await pumpFrames(tester);
+      expect(input.text, 'keep this');
+      expect(find.byIcon(AppIcons.add), findsOneWidget);
+      expect(find.byType(FullscreenDraft), findsNothing);
+      expect(find.byType(PlusTile), findsNothing);
+    }
+    await tester.tap(plus);
+    await pumpFrames(tester);
+    expect(find.byType(PlusTile), findsWidgets);
+    expect(find.byType(FullscreenDraft), findsNothing);
+    expect(input.text, 'keep this');
+  });
+
+  testWidgets('release on plus expands a blank draft and Tab stays inside the editor', (tester) async {
+    await _open(tester, size: const Size(844, 390));
+    final hold = await tester.startGesture(tester.getCenter(find.byType(AttachButton)));
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(find.byType(FullscreenDraft), findsNothing);
+    await hold.up();
+    await pumpFrames(tester);
+    expect(find.byType(FullscreenDraft), findsOneWidget);
+    expect(find.byType(PlusTile), findsNothing);
+    final focus = tester.widget<TextField>(find.byType(TextField)).focusNode!;
+    expect(focus.hasFocus, isTrue);
+    for (var i = 0; i < 4; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.nearestScope, same(focus.nearestScope));
+    }
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await pumpFrames(tester);
+    expect(find.byType(FullscreenDraft), findsNothing);
+  });
+
   testWidgets('fullscreen reuses the focused field through composition, rotation and Done', (tester) async {
     final input = await _open(tester, size: const Size(390, 844), keyboard: 320);
     final field = find.byType(TextField);
@@ -68,7 +128,7 @@ void main() {
     tester.testTextInput.updateEditingValue(composing);
     await tester.pump();
     final logStart = tester.testTextInput.log.length;
-    await tester.tap(find.byIcon(AppIcons.fullscreen));
+    await tester.longPress(find.byType(AttachButton));
     await pumpFrames(tester);
     expect(tester.widget<TextField>(field).expands, isTrue);
     expect(tester.getSize(field).height, greaterThan(360));
@@ -110,7 +170,7 @@ void main() {
     final field = find.byType(TextField);
     await tester.showKeyboard(field);
     await pumpFrames(tester);
-    await tester.tap(find.byIcon(AppIcons.fullscreen));
+    await tester.longPress(find.byType(AttachButton));
     await pumpFrames(tester);
     expect(find.byIcon(AppIcons.send), findsNothing);
     await tester.enterText(field, _draft);

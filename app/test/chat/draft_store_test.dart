@@ -130,7 +130,7 @@ void main() {
     final field = find.byType(TextField);
     await tester.enterText(field, '@lib/a.dart ');
     await pumpFrames(tester);
-    await tester.tap(find.byIcon(AppIcons.fullscreen));
+    await tester.longPress(find.byType(AttachButton));
     await pumpFrames(tester);
     expect(tester.widget<TextField>(field).expands, isTrue);
     final editor = tester.state<EditableTextState>(find.byType(EditableText));
@@ -188,7 +188,8 @@ void main() {
     bridge.emit(const VoicePartial('听写内容'));
     await tester.pump();
     expect(voice.active, isTrue);
-    expect(find.byIcon(AppIcons.fullscreen), findsNothing);
+    await pumpFrames(tester);
+    expect(find.byType(AttachButton), findsNothing);
     final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
     container.read(currentSessionProvider.notifier).select('b');
     await tester.pump();
