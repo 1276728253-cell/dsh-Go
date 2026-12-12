@@ -5,6 +5,7 @@
 # Remove only an acquired temporary after write, sync or close failure: 0.3 leaks its path before materialize can clean it; materialize-temp.test.mjs covers retry, aggregate errors and foreign ownership.
 # Keep asynchronous schedule notices outside management leases and fence first live writes before queue publication (session-first-write.test.mjs).
 # Recheck live input after joining a drain: an already-resolved empty drain can hide newly buffered recovery from flush; input-recovery-jsonl-drain covers publication, shared failures and retry.
+# Roll back a close-only append failure before retry can duplicate event sequence numbers; jsonl-append-close.test.mjs checks the real flush and cold-read boundary.
 --- a/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js
 @@ -1,7 +1,8 @@
@@ -447,7 +448,15 @@
  		}
  		return tmp;
  	}
-@@ -3511,7 +3605,7 @@
+@@ -3442,6 +3536,7 @@
+ 			try {
+ 				await handle.writeFile(content);
+ 				await handle.sync();
++				await closeAppendHandle();
+ 			} catch (error) {
+ 				try {
+ 					await closeAppendHandle();
+@@ -3511,7 +3606,7 @@
  		const handle = await open(path, "r");
  		try {
  			signal?.throwIfAborted();
@@ -456,7 +465,7 @@
  			const chunk = Buffer.alloc(8192);
  			for (;;) {
  				signal?.throwIfAborted();
-@@ -3519,20 +3613,23 @@
+@@ -3519,20 +3614,23 @@
  				signal?.throwIfAborted();
  				if (bytesRead === 0) return void 0;
  				signal?.throwIfAborted();
@@ -486,7 +495,7 @@
  			}
  		} finally {
  			await handle.close();
-@@ -3561,6 +3658,7 @@
+@@ -3561,6 +3659,7 @@
  	}
  	/** Find the unique authoritative generation for an id across project directories. */
  	async findLog(id, signal) {
@@ -494,7 +503,7 @@
  		const matches = [];
  		for (const project of await this.listProjectDirs(signal)) {
  			signal?.throwIfAborted();
-@@ -3586,14 +3684,14 @@
+@@ -3586,14 +3685,14 @@
  	/** Reject metadata that does not identify the selected physical log. */
  	async assertStoredIdentity(path, storedVersion, meta, expectedId, signal) {
  		signal?.throwIfAborted();
@@ -513,7 +522,7 @@
  		signal?.throwIfAborted();
  	}
  	/** Validate a supported historical header against the selected source path. */
-@@ -3627,19 +3725,24 @@
+@@ -3627,19 +3726,24 @@
  			signal?.throwIfAborted();
  			const entries = await readdir(this.root, { withFileTypes: true });
  			signal?.throwIfAborted();
@@ -542,7 +551,7 @@
  		return entries.filter((entry) => entry.isDirectory()).map((entry) => join(project, entry.name));
  	}
  	/** Reject a root that already belongs to the other physical encoding. */
-@@ -3653,7 +3756,11 @@
+@@ -3653,7 +3757,11 @@
  	*/
  	checkRootEncoding() {
  		const generations = this.listGenerations();
@@ -555,7 +564,7 @@
  		return {
  			checked: this.rootEncodingCheck,
  			generations
-@@ -3707,10 +3814,10 @@
+@@ -3707,10 +3815,10 @@
  		return this.compression === "zstd" ? "none" : "zstd";
  	}
  	encodingMismatch(path) {
