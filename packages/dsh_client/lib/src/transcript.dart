@@ -117,6 +117,7 @@ final class ToolChatItem extends ChatItem {
     required this.arguments,
     required this.status,
     this.seq,
+    this.callSeq,
     this.phoneRunId,
     this.resultParts = const [],
     this.failure,
@@ -132,6 +133,10 @@ final class ToolChatItem extends ChatItem {
   final String arguments;
   final ToolStatus status;
   final int? seq;
+
+  /// The actual `tool/call` event, distinct even when the provider reuses an ID.
+  /// Null before dispatch or when an item is constructed without a call event.
+  final int? callSeq;
   final String? phoneRunId;
   final List<Part> resultParts;
   final ToolFailure? failure;
@@ -144,7 +149,11 @@ final class ToolChatItem extends ChatItem {
   String get resultText => resultParts.whereType<TextPart>().map((p) => p.text).join();
 
   @override
-  String get key => name == 'mcp__phone__task' && seq != null ? 'phone-call:$seq:$callId' : 't$callId';
+  String get key => name == 'mcp__phone__task' && seq != null
+      ? 'phone-call:$seq:$callId'
+      : callSeq == null
+      ? 't$callId'
+      : 'tool-call:$callSeq:$callId';
 }
 
 /// Turn-level notices: errors, cancellation, retries, max-tokens.
@@ -613,7 +622,7 @@ class _DurableFold {
   final bool showSyntheticUserMessages;
   final items = <Object>[];
   final tools = <String, _ToolBuilder>{};
-  final phoneCallsBySeq = <int, _ToolBuilder>{};
+  final callsBySeq = <int, _ToolBuilder>{};
   final splitCallIds = <String>{};
   final approvalCalls = <String, ({String callId, _ToolBuilder? owner})>{};
   final messageKeys = <String>{};
@@ -634,10 +643,8 @@ class _DurableFold {
 
   _ToolBuilder tool(String callId, String name, String arguments, int seq, {bool start = false}) {
     final previous = tools[callId];
-    if (previous != null &&
-        !(start && previous.dispatched && (previous.phoneRunId != null || name == 'mcp__phone__task'))) {
-      return previous;
-    }
+    // An advertised call and its dispatch share a builder; a later start is a new invocation.
+    if (previous != null && !(start && previous.dispatched)) return previous;
     if (previous != null) splitCallIds.add(callId);
     final builder = _ToolBuilder(callId, name, arguments, seq);
     tools[callId] = builder;
@@ -693,19 +700,19 @@ class _DurableFold {
           tool(call.id, call.name, call.arguments, event.seq, start: true);
         }
       case ToolCallEvent():
-        final builder = tool(event.callId, event.name, event.arguments, event.seq, start: true)..dispatched = true;
+        final builder = tool(event.callId, event.name, event.arguments, event.seq, start: true)
+          ..dispatched = true
+          ..callSeq = event.seq;
+        callsBySeq[event.seq] = builder;
         if (event.name == 'mcp__phone__task') {
           builder.phoneRunId = event.phoneRunId;
-          builder.phoneCallSeq = event.seq;
-          phoneCallsBySeq[event.seq] = builder;
         }
       case ToolResultEvent():
-        final referenced = phoneCallsBySeq[event.callSeq];
+        final referenced = callsBySeq[event.callSeq];
         if (referenced != null && referenced.callId != event.callId) break;
-        // A late or paged-out result must never settle a newer phone call with the same id.
+        // A result whose start is paged out must not settle another call with the same provider ID.
         final current = tools[event.callId];
-        if (referenced == null &&
-            (current?.phoneRunId != null || (event.callSeq != null && current?.phoneCallSeq != null))) {
+        if (referenced == null && (current?.phoneRunId != null || (event.callSeq != null && current != null))) {
           break;
         }
         final builder = referenced ?? tool(event.callId, 'tool', '', event.seq);
@@ -774,7 +781,7 @@ class _ToolBuilder {
   final String arguments;
   final int seq;
   String? phoneRunId;
-  int? phoneCallSeq;
+  int? callSeq;
   bool dispatched = false;
   bool approvalAsked = false;
   bool turnEnded = false;
@@ -799,11 +806,13 @@ class _ToolBuilder {
     } else {
       status = ToolStatus.running;
     }
+    final itemSeq = name == 'mcp__phone__task' ? callSeq ?? seq : seq;
     final built = _item;
     if (built != null &&
         built.status == status &&
         built.phoneRunId == phoneRunId &&
-        built.seq == (phoneCallSeq ?? seq) &&
+        built.seq == itemSeq &&
+        built.callSeq == callSeq &&
         identical(_itemResult, result) &&
         // Read from the event's data each time, not kept with it.
         identical(built.meta, result?.meta) &&
@@ -817,7 +826,8 @@ class _ToolBuilder {
       name: name,
       arguments: arguments,
       status: status,
-      seq: phoneCallSeq ?? seq,
+      seq: itemSeq,
+      callSeq: callSeq,
       phoneRunId: phoneRunId,
       resultParts: result?.message.parts ?? const [],
       failure: result?.failure,
