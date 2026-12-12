@@ -238,7 +238,7 @@ void main() {
     final rig = _Rig();
     addTearDown(rig.bridge.close);
     await rig.start();
-    const command = r"sh -c 'printf %s \"$HOME\"'";
+    const command = r"""sh -c 'printf %s "$HOME"'""";
     rig.open('binary', command: command);
     final channel = await rig.channel('binary');
     expect(rig.transports.single.commands.single, command);
