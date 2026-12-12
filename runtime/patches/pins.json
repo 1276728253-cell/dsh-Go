@@ -991,11 +991,15 @@
     "dsh-skill-filesystem.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-skill-filesystem/lib/index.js": {
-          "after": "04472ebabfa9924c546be4886b159346ac84922c52a52a2e774d3bfe9c4f56ef",
+          "after": "8cd599e7ff5dbb44697f2e0184f1f80f957b7333cf678300176d31a8c0f01382",
           "before": "b001247494978632a39f3e98e1d9f7c5e9635f5a0d6115d852bee4770f199e8a"
         },
+        "node_modules/@deepseek-ai/dsh-skill-filesystem/src/discover.ts": {
+          "after": "18b3606300c1a551420d33ed660a7b4ffd3cd0bc8ddff1258655f72da58b6210",
+          "before": "a9b113638777178a57a23c5e0e69f5e5632cb494a0f32edb5015528747f26dd9"
+        },
         "node_modules/@deepseek-ai/dsh-skill-filesystem/src/index.ts": {
-          "after": "f34f9b272353a52e71ea1340cfa0cce93da1f49e24313a12ddbc956072d44ce0",
+          "after": "70e8c0cd30ae4dee09bb877e2c417b55e3a6db88c58dabf522544c342ce5317a",
           "before": "8c4c65d6f4dadf19bcba2b7a72be16878f2c8961e682dc64be32d38397247bd4"
         }
       }
