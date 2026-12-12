@@ -1047,7 +1047,7 @@
     "dsh-terminal-bash.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-terminal-bash/lib/index.js": {
-          "after": "724837328aec2a6bc0e6a833319ee63ebb0181c99f892e38951a9f619aecc37d",
+          "after": "9aec23be4c4000e6d6740029204f3aa8f4a6744934c51a0cfe18dbf9b5767ec6",
           "before": "30ba8ff500823e5faeaa3a52564672d9e97b994974824c39762f77b5eb260c5a"
         }
       }
