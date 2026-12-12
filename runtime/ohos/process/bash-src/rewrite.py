@@ -26,6 +26,18 @@ def rewrite(inputs):
     change(index, '}catch{return{error:L("",`bash: ${t}: No such file or directory\n`,1)}}}}var Ip=', '}catch(ohosError){return{error:L("",`bash: ${t}: ${' + denial('ohosError') + '?"EACCES: Permission denied":"No such file or directory"}\n`,1)}}}}var Ip=')
     change(index, 'catch{return h(L("",`bash: ${v}: No such file or directory\n`,1),y)}}else if(g.operator==="<>")', 'catch(ohosError){return h(L("",`bash: ${v}: ${' + denial('ohosError') + '?"EACCES: Permission denied":"No such file or directory"}\n`,1),y)}}else if(g.operator==="<>")')
     change(cat, '$(T),h+=`cat: ${y}: No such file or directory\n`,d=1', '$(T),h+=`cat: ${y}: ${' + denial('T') + '?"EACCES: Permission denied":"No such file or directory"}\n`,d=1')
+    # Force skips absent operands, but must report a refused mutation.
+    # Native grants keep errno codes; ReadWriteFs uses errno message prefixes.
+    rm = 'chunks/chunk-N6W6FM4N.js'
+    change(rm, 'catch(n){if(!a){let o=u(n);',
+           'catch(n){let o=u(n);if(!a||!(n?.code==="ENOENT"||n?.code==="ENOTDIR"||(n?.code==null&&/^(ENOENT|ENOTDIR):/.test(o)))){')
+    # A non-directory ancestor is not a confinement failure. Keep its errno
+    # without leaking the physical path from the underlying realpath error.
+    change(index, 'catch(n){if(n.code==="ENOENT"){let r=$e.dirname(e);',
+           'catch(n){if(n.code==="ENOTDIR")throw Object.assign(new Error("ENOTDIR: path component is not a directory"),{code:"ENOTDIR"});if(n.code==="ENOENT"){let r=$e.dirname(e);')
+    # A failed recursive symlink target keeps its original refusal result.
+    change(index, '}catch{}return $e.join(s,$e.basename(e))',
+           '}catch(ohosError){if(ohosError?.code==="ENOTDIR")return null}return $e.join(s,$e.basename(e))')
     change(index, 'r.appendResult(i,ii(i))', 'r.appendResult(i)')
     change(index, 'n.appendResult(f,ii(f))', 'n.appendResult(f)')
     change(index, 't.stdout=jf(t.stdout),t.stderr=jf(t.stderr),t', 'Kf(t)!=="bytes"&&t.stdoutKind!=="text"&&(t.stdout=jf(t.stdout)),t.stderrKind!=="bytes"&&t.stderrKind!=="text"&&(t.stderr=jf(t.stderr)),t')

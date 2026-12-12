@@ -85,3 +85,60 @@ test('narrower task scope is rejected rather than expanded to the whole grant',a
  const f=await fixture(t);assert.throws(()=>authority.issue([f.descriptor],{workspaceRoot:f.mountPoint+'/sub'}),{code:'ERR_WORKSPACE_SCOPE_UNSUPPORTED'});
  assert.throws(()=>authority.issue([f.descriptor]),{code:'ERR_WORKSPACE_SCOPE_UNSUPPORTED'});assert.equal(publisher.workspaceGrant('status',f.id,1).leases,0);
 });
+
+
+test('forced rm reports read-only rejection and still ignores absent files and directories', async t => {
+ const f = await fixture(t);
+ const child = Buffer.from('CHILD\0KEEP\n');
+ const physicalMarker = Buffer.from('TEMPORARY_MARKER');
+ await fsp.writeFile(path.join(f.temporary, 'marker'), physicalMarker);
+ await fsp.mkdir(path.join(f.selected, 'directory'));
+ await fsp.writeFile(path.join(f.selected, 'directory/child'), child);
+ const commands = [
+  { command: 'rm -f marker', denied: true },
+  { command: 'rm -f absent-file', denied: false },
+  { command: 'rm -f marker/child', denied: false },
+  { command: 'rm -rf directory', denied: true },
+  { command: 'rm -rf absent-directory', denied: false },
+ ];
+ const observations = [];
+ for (const entry of commands) {
+  const response = await run(f, entry.command, true);
+  observations.push({ ...entry, response,
+   markerHex: (await fsp.readFile(path.join(f.selected, 'marker'))).toString('hex'),
+   childHex: (await fsp.readFile(path.join(f.selected, 'directory/child'))).toString('hex'),
+   grant: publisher.workspaceGrant('status', f.id, 1),
+  });
+ }
+ const physicalResponse = await run(f, 'rm -f marker/child', true, { cwd: f.temporary });
+ const physical = { command: 'rm -f marker/child', response: physicalResponse,
+  markerHex: (await fsp.readFile(path.join(f.temporary, 'marker'))).toString('hex'),
+  grant: publisher.workspaceGrant('status', f.id, 1),
+ };
+ // Capture every requested command before the behavioral assertions so a
+ // failed refusal does not hide the missing-path controls or lease cleanup.
+ t.diagnostic(JSON.stringify({ fixtureRoot: f.root, readOnly: true, observations, physical }));
+ for (const entry of observations) {
+  const message = JSON.stringify(entry);
+  assert.equal(entry.response.failure, undefined, message);
+  assert.equal(entry.response.result.stdout, '', message);
+  assert.equal(entry.markerHex, Buffer.from('MARKER').toString('hex'), message);
+  assert.equal(entry.childHex, child.toString('hex'), message);
+  assert.equal(entry.grant.leases, 0, message);
+  if (entry.denied) {
+   assert.notEqual(entry.response.result.exitCode, 0, message);
+   assert.match(entry.response.result.stderr, /EACCES|OHOS_SANDBOX_DENIED/, message);
+  } else {
+   assert.equal(entry.response.result.exitCode, 0, message);
+   assert.equal(entry.response.result.stderr, '', message);
+  }
+ }
+ assert.equal(physical.response.failure, undefined, JSON.stringify(physical));
+ assert.equal(physical.response.result.exitCode, 0, JSON.stringify(physical));
+ assert.equal(physical.response.result.stdout, '', JSON.stringify(physical));
+ assert.equal(physical.response.result.stderr, '', JSON.stringify(physical));
+ assert.equal(physical.markerHex, physicalMarker.toString('hex'), JSON.stringify(physical));
+ assert.equal(physical.grant.leases, 0, JSON.stringify(physical));
+ assert.equal(fs.existsSync(path.join(f.selected, 'absent-file')), false);
+ assert.equal(fs.existsSync(path.join(f.selected, 'absent-directory')), false);
+});
