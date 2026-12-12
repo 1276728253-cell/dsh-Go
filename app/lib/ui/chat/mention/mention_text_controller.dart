@@ -33,6 +33,17 @@ class MentionTextController extends TextEditingController {
   /// The references in [text], in order.
   List<MentionToken> get tokens => _tokens;
 
+  // Two conversations can differ by one letter inside a chip. A whole draft
+  // replacement is not a partial deletion of the previous conversation’s chip.
+  void restoreDraft(String text) {
+    _tokens = parseDraftMentions(text);
+    _provisional = TextRange.empty;
+    super.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
   TextRange _provisional = TextRange.empty;
 
   /// Dictated text that is not final yet; drawn muted.

@@ -165,6 +165,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
   bool _requestingPermission = false;
 
   VoicePhase _phase = VoicePhase.idle;
+  bool _holding = false;
   VoiceEngine? _engine;
   VoiceMode _runMode = VoiceMode.auto;
   int _operation = 0;
@@ -185,6 +186,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
 
   VoicePhase get phase => _phase;
   bool get active => _phase != VoicePhase.idle;
+  bool get holding => _holding;
   VoiceEngine? get engine => _engine;
   bool get engineReady => _caps.recorder && (_catalog?.current(client()) ?? false);
   bool get available =>
@@ -273,10 +275,15 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     scheduleMicrotask(() => unawaited(refresh()));
   }
 
-  Future<void> start() async {
-    if (_cancelling case final pending?) await pending;
+  Future<void> start({bool hold = false}) async {
+    if (_cancelling case final pending?) {
+      // A queued hold could start after the finger has already lifted.
+      if (hold) return;
+      await pending;
+    }
     if (active || _disposed || !_foreground) return;
     final operation = ++_operation;
+    _holding = hold;
     _fallbackTried = false;
     _switching = false;
     _runClient = client();
@@ -583,8 +590,16 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     await _startRecorder(operation, target, fallback: true);
   }
 
+  Future<void> releaseHold({bool interrupted = false}) async {
+    if (!_holding || _disposed) return;
+    // Invalidate pending permission/model requests before they can open the mic.
+    if (interrupted || _phase == VoicePhase.starting) return cancel();
+    return stop();
+  }
+
   Future<void> stop() async {
     if (_phase != VoicePhase.listening) return;
+    _holding = false;
     final operation = _operation;
     Feel.moment(Haptic.micOff, Cue.micOff);
     _setPhase(VoicePhase.transcribing);
@@ -684,7 +699,9 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     // The app holds the microphone permission (checked before starting), so
     // ERROR_INSUFFICIENT_PERMISSIONS here is the service's own: Xiaomi's 小爱
     // without its permissions, a vendor service refusing other apps.
+    // Fallback records fresh audio. Never reopen the mic after a stop.
     if (_engine == VoiceEngine.system &&
+        _phase != VoicePhase.transcribing &&
         _runMode == VoiceMode.auto &&
         !_fallbackTried &&
         (VoiceError.canFallback(code) || code == VoiceError.permission)) {
@@ -784,6 +801,7 @@ class VoiceInputController extends ChangeNotifier with WidgetsBindingObserver {
     if (_liveShown) _restoreDraft();
     _liveShown = false;
     _operation++;
+    _holding = false;
     _requestingPermission = false;
     _switching = false;
     _target = null;

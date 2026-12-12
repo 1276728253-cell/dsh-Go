@@ -76,10 +76,17 @@ class _QuestionCardState extends State<QuestionCard> {
     super.dispose();
   }
 
+  // 用户主动收起的自填内容只留作草稿,不参与校验和提交。
+  String? _customAnswer(int i) {
+    if (!_customOpen[i]) return null;
+    final text = _custom[i].text.trim();
+    return text.isEmpty ? null : text;
+  }
+
   /// 每题都要有答案(选项或自填)才能提交。
   bool get _complete {
     for (var i = 0; i < widget.request.questions.length; i++) {
-      if (_picked[i].isEmpty && _custom[i].text.trim().isEmpty) return false;
+      if (_picked[i].isEmpty && _customAnswer(i) == null) return false;
     }
     return true;
   }
@@ -93,11 +100,6 @@ class _QuestionCardState extends State<QuestionCard> {
         picked
           ..clear()
           ..add(option);
-        // 单选题点了选项就收起自填,避免两份答案互相打架。
-        if (widget.request.questions[q].options.isNotEmpty) {
-          _custom[q].clear();
-          _customOpen[q] = false;
-        }
       }
     });
     _saveDraft();
@@ -115,7 +117,7 @@ class _QuestionCardState extends State<QuestionCard> {
             for (var j = 0; j < questions[i].options.length; j++)
               if (_picked[i].contains(j)) questions[i].options[j].label,
           ],
-          custom: _custom[i].text.trim().isEmpty ? null : _custom[i].text.trim(),
+          custom: _customAnswer(i),
         ),
     ];
     try {
