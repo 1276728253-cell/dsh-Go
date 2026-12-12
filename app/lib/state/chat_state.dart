@@ -1605,11 +1605,13 @@ class ChatController extends Notifier<ChatState> {
   /// A model call finished on the host: the tokens its provider reported go
   /// to the usage statistics. Only a new log record (after the cursor, before
   /// [Transcript.apply] moves it), never a snapshot's history, so a
-  /// reconnect replays nothing twice. A call that reported no usage adds
-  /// nothing.
+  /// reconnect replays nothing twice. A call with no usage still records
+  /// missing field coverage.
   void _countTokens(DshEvent event) {
     if (event is! SessionLogEvent || event.seq <= _transcript.cursor || !ref.mounted) return;
     if (event is! AssistantMessageEvent && event is! AssistantAttemptEvent) return;
+    // Screen lines mirror an earlier reply without starting another model call.
+    if (event is AssistantMessageEvent && event.message.id.startsWith('screen:')) return;
     final stats = ref.read(usageStatsProvider.notifier);
     if (stats.observesChatLogUsage) {
       final partial = event is! AssistantMessageEvent || event.interrupted;
