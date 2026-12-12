@@ -74,6 +74,7 @@ export function main(argv: string[]): Promise<number>
 
 export class SchemaSet {
   constructor(schemas?: Record<string, object>)
+  resolve(ref: string, file: string): { file: string; schema: unknown }
   /** Errors of `value` against `file#pointer` (e.g. 'contributions.schema.json', '/$defs/viewResponse'); empty when valid. */
   validate(value: unknown, file: string, pointer?: string): Array<{ path: string; schemaPath: string; message: string }>
 }
