@@ -150,6 +150,8 @@
     "node_modules/@deepseek-ai/dsh-read-aloud/lib/types/speech-text.js": "仅由未导出的朗读源码副本引用；正式bundle已内联Markdown构建依赖与转换实现",
     "node_modules/json-schema-to-ts/lib/types/*": "类型输出中的原始JavaScript副本含无扩展名导入；固定Node main使用lib/cjs，正式ESM消费由Node解析CJS",
     "node_modules/rrule/dist/esm/*": "rrule 2.8.1 的 module/类型分支供 bundler 使用，含无扩展名导入；固定 Node main 与唯一 DSH 消费者实际解析到 dist/es5/rrule.js，保留主入口和许可",
+    "node_modules/@google/genai/dist/index.mjs": "固定Node条件选择dist/node；通用回退bundle不进入设备入口，保留公开web/node/tokenizer/vertex_internal入口",
+    "node_modules/@google/genai/dist/index.cjs": "固定Node条件选择dist/node；通用回退bundle不进入设备入口，保留公开web/node/tokenizer/vertex_internal入口",
     "node_modules/yaml/browser/*": "固定Node的node条件使用dist；browser为非Node默认分支，保留dist及全部Node入口",
     "node_modules/undici/docs/*": "上游API说明文档；保留当前前缀固定版本的index/lib、package元数据与许可证，不合并两版本",
     "node_modules/openai/src/*.ts": "固定公开import/require入口均为已生成JS/MJS；仅删除src构建源码扩展，保留vendor许可、README与全部编译运行入口",
