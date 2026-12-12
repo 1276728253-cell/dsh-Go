@@ -55,7 +55,6 @@ class _AttachButtonState extends State<AttachButton> {
     final expand = widget.onExpand;
     final canAttach = widget.onPressed != null;
     final enabled = canAttach || expand != null;
-    final label = canAttach || expand == null ? l10n.chatAddAttachment : l10n.viewAppFullscreen;
     final keyShape = DshThemeStyle.of(context).keyShape;
     final fill = _armed ? scheme.primaryContainer : scheme.onSurface.withValues(alpha: 0.06);
     final key = InkResponse(
@@ -82,11 +81,11 @@ class _AttachButtonState extends State<AttachButton> {
     return Semantics(
       button: true,
       enabled: enabled,
-      label: label,
+      label: l10n.chatAddAttachment,
       onLongPress: expand,
       onLongPressHint: expand == null ? null : l10n.viewAppFullscreen,
       child: Tooltip(
-        message: label,
+        message: l10n.chatAddAttachment,
         triggerMode: expand == null ? null : TooltipTriggerMode.manual,
         child: Pressable(
           enabled: enabled,
