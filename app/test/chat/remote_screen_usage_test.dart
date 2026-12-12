@@ -11,8 +11,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../remote/support/ready_mux.dart';
 
-// Only the event transport and statistics persistence are replaced. The parser,
-// ChatController, local/remote ownership and token classification stay real.
+// The transport and statistics activation/persistence are controlled. Keep the
+// parser, ChatController, chatLogUsage ownership and token classification real.
 class _Client extends DshClient {
   _Client() : super(DshConnection(Uri.parse('http://127.0.0.1:9')));
   final _ready = ReadyMux();
@@ -88,7 +88,7 @@ SessionLogEvent _message(int seq, String id, {Map<String, Object?>? usage}) =>
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  testWidgets('remote screen mirrors remain visible without adding model settlements', (tester) async {
+  testWidgets('remote screen mirrors stay in transcript without model settlements', (tester) async {
     final client = _Client();
     final usage = _Usage();
     final container = _start(client, usage);
