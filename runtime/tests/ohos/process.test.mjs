@@ -303,3 +303,88 @@ test('dispose取消运行与排队任务并等待全部线程退出', async () =
   }
   assert.equal(separate.live.size, 0);
 });
+
+test('join ignore-case preserves the original join field', async t => {
+  const { createHash } = await import('node:crypto');
+  const directory = join(work, 'join-ignore-case');
+  const fileBytes = new Map([
+    ['left', Buffer.from('ALPHA Left_左🙂\n', 'utf8')],
+    ['right', Buffer.from('alpha Right_右é\n', 'utf8')],
+    ['fields', Buffer.from('Left2 ALPHA 中文\n', 'utf8')],
+    ['absent', Buffer.from('BETA Missing\n', 'utf8')],
+  ]);
+  const describeBytes = bytes => ({
+    bytes: bytes.length, hex: bytes.toString('hex'),
+    sha256: createHash('sha256').update(bytes).digest('hex'),
+  });
+  const snapshotFiles = async () => {
+    const result = {};
+    for (const name of fileBytes.keys()) {
+      try {
+        const path = join(directory, name), stat = await fs.lstat(path);
+        result[name] = { mode: stat.mode, size: stat.size, dev: stat.dev,
+          ino: stat.ino, nlink: stat.nlink, content: describeBytes(await fs.readFile(path)) };
+      } catch (error) {
+        result[name] = { errorCode: error.code, errorMessage: error.message };
+      }
+    }
+    return result;
+  };
+  // Comparison may fold case; the output join field keeps its source spelling.
+  const cases = [
+    { command: 'join left right', expected: Buffer.from('', 'utf8'), control: true },
+    { command: 'join -i right left', expected: Buffer.from('alpha Right_右é Left_左🙂\n', 'utf8'), control: true },
+    { command: 'join -i left right', expected: Buffer.from('ALPHA Left_左🙂 Right_右é\n', 'utf8') },
+    { command: 'join -i -1 2 -2 1 fields right', expected: Buffer.from('ALPHA Left2 中文 Right_右é\n', 'utf8') },
+    { command: 'join -i -a 1 left absent', expected: Buffer.from('ALPHA Left_左🙂\n', 'utf8') },
+    { command: 'join -i -a 2 absent left', expected: Buffer.from('ALPHA Left_左🙂\n', 'utf8') },
+  ];
+  try {
+    await fs.mkdir(directory);
+    for (const [name, bytes] of fileBytes) await fs.writeFile(join(directory, name), bytes);
+    const initialFiles = await snapshotFiles(), observations = [];
+    for (const entry of cases) {
+      const result = await run(['bash', '-c', entry.command], {
+        cwd: directory,
+        stdio: { stdin: 'ignore', stdout: { maxBytes: 65536 }, stderr: { maxBytes: 65536 } },
+      });
+      const waitForExit = await result.handle.waitForExit();
+      const stdout = result.handle.collected.stdout.snapshot();
+      const stderr = result.handle.collected.stderr.snapshot();
+      observations.push({
+        command: entry.command, exitCode: result.exitCode, signal: result.signal,
+        stdout: { ...describeBytes(stdout.bytes), totalBytes: stdout.totalBytes },
+        stderr: { ...describeBytes(stderr.bytes), totalBytes: stderr.totalBytes, text: result.stderr },
+        waitForExit, runtimeAfterExit: { live: runtime.live.size, prepared: runtime.prepared.size },
+        files: await snapshotFiles(),
+      });
+    }
+    t.diagnostic(JSON.stringify({ fixtureRoot: base, directory, stdin: 'ignore', initialFiles, observations }));
+
+    for (const [name, bytes] of fileBytes) {
+      assert.equal(initialFiles[name].content?.hex, bytes.toString('hex'), `fixture file: ${name}`);
+    }
+    for (const row of observations) {
+      assert.equal(row.exitCode, 0, `${row.command}: ${row.stderr.text}`);
+      assert.equal(row.signal, null, row.command);
+      assert.equal(row.stderr.hex, '', row.command);
+      assert.equal(row.stderr.totalBytes, 0, row.command);
+      assert.equal(row.stdout.totalBytes, row.stdout.bytes, row.command);
+      assert.equal(row.waitForExit, true, row.command);
+      assert.deepEqual(row.runtimeAfterExit, { live: 0, prepared: 0 }, row.command);
+      for (const [name, bytes] of fileBytes) {
+        assert.equal(row.files[name].content?.hex, bytes.toString('hex'), `${row.command}: ${name}`);
+      }
+    }
+    for (let i = 0; i < cases.length; i++) {
+      if (cases[i].control) assert.equal(observations[i].stdout.hex, cases[i].expected.toString('hex'), cases[i].command);
+    }
+    for (let i = 0; i < cases.length; i++) {
+      if (!cases[i].control) assert.equal(observations[i].stdout.hex, cases[i].expected.toString('hex'), cases[i].command);
+    }
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+    const removed = await fs.lstat(directory).then(() => false, error => error.code === 'ENOENT');
+    t.diagnostic(JSON.stringify({ cleanupDirectory: directory, removed }));
+  }
+});

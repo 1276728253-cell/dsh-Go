@@ -451,6 +451,10 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change('chunks/chunk-5ATEFZLC.js', 'p=t!==null?b(t,l):new Date',
            'p=t!==null?b(t,i?"UTC":l):new Date')
 
+    # Case folding is for matching; default output keeps the source join field.
+    change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
+           'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
