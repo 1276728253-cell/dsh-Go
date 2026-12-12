@@ -624,7 +624,7 @@ class _DurableFold {
     UserMessageEvent() => event.isHumanPrompt || showSyntheticUserMessages,
     AssistantMessageEvent() ||
     ToolCallEvent() ||
-    ToolResultEvent() ||
+    ToolResultEvent(isSurfaceReplacement: false) ||
     ApprovalAskedEvent(callId: _?) ||
     ApprovalDecidedEvent() ||
     TurnEndedEvent() ||
@@ -699,7 +699,7 @@ class _DurableFold {
           builder.phoneCallSeq = event.seq;
           phoneCallsBySeq[event.seq] = builder;
         }
-      case ToolResultEvent():
+      case ToolResultEvent(isSurfaceReplacement: false):
         final referenced = phoneCallsBySeq[event.callSeq];
         if (referenced != null && referenced.callId != event.callId) break;
         // A late or paged-out result must never settle a newer phone call with the same id.
