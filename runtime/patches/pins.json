@@ -903,7 +903,7 @@
     "dsh-session-persistence-jsonl.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js": {
-          "after": "3fef926ad9f79d52ec1b170c1b41cea6f64c0a14003e2e220c7e2711db63addc",
+          "after": "69125301dcf369fbba73ae0b5d287886113f6f8bc3692e34778d218bbcf013ee",
           "before": "062bedf05da1c2963f1549e2dcdff875cee774e92aeef1493078df1309a3ff05"
         }
       }
