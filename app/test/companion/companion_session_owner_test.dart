@@ -1132,6 +1132,39 @@ void main() {
       expect(((cached['local:local'] as Map)['model'] as Map)['model'], 'chosen-meanwhile');
     });
 
+    for (final failure in ['unavailable', 'unconfirmed']) {
+      test('an $failure rebind keeps her room and lets the same revision retry', () async {
+        saved('kept-room');
+        final host = await _BridgeHost.open(
+          refuseRebind: failure == 'unavailable' ? (503, 'companion/phone-memory-unavailable') : null,
+        );
+        host.confirmRebind = failure != 'unconfirmed';
+        final room = _Room(localClient: host.peer.client);
+        await room.sessions.ready;
+        final preferences = await SharedPreferences.getInstance();
+        final before = preferences.getString('companion_sessions');
+
+        await expectLater(send(room, revision: 5), throwsA(
+          failure == 'unavailable'
+              ? isA<DshRemoteException>().having((e) => e.code, 'code', 'companion/phone-memory-unavailable')
+              : isA<DshProtocolException>(),
+        ));
+        expect(host.paths, ['/api/session/projections', rebind]);
+        expect(host.archived, isEmpty);
+        expect(room.sessions.of(HostRef.local)?.sessionId, 'kept-room');
+        expect(room.sessions.of(HostRef.local)?.memoryControlRevision, 2);
+        expect(preferences.getString('companion_sessions'), before);
+
+        host.refuseRebind = null;
+        host.confirmRebind = true;
+        final retried = await send(room, revision: 5);
+        expect(retried.sessionId, 'kept-room');
+        expect(retried.memoryControlRevision, 5);
+        expect(host.paths, ['/api/session/projections', rebind, '/api/session/projections', rebind]);
+        expect(host.archived, isEmpty);
+      });
+    }
+
     // 409: another phone bound this room since, or the cutoff moved there.
     // 400: an older bridge that does not know ifOwned.
     for (final (status, code) in [(409, 'companion/memory-context-stale'), (400, 'companion/invalid-request')]) {
@@ -1152,7 +1185,7 @@ void main() {
 /// A loopback Host with the companion bridge: RPC over HTTP plus the phone
 /// memory binding routes, which the default carrier cannot reach.
 class _BridgeHost {
-  _BridgeHost._(this.peer, {required (int, String)? refuseRebind}) {
+  _BridgeHost._(this.peer, {this.refuseRebind}) {
     peer.respond = (request, body) async {
       final path = request.uri.path;
       if (path.startsWith('/dsh-go/v1/companion/phone-memory/')) {
@@ -1162,7 +1195,8 @@ class _BridgeHost {
             'error': {'code': code},
           }, status: status);
         } else {
-          await NotesPeer.json(request, body!);
+          await NotesPeer.json(request, path.endsWith('/rebind') && !confirmRebind
+              ? {...body!, 'archiveId': 'unconfirmed-archive'} : body!);
         }
         return;
       }
@@ -1198,6 +1232,8 @@ class _BridgeHost {
   }
 
   final NotesPeer peer;
+  (int, String)? refuseRebind;
+  bool confirmRebind = true;
   Future<void> Function()? beforeRebind;
   final archived = <String>[];
   int _created = 0;

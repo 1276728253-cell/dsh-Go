@@ -564,10 +564,10 @@ class CompanionSessions extends Notifier<Map<String, CompanionBinding>> {
               historyAfterSeq: memoryHistoryAfterSeq,
               ifOwned: true,
             );
-          } on DshRemoteException {
-            // Refused: a clean session below, as on a Host without this route.
-          } on DshProtocolException {
-            // Unconfirmed: the same.
+          } on DshRemoteException catch (error) {
+            // Only an ownership refusal or an older Host requires a clean
+            // room. A transient or unconfirmed rebind can retry this one.
+            if (error.code != 'companion/memory-context-stale' && error.code != 'companion/invalid-request') rethrow;
           }
           checkCurrent();
           // A model observed while the Host answered is in the latest binding.
