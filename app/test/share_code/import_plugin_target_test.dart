@@ -47,9 +47,8 @@ void main() {
         carrier.handlers['pluginManager/installBundle'] = (args) =>
             installResult(target: (args['spec'] as String).split('@').first);
       }
-      a.handlers['pluginManager/installBundle'] = (args) => args['spec'] == 'first-plugin@1.0.0'
-          ? firstReply.future
-          : installResult(target: 'next-plugin');
+      a.handlers['pluginManager/installBundle'] = (args) =>
+          args['spec'] == 'first-plugin@1.0.0' ? firstReply.future : installResult(target: 'next-plugin');
       final c = ProviderContainer(
         overrides: [
           activeHostProvider.overrideWith(FixedHost.new),
@@ -139,13 +138,7 @@ void main() {
     c.read(switchConnectionProvider.notifier).set(fakeHost(bc, kind: HostKind.ssh, label: 'B'));
     // No pump or queue read: enqueue must observe the changed owner itself.
     final outcome = await runner
-        .install(
-          const PluginInstallRequest(
-            name: 'next-plugin',
-            spec: 'next-plugin@2.0.0',
-            replaceInstalled: true,
-          ),
-        )
+        .install(const PluginInstallRequest(name: 'next-plugin', spec: 'next-plugin@2.0.0', replaceInstalled: true))
         .timeout(const Duration(seconds: 2));
     expect(outcome.ok, isFalse);
     for (final carrier in [a, b]) {
