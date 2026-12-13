@@ -670,12 +670,13 @@ export class CompanionTaskStore {
     }
   }
   async source(id, sourceRef, hostExecutionId, signal) {
-    const record = this.read(id);
+    const record = this.stored(id);
     if (hostExecutionId !== record.hostExecutionId)
       throw taskError(409, 'execution-mismatch', 'This source belongs to another task execution');
-    const source = record.kind === FIND_KIND ? Object.values(record.notes).flatMap(value => value.sources ?? [])
+    const selected = record.kind === FIND_KIND ? Object.values(record.notes).flatMap(value => value.sources ?? [])
       .find(value => value.sourceRef === sourceRef) : null;
-    if (!source) throw taskError(404, 'source-not-found', 'The source is not registered for this find task');
+    if (!selected) throw taskError(404, 'source-not-found', 'The source is not registered for this find task');
+    const source = clone(selected);
     const envelope = {v:1, hostStoreId:this.hostStoreId, taskId:id, hostExecutionId:record.hostExecutionId,
       sourceRef, taskRev:source.taskRev, stepKey:'readInputs', relativePath:source.entry.name, version:source.entry.version,
       mediaType:source.entry.name.toLowerCase().endsWith('.md')?'text/markdown':'text/plain', content:null, reason:null};
