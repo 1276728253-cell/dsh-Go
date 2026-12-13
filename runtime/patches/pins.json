@@ -935,7 +935,7 @@
     "dsh-session-reference.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-session-reference/lib/index.js": {
-          "after": "bbdd4822b0031b6c21e8309473cd76dc4f6761d3d9b6bfb014589758647d7868",
+          "after": "b5af0f6cba8f62561d265f82ce0d9da09750136d6e23e24b2daccc911961552f",
           "before": "111160feaccd86c0d68b2b3db87818194830e74a99e14065aaffba78aa29d51b"
         }
       }
