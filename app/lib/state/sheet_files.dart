@@ -179,11 +179,15 @@ List<SheetGrid> parseXlsx(Uint8List bytes, {int maxCells = 250000, int maxRows =
 
   final grids = <SheetGrid>[];
   var budget = maxCells;
-  for (final sheet in sheets) {
+  for (final (index, sheet) in sheets.indexed) {
     final xml = part(sheet.target);
     if (xml == null) continue;
-    final grid = _sheet(sheet.name, xml, shared, styles, date1904, maxRows, budget);
+    var grid = _sheet(sheet.name, xml, shared, styles, date1904, maxRows, budget);
     budget -= grid.rows.length * grid.columns;
+    if (budget <= 0 && index + 1 < sheets.length && !grid.truncated) {
+      // Later visible sheets still remain unread under the shared budget.
+      grid = SheetGrid(name: grid.name, rows: grid.rows, truncated: true);
+    }
     grids.add(grid);
     if (budget <= 0) break;
   }
@@ -222,6 +226,11 @@ SheetGrid _sheet(
     if (r == null || c == null) return;
     final text = _cellText(type, value, inline?.toString(), style, shared, styles, date1904);
     if (text.isNotEmpty) {
+      // An exact fit is complete unless a later nonempty value is omitted.
+      if (count >= maxCells) {
+        truncated = true;
+        return;
+      }
       (cells[r] ??= {})[c] = text;
       count++;
     }
@@ -258,10 +267,7 @@ SheetGrid _sheet(
       case _Tag(name: 'c', closing: true):
         flush();
         col = null;
-        if (count >= maxCells) {
-          truncated = true;
-          break loop;
-        }
+        if (truncated) break loop;
       case _Tag(name: 'v', closing: false, :final selfClosing):
         inValue = !selfClosing;
         value = '';
