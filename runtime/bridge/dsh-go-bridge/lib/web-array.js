@@ -8,14 +8,16 @@ function installArrayCopies() {
         throw new TypeError("Array comparator must be callable");
       }
       if (this === null || this === undefined) throw new TypeError("Array receiver is required");
-      return Array.from({ length: this.length }, (_, index) => this[index]).sort(compareFn);
+      const receiver = Object(this);
+      return Array.from({ length: receiver.length }, (_, index) => receiver[index]).sort(compareFn);
     },
     toReversed() {
       "use strict";
       if (this === null || this === undefined) throw new TypeError("Array receiver is required");
-      const result = Array.from({ length: this.length });
+      const receiver = Object(this);
+      const result = Array.from({ length: receiver.length });
       for (let index = 0; index < result.length; index++) {
-        result[index] = this[result.length - index - 1];
+        result[index] = receiver[result.length - index - 1];
       }
       return result;
     },
@@ -25,6 +27,7 @@ function installArrayCopies() {
     Object.defineProperty(Array.prototype, name, {
       configurable: true, enumerable: false, writable: true, value,
     });
+    Array.prototype[Symbol.unscopables][name] = true;
   }
 }
 

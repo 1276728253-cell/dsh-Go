@@ -21,7 +21,8 @@ function page(t, { missing = true } = {}) {
   apply(ctx, { persist: false, guardRoutes: false });
   const context = vm.createContext({ AbortController, AbortSignal });
   const run = source => vm.runInContext(source, context);
-  if (missing) run('delete Array.prototype.toSorted; delete Array.prototype.toReversed');
+  if (missing) run(`delete Array.prototype.toSorted; delete Array.prototype.toReversed;
+    delete Array.prototype[Symbol.unscopables].toSorted; delete Array.prototype[Symbol.unscopables].toReversed;`);
   const render = html => [...taps].reduce((value, transform) => transform(value), html);
   const inject = (tail = '') => {
     for (const match of render(`<head>${tail}</head>`).matchAll(/<script>([\s\S]*?)<\/script>/g)) run(match[1]);
@@ -99,6 +100,7 @@ test('fallbacks preserve receiver, comparator and builtin method boundaries', t 
     assert.equal(descriptor.value.name, name);
     assert.equal(descriptor.value.length, length);
     assert.equal(Object.hasOwn(descriptor.value, 'prototype'), false);
+    assert.equal(p.run(`Array.prototype[Symbol.unscopables]['${name}']`), true);
     for (const receiver of ['null', 'undefined']) {
       assert.throws(() => p.run(`Array.prototype.${name}.call(${receiver})`), error => error.name === 'TypeError');
     }
@@ -107,6 +109,16 @@ test('fallbacks preserve receiver, comparator and builtin method boundaries', t 
   assert.throws(() => p.run('Array.prototype.toSorted.call(invalid, 1)'), error => error.name === 'TypeError');
   assert.equal(p.run('lengthReads'), 0);
   assert.throws(() => p.run('[1, 2].toSorted(() => { throw new Error("comparison failed"); })'), /comparison failed/);
+  assert.deepEqual(Array.from(p.run(`(() => {
+    const toSorted = 'outer sort', toReversed = 'outer reverse';
+    with ([]) return [toSorted, toReversed];
+  })()`)), ['outer sort', 'outer reverse']);
+  p.run(`globalThis.receiverTypes = [];
+    Object.defineProperty(Number.prototype, 'length', { get() {
+      'use strict'; receiverTypes.push(typeof this); return 0;
+    }});
+    Array.prototype.toSorted.call(1); Array.prototype.toReversed.call(1);`);
+  assert.deepEqual(Array.from(p.run('receiverTypes')), ['object', 'object']);
 });
 
 test('existing methods and repeated injections keep their original identity and descriptors', t => {
