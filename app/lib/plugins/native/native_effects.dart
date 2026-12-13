@@ -318,7 +318,11 @@ class ToastThrottle {
 
   bool allow(String package, DateTime now) {
     final last = _last[package];
-    if (last != null && now.difference(last) < gap) return false;
+    if (last != null) {
+      final age = now.difference(last);
+      // A clock correction must not silence new taps until the old time catches up.
+      if (!age.isNegative && age < gap) return false;
+    }
     _last[package] = now;
     return true;
   }
