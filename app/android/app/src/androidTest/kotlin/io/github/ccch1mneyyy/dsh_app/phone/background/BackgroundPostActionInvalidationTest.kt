@@ -245,8 +245,32 @@ class BackgroundPostActionInvalidationTest : AndroidTestCase() {
             val empty = f.driver.observe(false, false)
             assertNull(empty.packageName)
             assertTrue(empty.text, empty.text.contains("现在没有应用界面"))
-            assertTrue(empty.text, empty.text.contains("现在在主屏上"))
+            assertTrue(empty.text, empty.text.contains("example.app 未在本次后台屏上"))
+            assertTrue(empty.text, empty.text.contains("其他显示屏"))
+            assertFalse(empty.text, empty.text.contains("主屏"))
+            assertFalse(empty.text, empty.text.contains("已离开"))
         } finally { f.finish() }
+    }
+
+    fun testAnotherDisplayNotePreservesTheAppActuallyShownWithoutClaimingTheMainScreen() {
+        val f = Fixture(withText = true)
+        try {
+            f.field("openedTarget").set(f.driver, PhoneAppIdentity("example.app", 10123))
+            f.replyPackage = "other.app"; f.replyUid = 10200; f.replyNote = "leftDisplay"
+            val other = f.driver.observe(false, false)
+            assertEquals("other.app", other.packageName)
+            assertEquals(setOf("other.app"), other.readPackages)
+            assertTrue(other.text, other.text.contains("不是当初打开的 example.app"))
+            assertTrue(other.text, other.text.contains("example.app 未在本次后台屏上"))
+            assertTrue(other.text, other.text.contains("其他显示屏"))
+            assertFalse(other.text, other.text.contains("主屏"))
+            assertFalse(other.text, other.text.contains("已离开"))
+        } finally { f.finish() }
+        val reason = Reasons.of("targetLeftDisplay", null)
+        assertTrue(reason, reason.contains("目标应用未在本次后台屏上"))
+        assertTrue(reason, reason.contains("其他显示屏"))
+        assertFalse(reason, reason.contains("主屏"))
+        assertFalse(reason, reason.contains("离开了"))
     }
 
     fun testAnActionForAnAppNoLongerOnTopIsRefusedOnceAsStale() {

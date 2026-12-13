@@ -32,6 +32,11 @@ class TargetIdentityTest {
         // Typically the main screen: already running there, or not allowed on a second display.
         assertEquals(TargetIdentity.Placement.OTHER_DISPLAY, TargetIdentity.placement(a.packageName, owned,
             listOf(0 to setOf("launcher"), 0 to setOf(a.packageName))))
+        // Another background display is not the main screen; this display still takes precedence.
+        assertEquals(TargetIdentity.Placement.OTHER_DISPLAY, TargetIdentity.placement(a.packageName, owned,
+            listOf(0 to setOf("launcher"), 8 to setOf(a.packageName))))
+        assertEquals(TargetIdentity.Placement.OWNED_DISPLAY, TargetIdentity.placement(a.packageName, owned,
+            listOf(8 to setOf(a.packageName), owned to setOf(a.packageName))))
         assertEquals(TargetIdentity.Placement.NONE, TargetIdentity.placement(a.packageName, owned,
             listOf(0 to setOf("launcher"), owned to setOf("other.app"))))
         assertEquals(TargetIdentity.Placement.NONE, TargetIdentity.placement(a.packageName, owned, emptyList()))
