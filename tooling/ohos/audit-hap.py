@@ -174,7 +174,7 @@ def main():
 
         # What restool made of the resources, by id.
         dump = subprocess.run([str(args.sdk / 'toolchains/restool'), 'dump', str(args.hap)],
-                              capture_output=True, text=True, check=True).stdout
+                              capture_output=True, check=True).stdout
     resources = {item['id']: item for item in json.loads(dump)['resource']}
 
     module = json.loads(read('module.json'))
@@ -258,7 +258,7 @@ def main():
         problems.append(f'{len(deflated)} rawfile entries are compressed; getRawFd serves them by offset')
 
     report['problems'] = problems
-    args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n')
+    args.report.write_text(json.dumps(report, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
     print(f"HAP {report['bytes']} bytes, sha256 {report['sha256']}, {report['entries']} entries")
     for name, row in table.items():
         same = '' if 'identicalToInput' not in row else ('  identical to input' if row['identicalToInput']
