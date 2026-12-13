@@ -362,6 +362,12 @@ String _xstring(String value) => value.replaceAllMapped(
 /// dates and times, percentages, fixed decimals, thousands separators).
 String formatSheetNumber(double value, String? format, {bool date1904 = false}) {
   final code = format ?? 'General';
+  if (code == '0.00E+00' && value.isFinite) {
+    final parts = value.toStringAsExponential(2).split('e');
+    final exponent = int.parse(parts[1]);
+    final sign = exponent < 0 ? '-' : '+';
+    return '${parts[0]}E$sign${exponent.abs().toString().padLeft(2, '0')}';
+  }
   final kind = _formatKind(code);
   switch (kind) {
     case _NumberKind.date || _NumberKind.dateTime || _NumberKind.time:
