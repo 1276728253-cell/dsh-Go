@@ -170,7 +170,7 @@ void main() {
     expect(session.sent.whereType<SSH_Message_Channel_Request>().any((m) => m.requestType == 'signal'), isTrue);
   });
 
-  test('an exec reply after its deadline is destroyed and cannot become an orphan channel', () async {
+  test('an exec deadline cancels only its opening and reclaims a late session', () async {
     final pending = Completer<SSHSession>();
     final session = _Session(window: 32768);
     final client = _Client(pending.future);
@@ -180,7 +180,9 @@ void main() {
       transport.execute('never-replied', timeout: const Duration(milliseconds: 1)),
       throwsA(isA<TimeoutException>()),
     );
-    expect(client.isClosed, isTrue);
+    expect(client.isClosed, isFalse);
+    expect(client.cancellation, isNotNull);
+    await client.cancellation;
     pending.complete(session.session);
     await _until(() => session.closeRequests == 1);
     await session.session.done;

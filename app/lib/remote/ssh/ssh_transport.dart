@@ -492,8 +492,12 @@ class DartSshTransport implements SshTransport, RemoteBootstrapShell, SshExecTra
   }) async {
     var abandoned = false;
     var cancelledOpen = false;
-    final cancellation = cancelled?.then<void>((_) => cancelledOpen = true);
-    final opening = _client.execute(command, cancelled: cancellation).then((session) {
+    final cancellation = Completer<void>();
+    unawaited(cancelled?.then<void>((_) {
+      cancelledOpen = true;
+      if (!cancellation.isCompleted) cancellation.complete();
+    }));
+    final opening = _client.execute(command, cancelled: cancellation.future).then((session) {
       if (abandoned) {
         session.channel.destroy();
         throw const SshExecClosed();
@@ -504,10 +508,9 @@ class DartSshTransport implements SshTransport, RemoteBootstrapShell, SshExecTra
       return await opening.timeout(timeout);
     } on TimeoutException {
       abandoned = true;
-      // execute exposes no channel until the exec reply. Closing this SSH
-      // connection also releases an open request whose peer never replies.
-      close();
-      await done;
+      // Other jobs share this client. Cancel only the opening session, whose
+      // late channel confirmation will be reclaimed by execute.
+      if (!cancellation.isCompleted) cancellation.complete();
       rethrow;
     } catch (_) {
       if (cancelledOpen) throw const SshExecClosed();
