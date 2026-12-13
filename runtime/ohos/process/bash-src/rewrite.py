@@ -430,6 +430,73 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(wc, 'function x(a,f,s,o,n,l){', 'function x(a,f,s,o,n,l,ohosBytes,ohosChars){')
     change(wc, 'o&&e.push(String(a.third).padStart(l))', 'o&&ohosChars&&e.push(String(a.third).padStart(l)),o&&ohosBytes&&e.push(String(a.bytes).padStart(l))')
 
+    # Refine every prefix in a tied, finite large Number group. Choosing exact
+    # comparison for only some prefix spellings could make ordering cyclic.
+    # In this group, the finite magnitude bounds the true exponent by the
+    # input length plus the finite decimal range; no exponent-sized allocation.
+    sort_module = 'chunks/chunk-6R4OQQWP.js'
+    sort_numeric_helpers = r'''function ohosDecimalSpan(text) {
+  let at = 0;
+  const space = /\s/;
+  while (at < text.length && space.test(text[at])) at++;
+  if (text[at] === "+" || text[at] === "-") at++;
+  let whole = 0, leading = 0, first = -1, dot = false;
+  while (at < text.length) {
+    const code = text.charCodeAt(at);
+    if (code >= 48 && code <= 57) {
+      if (!dot) whole++;
+      if (first < 0) {
+        if (code === 48) leading++;
+        else first = at;
+      }
+      at++;
+      continue;
+    }
+    if (code === 46 && !dot) { dot = true; at++; continue; }
+    break;
+  }
+  const end = at;
+  let exponent = 0;
+  if (text[at] === "e" || text[at] === "E") {
+    let next = at + 1, negative = false;
+    if (text[next] === "+" || text[next] === "-") {
+      negative = text[next] === "-";
+      next++;
+    }
+    // A finite large Number cannot need an exponent beyond this bound.
+    const cap = text.length + 400;
+    while (next < text.length) {
+      const code = text.charCodeAt(next);
+      if (code < 48 || code > 57) break;
+      exponent = Math.min(cap, exponent * 10 + code - 48);
+      next++;
+    }
+    if (negative) exponent = -exponent;
+  }
+  return { first, end, order: whole - leading - 1 + exponent };
+}
+function ohosCompareLargeDecimal(left, right, negative) {
+  const a = ohosDecimalSpan(left), b = ohosDecimalSpan(right);
+  let delta = a.order - b.order;
+  if (delta === 0) {
+    let i = a.first, j = b.first;
+    while (i < a.end || j < b.end) {
+      if (left[i] === ".") i++;
+      if (right[j] === ".") j++;
+      const x = i < a.end ? left.charCodeAt(i++) : 48;
+      const y = j < b.end ? right.charCodeAt(j++) : 48;
+      if (x !== y) { delta = x - y; break; }
+    }
+  }
+  if (delta === 0) return 0;
+  return negative ? -delta : delta;
+}
+'''
+    change(sort_module, 'function I(u,r,e){', sort_numeric_helpers + 'function I(u,r,e){')
+    change(sort_module,
+           'if(e.numeric){let i=parseFloat(l)||0,n=parseFloat(s)||0;return i-n}',
+           'if(e.numeric){let i=parseFloat(l)||0,n=parseFloat(s)||0;if(i===n&&Number.isFinite(i)&&Math.abs(i)>Number.MAX_SAFE_INTEGER)return ohosCompareLargeDecimal(l,s,i<0);return i-n}')
+
     # MountableFs routes the link location and target in the same virtual
     # namespace. ReadWriteFs confines a link to one root; another mounted
     # filesystem is not a path alias into that root.
