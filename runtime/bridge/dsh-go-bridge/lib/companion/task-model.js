@@ -89,6 +89,7 @@ export async function runTaskModel({store, claim, owner, signal, guard: current,
     }
     receipt.terminal = callSignal.aborted ? 'cancelled'
       : receipt.complete && receipt.stopReason === 'refusal' && errorCode(caught) === 'CONTENT_REFUSED' ? 'refusal'
+      : receipt.complete && errorCode(caught) === 'EMPTY_RESPONSE' ? 'provider_error'
       : receipt.dispatched === false ? 'preflight_error' : 'unconfirmed';
   }
   finally {
