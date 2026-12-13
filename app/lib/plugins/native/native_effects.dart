@@ -269,8 +269,8 @@ Map<String, Object?> _map(Object? value) =>
 String _oneLine(String text) => text.replaceAll(RegExp(r'\s+'), ' ').trim();
 
 String _cut(String text, int max, String pointer, List<NativeIssue> issues) {
-  final runes = text.runes.toList();
-  if (runes.length <= max) return text;
+  final runes = text.runes;
+  if (runes.take(max + 1).length <= max) return text;
   issues.add(NativeIssue(pointer, appL10n.plugslotsIssueTrimmed(max)));
   return String.fromCharCodes(runes.take(max));
 }
