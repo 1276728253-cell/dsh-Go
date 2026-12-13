@@ -216,7 +216,7 @@ class _Span {
 class _Piece {
   _Piece(this.text);
   final String text;
-  final chunks = <Uint8List>[];
+  final chunks = Queue<Uint8List>();
   bool done = false;
   Object? error;
   bool claimed = false;
@@ -369,7 +369,7 @@ class DeepSeekOut implements SpeechOut {
         _spans.add(span);
         while (!_stopped) {
           while (piece.chunks.isNotEmpty && !_stopped) {
-            final chunk = piece.chunks.removeAt(0);
+            final chunk = piece.chunks.removeFirst();
             _written += chunk.length;
             span.end = _written;
             if (!_opened) {
