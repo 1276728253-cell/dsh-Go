@@ -652,12 +652,13 @@ export class CompanionTaskStore {
     }
   }
   async artifactBytes(id, artifactId, hostExecutionId, signal) {
-    const record = this.read(id);
+    const record = this.stored(id);
     if (hostExecutionId !== record.hostExecutionId)
       throw taskError(409, 'execution-mismatch', 'This workbook belongs to another task execution');
-    const artifact = record.kind === RECEIPT_KIND && record.artifacts.find(value => value.artifactId === artifactId &&
+    const selected = record.kind === RECEIPT_KIND && record.artifacts.find(value => value.artifactId === artifactId &&
       value.stepKey === 'writeSheet' && value.mediaType === XLSX_TYPE);
-    if (!artifact) throw taskError(404, 'artifact-not-found', 'Workbook is not registered for this task');
+    if (!selected) throw taskError(404, 'artifact-not-found', 'Workbook is not registered for this task');
+    const artifact = clone(selected);
     try {
       const actual = await this.fs.dshGoReadTaskArtifactBytes(artifact.reference.directory, artifact.relativePath, artifact, signal);
       return {mediaType: XLSX_TYPE, bytes: actual.bytes};
