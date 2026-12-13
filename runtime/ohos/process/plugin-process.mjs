@@ -108,7 +108,7 @@ export function createChildProcessFacade(spawnJob) {
     else if (typeof options === 'function') { callback = options; options = {}; }
     const max = options.maxBuffer ?? 1024 * 1024;
     if (typeof max !== 'number' || max < 0 || Number.isNaN(max)) throw new RangeError('maxBuffer must be nonnegative');
-    const encoding = options.encoding ?? 'utf8';
+    const encoding = options.encoding === null ? 'buffer' : options.encoding ?? 'utf8';
     if (encoding !== 'buffer' && !Buffer.isEncoding(encoding)) throw new TypeError('unknown encoding');
     const child = spawn(file, args, { ...options, stdio: 'pipe' });
     const buffers = { stdout: [], stderr: [] }, sizes = { stdout: 0, stderr: 0 };
