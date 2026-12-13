@@ -627,6 +627,22 @@ function ohosCompareLargeDecimal(left, right, negative) {
            'g+=d.length,p!==null&&e.executionScope?.consumeInput(d.length,i),B&&')
     change(head_tail, 'o.append(I(`==> ${c} <==\n`))',
            'o.append(I(`==> ${p===null?"standard input":c} <==\n`))')
+    # Tail negative decimal operands denote a trailing count magnitude.
+    # Preserve other parsed tokens and the distinct head count semantics.
+    change(head_tail, 'function A(e,s){',
+           'function A(e,s){function ohosTailCount(v){let n=parseInt(v,10);return s==="tail"&&/^-\\d+$/.test(v)&&Number.isFinite(n)?-n:n}')
+    change(head_tail, 'i=parseInt(a,10)',
+           'i=ohosTailCount(a)')
+    change(head_tail, 'i=parseInt(t.slice(2),10)',
+           'i=ohosTailCount(t.slice(2))')
+    change(head_tail, 'r=parseInt(e[++o],10)',
+           'r=ohosTailCount(e[++o])')
+    change(head_tail, 'r=parseInt(t.slice(2),10)',
+           'r=ohosTailCount(t.slice(2))')
+    change(head_tail, 'r=parseInt(t.slice(8),10)',
+           'r=ohosTailCount(t.slice(8))')
+    change(head_tail, 'i=parseInt(t.slice(8),10)',
+           'i=ohosTailCount(t.slice(8))')
     # Case folding is for matching; default output keeps the source join field.
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
