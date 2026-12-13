@@ -3,7 +3,7 @@ import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import { join, isAbsolute, relative, sep } from 'node:path';
 import { createBudgetLedger, BudgetError } from './budget-ledger.js';
-import { checkAbort, fail } from './errors.js';
+import { MediaError, checkAbort, fail } from './errors.js';
 
 // No bundled tariff is sufficiently bounded for all prompt/input token charges.
 // Unknown prices use an explicitly approved conservative hold, never a fake estimate.
@@ -97,10 +97,10 @@ export async function recoverAdmission(rid, context) {
       }
       completed = { meta: index.media, text: '已恢复此前保存的媒体：\n' + index.media.items.map(item => item.path).join('\n') };
     } catch (error) {
-      if (error?.code !== 'ENOENT') throw error;
-      if (handle) fail('storage');
+      if (error instanceof MediaError) throw error;
+      if (error?.code !== 'ENOENT' || handle) fail('storage');
     }
-    finally { await handle?.close(); }
+    finally { await handle?.close().catch(() => fail('storage')); }
   }
   return { completed, request: record.payload, keyRef: record.request.keyRef, providerTaskId: record.providerTaskId,
     admission: { rid, outputDate: record.outputDate,
