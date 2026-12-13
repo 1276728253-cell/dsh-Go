@@ -44,7 +44,7 @@
 
 `GET /dsh-go/v1/exec-hosts` 返回 `{v:1,enabled,available,connected,hosts}`。`enabled` 是本机通道配置，`available` 表示本机通道开启且上游注册表服务存在，`connected` 表示 App 通道在线；三者都不表示某台电脑已经连通。每台主机只包含 `id,name,host,port,user,hostKeyType,hostKeyFingerprint,handle`，以及可选的 `statusRevision` 和已有的 `phase,error`。执行主机句柄为 `app-ssh-<saved-id>`。原有 `execHostOption/*` 接口负责选择电脑、浏览目录和写入会话工作目录，不增加另一套业务 RPC。
 
-WS `/dsh-go/v1/exec-hosts/channel` 同时要求 Host owner 与 loopback TCP 来源，沿用当前 carrier 认证，不接受 query token。owner 被撤销、桥卸载或通道换代时关闭旧连接。服务器首先发送 `{v:1,type:"ready"}`；App 随后以 `{v:1,type:"hosts",hosts:[...]}` 发送上述七个保存字段和状态关联版本 `statusRevision`，不发送密码、私钥、口令或 attach token。版本为非负安全整数；App 在同一桥实例内为新的连接身份递增分配，改名或保存同值保留版本，地址、端口、用户、认证方式、压缩设置或已确认主机指纹变化时换版，删除再添加及 A→B→A 不复用旧版本。它只关联状态，不作为执行请求的许可或取消条件。缺少已确认指纹的主机可出现在列表里，但连接前必须回到 App 确认；握手指纹改变时拒绝连接，不自动接受新指纹。
+WS `/dsh-go/v1/exec-hosts/channel` 同时要求 Host owner 与 loopback TCP 来源，沿用当前 carrier 认证，不接受 query token。owner 被撤销、桥卸载或通道换代时关闭旧连接。服务器首先发送 `{v:1,type:"ready"}`；App 随后以 `{v:1,type:"hosts",hosts:[...]}` 发送上述七个保存字段和状态关联版本 `statusRevision`，不发送密码、私钥、口令或 attach token。版本为非负安全整数；App 在同一桥实例内为新的连接身份递增分配，改名或保存同值保留版本，地址、端口、用户、认证方式、压缩设置或已确认主机指纹变化时换版，删除再添加及 A→B→A 不复用旧版本。broker 不以该字段增加执行准入或直接取消字节通道；连接身份换代仍按 provider 生命周期退役旧实例。缺少已确认指纹的主机可出现在列表里，但连接前必须回到 App 确认；握手指纹改变时拒绝连接，不自动接受新指纹。
 
 | 消息 | 方向 | 字段与语义 |
 |---|---|---|
