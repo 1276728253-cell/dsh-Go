@@ -24,7 +24,7 @@ export async function objectBytes(git, options, entry) {
 
 function counts(before, after) {
   if (binary(before) || binary(after)) return { added: '-', deleted: '-' };
-  const parts = diffLines(before.toString('utf8'), after.toString('utf8'), { timeout: 1000 });
+  const parts = diffLines(before.toString('latin1'), after.toString('latin1'), { timeout: 1000 });
   if (!parts) throw Object.assign(new Error('Git line diff exceeded its computation budget'), { code: 'E2BIG' });
   return {
     added: parts.reduce((sum, part) => sum + (part.added ? part.count : 0), 0),
