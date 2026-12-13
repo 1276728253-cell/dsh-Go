@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { fork, execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
-import { mkdtemp, readFile, writeFile, stat, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, stat, utimes, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -96,7 +96,7 @@ test('a live claimant keeps its existing claim and the old lock while another co
   assert.equal(await readFile(`${filename}.lock`, 'utf8'), record);
 });
 
-test('a previously killed claimant is still not automatically reclaimed', async t => {
+test('a fresh previously killed claimant is preserved', async t => {
   const filename = await fixture(t), { record, claim } = await deadLock(t, filename);
   const holder = await hold(t, filename, 'hold-claim');
   const before = await readFile(claim, 'utf8');
@@ -108,6 +108,60 @@ test('a previously killed claimant is still not automatically reclaimed', async 
   }
   assert.equal(operations, 0);
   assert.equal(await readFile(claim, 'utf8'), before);
+  assert.equal(await readFile(`${filename}.lock`, 'utf8'), record);
+});
+
+test('an expired claim left by a killed claimant is recovered', async t => {
+  const filename = await fixture(t), { claim } = await deadLock(t, filename);
+  const holder = await hold(t, filename, 'hold-claim');
+  await killHolder(holder);
+  const old = new Date(Date.now() - 31_000);
+  await utimes(claim, old, old);
+  let operations = 0;
+  assert.equal(await withFileLock(filename, () => { operations++; return 42; }, { waitMs: 0 }), 42);
+  assert.equal(operations, 1);
+  await assert.rejects(stat(claim), { code: 'ENOENT' });
+  await assert.rejects(stat(`${filename}.lock`), { code: 'ENOENT' });
+});
+
+test('successive expired claims left by killed claimants are recovered', async t => {
+  const filename = await fixture(t);
+  await deadLock(t, filename);
+  for (let round = 0; round < 2; round++) {
+    const holder = await hold(t, filename, 'hold-claim');
+    await killHolder(holder);
+    const old = new Date(Date.now() - 31_000);
+    for (const name of await readdir(resolve(filename, '..'))) {
+      if (name.includes('.takeover-')) await utimes(join(resolve(filename, '..'), name), old, old);
+    }
+  }
+  assert.equal(await withFileLock(filename, () => 42, { waitMs: 0 }), 42);
+  assert.deepEqual(await readdir(resolve(filename, '..')), []);
+});
+
+test('an expired claim with a live claimant remains protected', async t => {
+  const filename = await fixture(t), { record, claim } = await deadLock(t, filename);
+  const holder = await hold(t, filename, 'hold-claim');
+  const old = new Date(Date.now() - 31_000);
+  await utimes(claim, old, old);
+  await assert.rejects(withFileLock(filename, () => assert.fail('must not acquire'), { waitMs: 0 }), /timed out waiting for the writer lock/);
+  assert.equal(await readFile(claim, 'utf8'), `${holder.child.pid}\n`);
+  assert.equal(await readFile(`${filename}.lock`, 'utf8'), record);
+});
+
+test('an expired claim whose PID probe returns EPERM is preserved', async t => {
+  const filename = await fixture(t), { record, claim } = await deadLock(t, filename);
+  const pid = 2147483647;
+  await writeFile(claim, `${pid}\n`);
+  const old = new Date(Date.now() - 31_000);
+  await utimes(claim, old, old);
+  const kill = process.kill;
+  t.mock.method(process, 'kill', (target, signal) => {
+    if (target === pid) throw Object.assign(new Error('permission denied'), { code: 'EPERM' });
+    return kill.call(process, target, signal);
+  });
+  await assert.rejects(withFileLock(filename, () => assert.fail('must not acquire'), { waitMs: 0 }), /timed out waiting for the writer lock/);
+  assert.equal(await readFile(claim, 'utf8'), `${pid}\n`);
   assert.equal(await readFile(`${filename}.lock`, 'utf8'), record);
 });
 
