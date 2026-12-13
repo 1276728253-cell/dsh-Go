@@ -3,12 +3,12 @@ import { diffLines, createTwoFilesPatch } from 'diff';
 const binary = bytes => bytes.subarray(0, 8000).includes(0);
 const order = (a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 
-export async function treeEntries(git, options, ref, recursive = true) {
+export async function treeEntries(git, options, ref, recursive = true, paths = []) {
   const entries = new Map();
   await git.walk({ ...options, trees: [git.TREE({ ref })], map: async (path, [entry]) => {
     if (!entry || path === '.') return;
     const type = await entry.type();
-    if (type === 'tree' && recursive) return;
+    if (type === 'tree' && (recursive || paths.some(selected => selected.startsWith(path + '/')))) return;
     entries.set(path, { path, type, mode: await entry.mode(), oid: await entry.oid() });
     if (type === 'tree' || type === 'commit') return null;
   } });
