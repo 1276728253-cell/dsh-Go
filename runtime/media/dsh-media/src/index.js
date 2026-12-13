@@ -297,14 +297,15 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
             };
             if (production) {
               const pins = [];
+              const referenceFailure = error => {
+                if (error instanceof MediaError) throw error;
+                throw new MediaError('reference_unavailable');
+              };
               const sources = await readReferences(selected.request.refs, { ...context, captureReference: pin => pins.push(pin) })
-                .catch(error => {
-                  if (error instanceof MediaError) throw error;
-                  throw new MediaError('reference_unavailable');
-                });
+                .catch(referenceFailure);
               context.references = { pins, sources };
               context.admission = admission = await admit(selected.request, context);
-              await validateReferencePins(pins);
+              await validateReferencePins(pins).catch(referenceFailure);
             }
             checkAbort(signal);
             if (!background) return validateResult(await generate(selected.request, context));
