@@ -635,7 +635,7 @@
     "dsh-exec-host.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js": {
-          "after": "b318285bed312ea197b07de9d1c567e32503d1105c2bd931b82e1eb4cfd2ea34",
+          "after": "c75be688753e8ead02e348537c2c1220e02349a84cd6c08eae8205c6a333599f",
           "before": "962b497cd4af2f2fd4382a0b98f55cf553446cc71ae0266faf4f3a469622a41a"
         }
       }

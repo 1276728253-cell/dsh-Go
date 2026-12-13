@@ -1,5 +1,6 @@
 # Preserve the shared publication and text-format fixes in the standalone env.files worker; 0.3.0 bundles an older copy; exec-host-files.test.mjs.
 # Keep equal-width hunk replacement consistent with dsh-fs-patch; the original daemon copies unchanged rows per hunk; exec-host-files.test.mjs.
+# Restore CRLF without a temporary line array; 0.3 keeps split/join in the standalone worker; exec-host-files.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js
 +++ b/node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js
 @@ -8323,11 +8323,15 @@
@@ -35,7 +36,7 @@
  		return crlf > sample.split("\n").length - 1 - crlf;
  	};
 -	const restore = (content, crlf) => crlf ? normalize(content).split("\n").join("\r\n") : content;
-+	const restore = (content, crlf, bom) => (bom ? "\uFEFF" : "") + (crlf ? normalize(content).split("\n").join("\r\n") : content);
++	const restore = (content, crlf, bom) => (bom ? "\uFEFF" : "") + (crlf ? normalize(content).replaceAll("\n", "\r\n") : content);
  	/** A NUL byte makes content binary rather than text. */
  	const assertBytes = (bytes, verb, display) => {
  		if (bytes.includes(0)) throw fail("FS_NOT_TEXT", `cannot ${verb} "${display}": binary file`);

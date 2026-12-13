@@ -80,6 +80,38 @@ for (const operation of ['edit', 'patch', 'move', 'movePatch']) {
   });
 }
 
+
+test('env.files CRLF restoration avoids rebuilding a line array', async t => {
+  const file = join(root, 'crlf-restore.txt');
+  const header = 'header-' + 'x'.repeat(5000);
+  const rows = Array.from({ length: 1024 }, (_, index) => `row-${index} 中文🙂`);
+  const initial = '\ufeff' + [header, ...rows, '中文🙂', ''].join('\r\n');
+  await writeFile(file, initial);
+  const value = await run(async ({ file, header }, env) => {
+    const target = await env.files.resolve(file);
+    const expected = { version: (await env.files.stat(target)).version };
+    // Observe the actual worker's Array prototype, as used by its CRLF restoration.
+    const proto = Object.getPrototypeOf(await env.fs.readdir(env.cwd)), join = proto.join;
+    let joinedLineSlots = 0, joinCalls = 0;
+    proto.join = function (separator) {
+      if (separator === '\r\n' && this[0] === header) {
+        joinedLineSlots += this.length;
+        joinCalls++;
+      }
+      return join.call(this, separator);
+    };
+    try {
+      await env.files.editText(target, { oldString: 'row-512 中文🙂', newString: 'updated-512 中文🙂', replaceAll: false }, expected);
+    } finally { proto.join = join; }
+    return { joinedLineSlots, joinCalls };
+  }, { file, header }, z.object({ joinedLineSlots: z.number(), joinCalls: z.number() }));
+  const physical = await readFile(file);
+  assert.deepEqual(physical, Buffer.from(initial.replace('row-512 中文🙂', 'updated-512 中文🙂')));
+  t.diagnostic(JSON.stringify({ ...value, outputBytes: physical.length }));
+  assert.equal(value.joinedLineSlots, 0, JSON.stringify(value));
+  assert.equal(value.joinCalls, 0, JSON.stringify(value));
+});
+
 test('env.files preserves a second FEFF as logical content', async () => {
   const file = join(root, 'second-bom.txt');
   await writeFile(file, '\ufeff\ufeffold\r\n');
