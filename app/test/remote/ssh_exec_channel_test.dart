@@ -79,9 +79,17 @@ class _Client extends SSHClient {
   }
   final Future<SSHSession> execution;
   String? command;
+  Future<void>? cancellation;
   @override
-  Future<SSHSession> execute(String command, {SSHPtyConfig? pty, SSHX11Config? x11, Map<String, String>? environment}) {
+  Future<SSHSession> execute(
+    String command, {
+    SSHPtyConfig? pty,
+    SSHX11Config? x11,
+    Map<String, String>? environment,
+    Future<void>? cancelled,
+  }) {
     this.command = command;
+    cancellation = cancelled;
     expect(pty, isNull);
     expect(x11, isNull);
     expect(environment, isNull);
@@ -176,6 +184,24 @@ void main() {
     pending.complete(session.session);
     await _until(() => session.closeRequests == 1);
     await session.session.done;
+  });
+
+  test('exec cancellation reaches the client and keeps the connection open', () async {
+    final pending = Completer<SSHSession>();
+    final cancelled = Completer<void>();
+    final client = _Client(pending.future);
+    final transport = DartSshTransport.fromClient(client);
+    addTearDown(transport.close);
+    final result = expectLater(
+      transport.execute('pending', cancelled: cancelled.future),
+      throwsA(isA<SshExecClosed>()),
+    );
+    expect(client.cancellation, isNotNull);
+    cancelled.complete();
+    await client.cancellation;
+    pending.completeError(SSHStateError('Session opening cancelled'));
+    await result;
+    expect(client.isClosed, isFalse);
   });
 
   test('cancelling authentication closes a loopback socket before the SSH handshake deadline', () async {

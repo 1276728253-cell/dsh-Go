@@ -112,13 +112,28 @@ class _Transport extends Fake implements SshTransport, SshExecTransport {
   final ended = Completer<void>();
   final commands = <String>[];
   final channels = <_Channel>[];
+  Completer<void>? openingGate;
+  bool openingCancelled = false;
   @override
   bool isClosed = false;
   @override
   Future<void> get done => ended.future;
 
   @override
-  Future<SshExecChannel> execute(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+  Future<SshExecChannel> execute(
+    String command, {
+    Duration timeout = const Duration(seconds: 30),
+    Future<void>? cancelled,
+  }) async {
+    var stopped = false;
+    unawaited(
+      cancelled?.then<void>((_) {
+        stopped = true;
+        openingCancelled = true;
+      }),
+    );
+    await openingGate?.future;
+    if (stopped) throw const SshExecClosed();
     commands.add(command);
     final channel = _Channel();
     channels.add(channel);
@@ -324,6 +339,36 @@ void main() {
     expect(rig.connects, 2);
     expect(rig.transports.first.isClosed, isTrue);
     next.finish(0);
+  });
+
+  test('cancelling a pending exec reaches transport without retiring a sibling job', () async {
+    final rig = _Rig();
+    addTearDown(rig.bridge.close);
+    await rig.start();
+    rig.open('running', command: 'first');
+    final running = await rig.channel('running');
+    final transport = rig.transports.single;
+    transport.openingGate = Completer<void>();
+    addTearDown(() {
+      if (!transport.openingGate!.isCompleted) transport.openingGate!.complete();
+    });
+    rig.open('pending', command: 'must-not-run');
+    await Future<void>.delayed(Duration.zero);
+    rig.socket.receive({'type': 'cancel', 'id': 'pending'});
+    await _until(() => transport.openingCancelled);
+    transport.openingGate!.complete();
+    await _until(() => rig.socket.messages('error').any((message) => message['id'] == 'pending'));
+    expect(transport.commands, ['first']);
+    expect(transport.isClosed, isFalse);
+    expect(running.closed, isFalse);
+    expect(rig.socket.messages('opened').map((message) => message['id']), ['running']);
+    running.out.add(Uint8List.fromList([42]));
+    await _until(() => rig.socket.messages('stdout').isNotEmpty);
+    rig.ack(rig.socket.messages('stdout').single);
+    running.finish(0);
+    await _until(() => rig.socket.messages('exit').isNotEmpty);
+    expect(rig.socket.messages('exit').single['id'], 'running');
+    expect(rig.socket.messages('exit').single['code'], 0);
   });
 
   test('background retires a late connection; reconnect only syncs hosts and owns its own request ids', () async {

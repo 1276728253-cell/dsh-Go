@@ -103,7 +103,11 @@ typedef SshTransportFactory = Future<SshTransport> Function(SshConnectParams par
 
 /// Raw, non-PTY exec support, separate from the login-shell bootstrap API.
 abstract interface class SshExecTransport {
-  Future<SshExecChannel> execute(String command, {Duration timeout = const Duration(seconds: 30)});
+  Future<SshExecChannel> execute(
+    String command, {
+    Duration timeout = const Duration(seconds: 30),
+    Future<void>? cancelled,
+  });
 }
 
 abstract interface class SshExecChannel {
@@ -481,9 +485,15 @@ class DartSshTransport implements SshTransport, RemoteBootstrapShell, SshExecTra
   }
 
   @override
-  Future<SshExecChannel> execute(String command, {Duration timeout = const Duration(seconds: 30)}) async {
+  Future<SshExecChannel> execute(
+    String command, {
+    Duration timeout = const Duration(seconds: 30),
+    Future<void>? cancelled,
+  }) async {
     var abandoned = false;
-    final opening = _client.execute(command).then((session) {
+    var cancelledOpen = false;
+    final cancellation = cancelled?.then<void>((_) => cancelledOpen = true);
+    final opening = _client.execute(command, cancelled: cancellation).then((session) {
       if (abandoned) {
         session.channel.destroy();
         throw const SshExecClosed();
@@ -498,6 +508,9 @@ class DartSshTransport implements SshTransport, RemoteBootstrapShell, SshExecTra
       // connection also releases an open request whose peer never replies.
       close();
       await done;
+      rethrow;
+    } catch (_) {
+      if (cancelledOpen) throw const SshExecClosed();
       rethrow;
     }
   }

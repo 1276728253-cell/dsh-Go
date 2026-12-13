@@ -305,6 +305,103 @@ void main() {
       );
       await client.close();
     });
+
+    test('cancelling an unconfirmed exec preserves another session', () async {
+      final client = newClient(pipeline: false);
+      final first = client.execute('first');
+      await _openChannel(client, socket);
+      client.handlePacket(_success().encode());
+      final running = await first;
+
+      final cancelled = Completer<void>();
+      final opening = client.execute('cancelled', cancelled: cancelled.future);
+      final stopped = expectLater(opening, throwsA(isA<SSHStateError>()));
+      await pumpEventQueue();
+      cancelled.complete();
+      await _openChannel(client, socket, id: 1);
+      client.handlePacket(
+          SSH_Message_Channel_Success(recipientChannel: 1).encode());
+      await stopped;
+      expect(socket.channelRequests, isEmpty);
+      expect(socket.channelCloses, [43]);
+      expect(client.isClosed, isFalse);
+      final output = running.stdout.first;
+      client.handlePacket(
+        SSH_Message_Channel_Data(
+          recipientChannel: 0,
+          data: Uint8List.fromList([7, 8, 9]),
+        ).encode(),
+      );
+      expect(await output, [7, 8, 9]);
+      await client.close();
+    });
+
+    test('cancellation before an environment reply prevents the exec request',
+        () async {
+      final client = newClient(pipeline: false);
+      final cancelled = Completer<void>();
+      final opening = client.execute(
+        'cancelled',
+        environment: {'FOO': '1'},
+        cancelled: cancelled.future,
+      );
+      final stopped = expectLater(opening, throwsA(isA<SSHStateError>()));
+      await _openChannel(client, socket);
+      expect(socket.channelRequests.map((request) => request.requestType),
+          ['env']);
+
+      cancelled.complete();
+      client.handlePacket(_success().encode());
+      await pumpEventQueue();
+      client.handlePacket(_success().encode());
+      await stopped;
+      expect(socket.channelRequests.map((request) => request.requestType),
+          ['env']);
+      expect(socket.channelCloses, [42]);
+      expect(client.isClosed, isFalse);
+      await client.close();
+    });
+
+    test('an already cancelled exec never sends the command', () async {
+      final client = newClient(pipeline: false);
+      final cancelled = Completer<void>()..complete();
+      final stopped = expectLater(
+        client.execute('cancelled', cancelled: cancelled.future),
+        throwsA(isA<SSHStateError>()),
+      );
+      await pumpEventQueue();
+      if (socket.channelOpens.isNotEmpty) {
+        await _openChannel(client, socket);
+        client.handlePacket(_success().encode());
+      }
+      await stopped;
+      expect(socket.channelRequests, isEmpty);
+      expect(client.isClosed, isFalse);
+      await client.close();
+    });
+
+    test(
+        'cancellation after execute returns leaves session ownership to caller',
+        () async {
+      final client = newClient(pipeline: false);
+      final cancelled = Completer<void>();
+      final opening = client.execute('running', cancelled: cancelled.future);
+      await _openChannel(client, socket);
+      client.handlePacket(_success().encode());
+      final running = await opening;
+      cancelled.complete();
+      await pumpEventQueue();
+      expect(socket.channelCloses, isEmpty);
+      final output = running.stdout.first;
+      client.handlePacket(
+        SSH_Message_Channel_Data(
+          recipientChannel: 0,
+          data: Uint8List.fromList([1, 2]),
+        ).encode(),
+      );
+      expect(await output, [1, 2]);
+      await client.close();
+    });
   });
 }
 
@@ -317,13 +414,14 @@ Matcher _throwsRequestError(String message) {
 
 /// Lets the client send its channel open, then confirms it and lets the
 /// session requests that follow reach the socket.
-Future<void> _openChannel(SSHClient client, _FakeSSHSocket socket) async {
+Future<void> _openChannel(SSHClient client, _FakeSSHSocket socket,
+    {int id = 0}) async {
   await pumpEventQueue();
   socket.channelRequests.clear();
   client.handlePacket(
     SSH_Message_Channel_Confirmation(
-      recipientChannel: 0,
-      senderChannel: 42,
+      recipientChannel: id,
+      senderChannel: 42 + id,
       initialWindowSize: 1024 * 1024,
       maximumPacketSize: 32768,
       data: Uint8List(0),
@@ -376,6 +474,8 @@ class _FakeSSHSocket implements SSHSocket {
   /// encrypted before the key exchange completes, so the payload of each
   /// packet can be read straight back off the wire.
   final channelRequests = <SSH_Message_Channel_Request>[];
+  final channelCloses = <int>[];
+  final channelOpens = <int>[];
 
   /// Called as each request reaches the wire, which is the only moment the
   /// reply queue can be read before the next request has reserved its slot.
@@ -393,6 +493,18 @@ class _FakeSSHSocket implements SSHSocket {
         packet.length - SSHPacket.readPaddingLength(packet),
       );
       if (payload.isEmpty) return;
+      if (SSHMessage.readMessageId(payload) ==
+          SSH_Message_Channel_Close.messageId) {
+        channelCloses
+            .add(SSH_Message_Channel_Close.decode(payload).recipientChannel);
+        return;
+      }
+      if (SSHMessage.readMessageId(payload) ==
+          SSH_Message_Channel_Open.messageId) {
+        channelOpens
+            .add(SSH_Message_Channel_Open.decode(payload).senderChannel);
+        return;
+      }
       if (SSHMessage.readMessageId(payload) !=
           SSH_Message_Channel_Request.messageId) {
         return;

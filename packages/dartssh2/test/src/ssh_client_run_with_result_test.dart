@@ -236,6 +236,7 @@ class _TestSSHClient extends SSHClient {
     SSHPtyConfig? pty,
     SSHX11Config? x11,
     Map<String, String>? environment,
+    Future<void>? cancelled,
   }) {
     return _executeImpl();
   }

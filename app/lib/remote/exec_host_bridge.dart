@@ -249,7 +249,11 @@ class ExecHostBridge {
       if (job.stopped) return;
       if (transport is! SshExecTransport) throw _connectFailed;
       // SshExecTransport is not a subtype of SshTransport, so the check above does not promote.
-      final channel = job.channel = await (transport as SshExecTransport).execute(command, timeout: openTimeout);
+      final channel = job.channel = await (transport as SshExecTransport).execute(
+        command,
+        timeout: openTimeout,
+        cancelled: job.cancelled.future,
+      );
       if (job.stopped) return;
       _send({'type': 'opened', 'id': job.id}, generation: job.generation);
       await Future.wait([

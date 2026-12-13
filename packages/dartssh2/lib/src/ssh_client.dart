@@ -563,33 +563,65 @@ class SSHClient {
 
   /// Execute [command] on the remote side. Returns a [SSHChannel] that can be
   /// used to read and write to the remote side.
+  /// [cancelled] only cancels opening the session, before ownership is returned
+  /// to the caller. A channel confirmed after cancellation is closed without
+  /// sending the command; other channels on this connection stay open.
   Future<SSHSession> execute(
     String command, {
     SSHPtyConfig? pty,
     SSHX11Config? x11,
     Map<String, String>? environment,
+    Future<void>? cancelled,
   }) async {
-    await _authenticated.future;
+    var aborted = false;
+    var finished = false;
+    SSHChannelController? openingChannel;
+    final interruption = cancelled?.then<Never>((_) {
+      if (!finished) {
+        aborted = true;
+        openingChannel?.destroy();
+      }
+      throw SSHStateError('Session opening cancelled');
+    });
+    Future<T> active<T>(Future<T> pending) =>
+        interruption == null ? pending : Future.any<T>([pending, interruption]);
+    void checkActive() {
+      if (aborted) throw SSHStateError('Session opening cancelled');
+    }
 
-    final channelController = await _openSessionChannel();
-
-    await _setUpSession(
-      channelController,
-      _sessionSetupRequests(
+    try {
+      await active(_authenticated.future);
+      checkActive();
+      // The remote channel id is unknown until confirmation, so leave its
+      // waiter in place and reclaim a late confirmation without sending exec.
+      final channelController =
+          await active(_openSessionChannel().then((value) {
+        openingChannel = value;
+        if (aborted) value.destroy();
+        checkActive();
+        return value;
+      }));
+      checkActive();
+      await active(_setUpSession(
         channelController,
-        pty: pty,
-        x11: x11,
-        environment: environment,
-      ).followedBy([
-        _SessionRequest(
-          'execute',
-          () => channelController.sendExec(command),
-          required: true,
-        ),
-      ]),
-    );
-
-    return SSHSession(channelController.channel);
+        _sessionSetupRequests(
+          channelController,
+          pty: pty,
+          x11: x11,
+          environment: environment,
+        ).followedBy([
+          _SessionRequest(
+            'execute',
+            () => channelController.sendExec(command),
+            required: true,
+          ),
+        ]),
+      ));
+      checkActive();
+      return SSHSession(channelController.channel);
+    } finally {
+      finished = true;
+    }
   }
 
   /// Start a shell on the remote side. Returns a [SSHSession] that can be
