@@ -11,7 +11,14 @@ const COPY_MAX = 8000
 const zh = (locale) => !(typeof locale === 'string' && locale.toLowerCase().startsWith('en'))
 const text = (v) => (typeof v === 'string' ? v.trim() : '')
 const chars = (s) => [...s].length
-const clip = (s, n) => [...s].slice(0, n).join('')
+const clip = (s, n) => {
+  let end = 0
+  for (const char of s) {
+    if (n-- === 0) break
+    end += char.length
+  }
+  return s.slice(0, end)
+}
 
 /** 「译成英文」: the clipboard, wrapped in a translation request, into the composer (never sent). */
 export function translate(scope, locale) {
