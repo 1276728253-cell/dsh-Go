@@ -180,7 +180,7 @@ export function createHttpDispatcher({
         bodyTimer = timer(options.bodyTimeout ?? bodyTimeout, 'UND_ERR_BODY_TIMEOUT', 'HTTP response body timed out');
       }
       function resume() {
-        if (done) return;
+        if (done || !response) return;
         armBodyTimer();
         response.resume();
       }
@@ -231,6 +231,16 @@ export function createHttpDispatcher({
           const connected = () => clearTimeout(connectTimer);
           if (!socket.connecting) connected();
           else socket.once(protocol === 'https:' ? 'secureConnect' : 'connect', connected);
+        });
+        request.on('information', (incoming) => {
+          if (done) return;
+          try {
+            // Informational headers still leave the final response pending.
+            refreshHeadersTimer();
+            handler.onResponseStarted?.();
+            if (done) return;
+            handler.onHeaders(incoming.statusCode, incoming.rawHeaders, resume, incoming.statusMessage);
+          } catch (error) { fail(error); }
         });
         request.once('response', (incoming) => {
           response = incoming;
