@@ -71,19 +71,18 @@ SessionLogEvent _event(int seq, String type, Map<String, Object?> data) => Sessi
   'data': {'turn': 1, 'step': seq, ...data},
 });
 
-SessionLogEvent _message(int seq, String id, {Map<String, Object?>? usage}) =>
-    _event(seq, 'assistant/message', {
-      'message': {
-        'id': id,
-        'role': 'assistant',
-        'content': [
-          {'type': 'text', 'text': 'Visible reply'},
-        ],
-        'source': {'kind': 'model', 'provider': 'fixture', 'model': 'fixture'},
-      },
-      'stream': <Object?>[],
-      if (usage != null) 'usage': usage,
-    });
+SessionLogEvent _message(int seq, String id, {Map<String, Object?>? usage}) => _event(seq, 'assistant/message', {
+  'message': {
+    'id': id,
+    'role': 'assistant',
+    'content': [
+      {'type': 'text', 'text': 'Visible reply'},
+    ],
+    'source': {'kind': 'model', 'provider': 'fixture', 'model': 'fixture'},
+  },
+  'stream': <Object?>[],
+  if (usage != null) 'usage': usage,
+});
 
 void main() {
   setUp(() => SharedPreferences.setMockInitialValues({}));
