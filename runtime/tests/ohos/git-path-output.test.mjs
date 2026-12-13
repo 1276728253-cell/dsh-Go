@@ -48,3 +48,114 @@ for (const sample of patchOracle.cases) for (const cached of [false, true]) {
     }
   });
 }
+
+// Equal binary contents retain mode headers without a content-change diagnostic.
+// Each query starts after its own intentional mutation; collect both before assertions.
+test('Git binary mode-only patch preserves content equality', async t => {
+  const { createHash } = await import('node:crypto');
+  const { chmod, lstat } = await import('node:fs/promises');
+  const { executeGit } = await import('./git-owned-fixture.mjs');
+  const name = 'binary.bin';
+  const oldContent = Buffer.from('0041', 'hex');
+  const newContent = Buffer.from('0042', 'hex');
+  const expected = {
+    A: Buffer.from('diff --git a/binary.bin b/binary.bin\nold mode 100644\nnew mode 100755\n', 'utf8'),
+    B: Buffer.from('Binary files a/binary.bin and b/binary.bin differ\n', 'utf8'),
+  };
+  const pack = data => ({
+    bytes: data.length, hex: data.toString('hex'),
+    sha256: createHash('sha256').update(data).digest('hex'),
+  });
+  const marker = Buffer.from('Binary files ', 'ascii');
+  const diagnostic = data => {
+    const start = data.indexOf(marker);
+    const next = start < 0 ? -1 : data.indexOf(marker, start + marker.length);
+    return { start, next, tail: start < 0 ? null : pack(data.subarray(start)) };
+  };
+
+  const f = await fixture(t);
+  const file = join(f.dir, name);
+  const userFile = async () => {
+    const stat = await lstat(file);
+    return {
+      regular: stat.isFile(), mode: stat.mode, size: stat.size,
+      dev: stat.dev, ino: stat.ino, nlink: stat.nlink, uid: stat.uid, gid: stat.gid,
+      mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs,
+      content: pack(await readFile(file)),
+    };
+  };
+  const snapshot = async () => ({
+    userFile: await userFile(),
+    index: pack(await readFile(join(f.dir, '.git', 'index'))),
+    ownedRecords: await f.records(),
+  });
+  const setups = [];
+  const setup = async args => {
+    const result = await f.run(args);
+    setups.push({ args, result });
+  };
+  await setup(['init']);
+  await setup(['config', 'core.filemode', 'true']);
+  await writeFile(file, oldContent, { mode: 0o644 });
+  await chmod(file, 0o644);
+  const stagedFile = await userFile();
+  await setup(['add', '--all']);
+  await setup(['commit', '-m', 'base']);
+  await chmod(file, 0o755);
+
+  const observations = [];
+  for (const query of [{ id: 'A', args: ['diff'] }, { id: 'B', args: ['diff'] }]) {
+    if (query.id === 'B') await writeFile(file, newContent);
+    // A starts after chmod; B starts after the 0042 overwrite, still executable.
+    const initial = await snapshot();
+    const result = await executeGit(query.args, { ...f.ctx });
+    const stdout = Buffer.from(result.stdout, 'utf8');
+    observations.push({
+      ...query, initial,
+      result: { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr },
+      stdout: pack(stdout), binaryDiagnostic: diagnostic(stdout),
+      files: await snapshot(),
+    });
+  }
+  t.diagnostic(JSON.stringify({
+    kind: 'binary-mode-only', name, oldContent: pack(oldContent), newContent: pack(newContent),
+    setups, stagedFile,
+    expected: Object.fromEntries(Object.entries(expected).map(([id, value]) => [id, pack(value)])),
+    observations,
+  }));
+  assert.equal(observations.length, 2);
+  assert.equal(setups.length, 4);
+  assert.equal(expected.A.length, 69);
+  assert.equal(expected.B.length, 50);
+  const assertSuccess = observation => {
+    assert.equal(observation.result.exitCode, 0, observation.id + ': diff exit');
+    assert.equal(observation.result.stderr, '', observation.id + ': diff stderr');
+  };
+
+  // The content-change control and every invariant precede the mode-only target.
+  const control = observations[1];
+  assertSuccess(control);
+  assert(control.binaryDiagnostic.start >= 0, 'B: binary diagnostic marker exists');
+  assert.equal(control.binaryDiagnostic.next, -1, 'B: binary diagnostic marker is unique');
+  assert.deepEqual(Buffer.from(control.result.stdout, 'utf8').subarray(control.binaryDiagnostic.start),
+    expected.B, 'B: complete binary-content diagnostic suffix');
+  assert.equal(stagedFile.regular, true, 'SETUP_ERROR: initial ordinary file');
+  assert.equal(stagedFile.mode & 0o7777, 0o644, 'SETUP_ERROR: explicit 0644 before add/commit');
+  assert.deepEqual(stagedFile.content, pack(oldContent), 'SETUP_ERROR: committed 0041 bytes');
+  for (const observation of observations) {
+    assertSuccess(observation);
+    assert.equal(observation.initial.userFile.regular, true, observation.id + ': ordinary file');
+    assert.equal(observation.initial.userFile.mode & 0o7777, 0o755, observation.id + ': executable phase');
+    assert.equal(observation.initial.userFile.size, 2, observation.id + ': two content bytes');
+    assert.deepEqual(observation.initial.userFile.content,
+      pack(observation.id === 'A' ? oldContent : newContent), observation.id + ': phase input bytes');
+    assert.deepEqual(observation.initial.ownedRecords, [], observation.id + ': ownership initially empty');
+    assert.deepEqual(observation.files.ownedRecords, [], observation.id + ': ownership remains empty');
+    assert.deepEqual(observation.files, observation.initial,
+      observation.id + ': own phase file metadata/content/index/ledger unchanged');
+  }
+  assert.deepEqual(observations[1].initial.index, observations[0].initial.index,
+    'intentional worktree mutation does not stage or change index bytes');
+  assert.deepEqual(Buffer.from(observations[0].result.stdout, 'utf8'), expected.A,
+    'A: whole mode-only patch preserves content equality');
+});
