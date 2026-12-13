@@ -340,6 +340,8 @@ class CompanionSpeaker {
       return accepted ? null : 'cannot play ${audio.ext}';
     } on CompanionVoiceError catch (error) {
       return generation == _generation ? error.reason : 'cancelled';
+    } on FileSystemException {
+      return generation == _generation ? 'audio storage unavailable' : 'cancelled';
     } finally {
       // Android has opened the descriptor and iOS has loaded the clip before
       // play answers. A refusal or a later stop may send no terminal event.
