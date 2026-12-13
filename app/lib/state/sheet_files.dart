@@ -76,7 +76,7 @@ SheetGrid parseDelimited(String text, {String delimiter = ',', int maxRows = 500
     rows.add(row);
     row = <String>[];
     if (rows.length >= maxRows) {
-      truncated = true;
+      truncated = i < n;
       return false;
     }
     return true;
