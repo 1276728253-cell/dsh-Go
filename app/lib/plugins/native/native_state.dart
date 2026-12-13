@@ -160,7 +160,8 @@ final nativeRawContributionsProvider = FutureProvider<DshGoContributions?>((ref)
       // A different language or app asks afresh.
       previous: previous != null && _lastCaps[client] == caps ? previous : null,
     );
-    if (read != null) {
+    // A retired read must not overwrite the next build's fallback.
+    if (ref.mounted && read != null) {
       _lastRead[client] = read;
       _lastCaps[client] = caps;
     }
