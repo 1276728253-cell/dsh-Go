@@ -384,11 +384,7 @@ void main() {
               ],
             );
           sourceEngine.presets.add({'id': 'review', 'name': 'Review'});
-          final source = await loadProfileExport(
-            DshClient.withCarrier(sourceEngine),
-            hostLabel: '本机',
-            isLocal: true,
-          );
+          final source = await loadProfileExport(DshClient.withCarrier(sourceEngine), hostLabel: '本机', isLocal: true);
           expect(source.section(ExportSection.plugins).single.available, isFalse);
           expect(source.defaultSelection, contains('settings:agent-preset-registry'));
           final share = decodeShareCode(encodeShareCode(source.build(source.defaultSelection))) as ProfileShare;
