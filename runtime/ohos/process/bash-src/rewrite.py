@@ -495,6 +495,10 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(wc, 'i===" "||i==="\t"||i==="\\r"?',
            'i===" "||i==="\t"||i==="\\r"||i==="\\v"||i==="\\f"?')
 
+    # Later stdin operands contribute zero counts without replaying the batch.
+    change(wc, 'for(let{filename:r,content:y}of i.files){let p=C(y,e);',
+           'let ohosStdinCounted=!1;for(let{filename:r,content:y}of i.files){if(r==="-"){if(ohosStdinCounted)y="";ohosStdinCounted=!0;}let p=C(y,e);')
+
     # Refine every prefix in a tied, finite large Number group. Choosing exact
     # comparison for only some prefix spellings could make ordering cyclic.
     # In this group, the finite magnitude bounds the true exponent by the
