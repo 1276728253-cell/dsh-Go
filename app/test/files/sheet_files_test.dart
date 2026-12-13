@@ -62,6 +62,34 @@ void main() {
       expect(grid.truncated, isTrue);
     });
 
+    test('complete input at the row limit is not truncated', () {
+      for (final delimiter in [',', '\t']) {
+        for (final ending in ['', '\n', '\r\n']) {
+          final between = ending.isEmpty ? '\n' : ending;
+          final text = 'a${delimiter}b${between}1${delimiter}2$ending';
+          final grid = parseDelimited(text, delimiter: delimiter, maxRows: 2);
+          expect(grid.rows, [
+            ['a', 'b'],
+            ['1', '2'],
+          ]);
+          expect(grid.truncated, isFalse);
+        }
+      }
+    });
+
+    test('a partial byte window stays truncated at the row limit', () {
+      for (final delimiter in [',', '\t']) {
+        final grid = parseDelimited(
+          'a${delimiter}b\n1${delimiter}2\n',
+          delimiter: delimiter,
+          maxRows: 2,
+          partial: true,
+        );
+        expect(grid.rows.length, 2);
+        expect(grid.truncated, isTrue);
+      }
+    });
+
     test('BOMs and UTF-16', () {
       final utf8Bom = Uint8List.fromList([0xEF, 0xBB, 0xBF, ...utf8.encode('地区,值')]);
       expect(decodeTableText(utf8Bom), '地区,值');
