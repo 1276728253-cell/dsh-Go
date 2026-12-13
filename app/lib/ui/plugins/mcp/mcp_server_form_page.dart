@@ -603,16 +603,13 @@ class _PairSection extends StatelessWidget {
                                 ..autoSecret = false;
                             }),
                     ),
-                    child: pair.secret
-                        ? _SecretField(key: ValueKey('mcp-$kind-value-$index'), controller: pair.value, enabled: !busy)
-                        : TextField(
-                            key: ValueKey('mcp-$kind-value-$index'),
-                            controller: pair.value,
-                            enabled: !busy,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            style: mono,
-                          ),
+                    child: _SecretField(
+                      key: ValueKey('mcp-$kind-value-$index'),
+                      controller: pair.value,
+                      enabled: !busy,
+                      secret: pair.secret,
+                      style: mono,
+                    ),
                   ),
                 ],
               ),
@@ -664,14 +661,26 @@ class _SecretToggle extends StatelessWidget {
   }
 }
 
-/// A value nobody should read over a shoulder, with a show / hide eye.
+/// A value nobody should read over a shoulder, with a show / hide eye. A row
+/// flips [secret] while its name is typed; one field for both keeps its
+/// focus and text input connection through the flip.
 class _SecretField extends StatefulWidget {
-  const _SecretField({super.key, required this.controller, required this.enabled, this.onChanged, this.error = false});
+  const _SecretField({
+    super.key,
+    required this.controller,
+    required this.enabled,
+    this.onChanged,
+    this.error = false,
+    this.secret = true,
+    this.style,
+  });
 
   final TextEditingController controller;
   final bool enabled;
   final ValueChanged<String>? onChanged;
   final bool error;
+  final bool secret;
+  final TextStyle? style;
 
   @override
   State<_SecretField> createState() => _SecretFieldState();
@@ -683,23 +692,27 @@ class _SecretFieldState extends State<_SecretField> {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final secret = widget.secret;
     return TextField(
       controller: widget.controller,
       enabled: widget.enabled,
-      obscureText: _obscure,
+      style: widget.style,
+      obscureText: secret && _obscure,
       obscuringCharacter: '•',
       autocorrect: false,
       enableSuggestions: false,
-      enableIMEPersonalizedLearning: false,
-      keyboardType: TextInputType.visiblePassword,
+      enableIMEPersonalizedLearning: !secret,
+      keyboardType: secret ? TextInputType.visiblePassword : TextInputType.text,
       onChanged: widget.onChanged,
       decoration: InputDecoration(
         error: widget.error ? const SizedBox.shrink() : null,
-        suffixIcon: IconButton(
-          tooltip: _obscure ? l10n.engineFieldShow : l10n.commonHide,
-          icon: Icon(_obscure ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
-          onPressed: () => setState(() => _obscure = !_obscure),
-        ),
+        suffixIcon: secret
+            ? IconButton(
+                tooltip: _obscure ? l10n.engineFieldShow : l10n.commonHide,
+                icon: Icon(_obscure ? AppIcons.showSecret : AppIcons.hideSecret, size: 20),
+                onPressed: () => setState(() => _obscure = !_obscure),
+              )
+            : null,
       ),
     );
   }
