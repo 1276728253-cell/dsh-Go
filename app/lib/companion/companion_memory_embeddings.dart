@@ -213,9 +213,8 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
         dimensions: 512,
       );
       final last = _lastQuery;
-      final queryVector = last != null && last.modelKey == modelKey && last.text == query
-          ? last.vector
-          : (await _vectors([query], query: true, modelKey: modelKey)).single;
+      final cachedQuery = last != null && last.modelKey == modelKey && last.text == query;
+      final queryVector = cachedQuery ? last.vector : (await _vectors([query], query: true, modelKey: modelKey)).single;
       _lastQuery = (modelKey: modelKey, text: query, vector: queryVector);
       sameModel();
       final missing = [
@@ -260,12 +259,11 @@ class CompanionMemoryEmbeddings extends ChangeNotifier {
         for (final card in store.memoryRetrievalCandidates(characterId: characterId, input: explicitInput))
           if (revisions[card['id']] == card['row_rev']) card,
       ];
-      final vectors = store.memoryEmbeddings(
-        characterId: characterId,
-        candidates: fresh,
-        modelKey: modelKey,
-        dimensions: 512,
-      );
+      // Both cache hits keep this segment synchronous. Inference or a cache
+      // write still needs the fresh vector read after it settles.
+      final vectors = cachedQuery && missing.isEmpty
+          ? cached
+          : store.memoryEmbeddings(characterId: characterId, candidates: fresh, modelKey: modelKey, dimensions: 512);
       final ranked = <({MemoryRow card, double score})>[];
       for (final card in fresh) {
         final vector = vectors[card['id']];
