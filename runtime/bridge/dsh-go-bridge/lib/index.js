@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { STATUS_CODES, get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
 import { injectPromiseWithResolvers } from "./web-promise.js";
+import { injectArrayCopies } from "./web-array.js";
 import { requestAdmission } from "./companion/request-admission.js";
 import { createUsage } from "./usage.js";
 import { createCompanionScreenLines } from "./companion/screen-lines.js";
@@ -415,6 +416,8 @@ export function apply(ctx, config) {
   ctx.inject(["webServer"], (webCtx) => {
     webCtx.effect(() => webCtx.webServer.tapIndex(injectPromiseWithResolvers),
       "dsh-go-bridge: browser Promise.withResolvers");
+    webCtx.effect(() => webCtx.webServer.tapIndex(injectArrayCopies),
+      "dsh-go-bridge: browser array copies");
     const routeGuardMode = options.guardRoutes === false ? () => "off" : installFallbackGuard(webCtx, open);
 
     // Guard self-test: a credential-less request to an unauthenticated route registered like any
