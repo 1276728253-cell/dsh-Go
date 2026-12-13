@@ -1,5 +1,5 @@
-// Compile and execute the pinned a836, b452 and 1317 module/type contexts, with
-// original companion settings and diagnostics methods in each source tree.
+// Compile and execute supported module/type contexts with the original
+// companion settings and diagnostics instance members.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -51,20 +51,19 @@ Future<void> main(List<String> args) async {
   final sub = out.events.listen((event) {
     events.add(event); if ((event is SpeechOutDone || event is SpeechOutFailed) && !done.isCompleted) done.complete();
   });
-  out..add('旧基底的显式协议设置无需修改既有语音枚举。')..finish();
+  out..add('显式协议设置沿用既有语音枚举。')..finish();
   await done.future.timeout(const Duration(seconds: 3));
   final playback = speech.voices.length == 1 && speech.voices.single == 'tide' && events.whereType<SpeechOutFailed>().isEmpty;
   print(jsonEncode({'name': 'explicit request settings compile and play', 'pass': playback,
     'voices': speech.voices, 'enumValues': CompanionVoiceSource.values.map((x) => x.name).toList(), 'calls': calls}));
   diagnostics.clear();
   await const DiagnosticsChannel().recordVoiceStage('call_started', backend: 'cloud');
-  final mainContext = args.single == 'b452' || args.single == '1317';
-  final memberPriority = diagnostics.length == (mainContext ? 1 : 0);
-  print(jsonEncode({'name': 'real diagnostics instance member precedes extension', 'pass': memberPriority,
+  final memberPriority = diagnostics.length == 1;
+  print(jsonEncode({'name': 'real diagnostics instance member records the stage', 'pass': memberPriority,
     'context': args.single, 'callStartedRecorded': diagnostics.length}));
   final restored = CompanionVoiceSettings.fromPlain({'source': 'deepseek', 'deepseekVoice': 'tide'});
-  final getterPriority = restored.deepseekVoice == (mainContext ? 'tide' : 'stella');
-  print(jsonEncode({'name': 'real settings member precedes exact old-source fallback', 'pass': getterPriority,
+  final getterPriority = restored.deepseekVoice == 'tide';
+  print(jsonEncode({'name': 'real settings member preserves the requested voice', 'pass': getterPriority,
     'restoredSource': restored.source.name, 'voice': restored.deepseekVoice}));
   out.stop(); await sub.cancel(); audio.dispose();
   print(jsonEncode({'scope': 'actual companion/diagnostics source; host Flutter/persistence boundaries only',

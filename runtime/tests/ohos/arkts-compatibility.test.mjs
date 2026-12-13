@@ -128,7 +128,12 @@ test('speech upper retains distinct recorded 1306 and 1317 source contexts', () 
     [voice]: 'cc9924c384708d37787b66a5f093ae55854252ad274e8060ba1589d20bae7562',
     [diagnostics]: '0ddc68345c6b271f63af885443bac7ac30963349c6626eb137b59b147219a384',
   });
-  assert.ok(contexts.a836 && contexts.b452, 'Earlier recorded contexts stay available');
+  assert.ok(contexts.b452, 'The supported earlier context stays available');
+  assert.equal(contexts.a836, undefined, 'The pre-instance-member context is retired');
+  assert.deepEqual(contexts.a74f, {
+    [voice]: 'e0175284b16f1afc764ded6b1763ff3a8446496829cdd05d6d96a104a8359bda',
+    [diagnostics]: '0ddc68345c6b271f63af885443bac7ac30963349c6626eb137b59b147219a384',
+  });
 });
 
 test('independent runtime-channel EntryAbility fixture includes its four existing plugin stubs', () => {
