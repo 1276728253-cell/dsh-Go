@@ -67,7 +67,7 @@ export class Ledger {
    * Count one model call at epoch-ms `time`. With the `session` id and the
    * event's `seq`, a call already counted is skipped. Returns whether it counted.
    */
-  add(time, totals, model, session, seq) {
+  add(time, totals, model, session, seq, prune = true) {
     const day = dayKey(time)
     if (typeof session === 'string' && Number.isInteger(seq)) {
       const mark = this.marks[session]
@@ -78,7 +78,7 @@ export class Ledger {
     addTotals(entry.totals, totals)
     const key = model || '—'
     entry.models[key] = (entry.models[key] ?? 0) + totals.input + totals.cached + totals.cacheWrite + totals.output
-    this.prune()
+    if (prune) this.prune()
     this.scheduleSave()
     return true
   }
@@ -90,13 +90,15 @@ export class Ledger {
    */
   backfill(session, events, inherited = 0) {
     const oldest = lastDays(this.today(), KEEP_DAYS)[0]
+    let changed = false
     for (let i = inherited; i < events.length; i++) {
       const event = events[i]
       const usage = usageOf(event)
       if (usage === undefined || typeof event.time !== 'number' || !Number.isInteger(event.seq)) continue
       if (event.time <= this.backfillFrom || dayKey(event.time) < oldest) continue
-      this.add(event.time, usage.totals, usage.model, session, event.seq)
+      if (this.add(event.time, usage.totals, usage.model, session, event.seq, false)) changed = true
     }
+    if (changed) this.prune()
   }
 
   /** @returns {{ totals: import('./tally.js').Totals, models: Record<string, number> }} */
