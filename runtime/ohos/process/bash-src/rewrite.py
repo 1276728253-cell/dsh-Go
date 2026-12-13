@@ -443,6 +443,11 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(index, 'if(g){let I=Ls(e,u);',
            'if(g){if(y?.kind==="readwrite"&&(l>=0?l:a)!==0){try{y.content=await In(e.fs,y.path)}catch(ohosError){return L("",`bash: read: ${u}: ${ohosError.message}\n`,1)}}let I=Ls(e,u);')
 
+    # Unique checks reject equal adjacent comparisons as well as disorder.
+    # Keep the existing comparator and diagnostic for both check modes.
+    change('chunks/chunk-6R4OQQWP.js', 'if(d(n[t-1],n[t])>0)',
+           'if(e.unique?d(n[t-1],n[t])>=0:d(n[t-1],n[t])>0)')
+
     # Plain multi-key uniqueness must include every selected key. Preserve the
     # complete legacy path for single/no keys, global -b and specialized
     # comparisons: their normalization rules differ from string equality.
