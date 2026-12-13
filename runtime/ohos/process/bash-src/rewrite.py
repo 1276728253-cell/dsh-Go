@@ -495,6 +495,15 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(wc, 'i===" "||i==="\t"||i==="\\r"?',
            'i===" "||i==="\t"||i==="\\r"||i==="\\v"||i==="\\f"?')
 
+    # Preserve explicit cut stdin operands without replaying the batch.
+    cut = 'chunks/chunk-DPZVOEUP.js'
+    change(cut, "import{c as E}from\"./chunk-CHHWTPDH.js\";",
+           "import{b as E}from\"./chunk-CHHWTPDH.js\";")
+    change(cut, "if(e.startsWith(\"-\")){let d=!1;",
+           "if(e.startsWith(\"-\")&&e!==\"-\"){let d=!1;")
+    change(cut, "let t=await E(o,u,{cmdName:\"cut\"});if(!t.ok)return t.error;let m=(s?N(t.content):t.content).split",
+           "let t=await E(o,u,{cmdName:\"cut\",stopOnError:!0});if(t.exitCode!==0)return{stdout:\"\",stderr:t.stderr,exitCode:t.exitCode};let ohosStdinUsed=!1,ohosCutInput=t.files.map(n=>{if(n.filename!==\"-\")return n.content;if(ohosStdinUsed)return\"\";ohosStdinUsed=!0;return n.content}).join(\"\");let m=(s?N(ohosCutInput):ohosCutInput).split")
+
     # Refine every prefix in a tied, finite large Number group. Choosing exact
     # comparison for only some prefix spellings could make ordering cyclic.
     # In this group, the finite magnitude bounds the true exponent by the
