@@ -230,7 +230,9 @@ class ExecHostBridge {
         _send({'type': 'ack', 'id': job.id, 'stream': 'stdin', 'seq': job.inputSeq++}, generation: job.generation);
       }
     } catch (_) {
-      _stop(job, _channelClosed);
+      // A peer may exit before consuming queued stdin. Preserve its terminal
+      // result while stdout/stderr drain, without acknowledging discarded input.
+      if (!job.channelEnded) _stop(job, _channelClosed);
     } finally {
       job.inputBusy = false;
     }
@@ -253,7 +255,9 @@ class ExecHostBridge {
       if (job.stopped) return;
       _send({'type': 'opened', 'id': job.id}, generation: job.generation);
       await Future.wait([
-        channel.done,
+        channel.done.then<void>((_) {
+          job.channelEnded = true;
+        }),
         _output(job, 'stdout', channel.stdout),
         _output(job, 'stderr', channel.stderr),
       ], eagerError: true);
@@ -461,6 +465,7 @@ class _ExecJob {
   final cancelled = Completer<void>();
   bool settled = false;
   bool get stopped => failure != null || settled;
+  bool channelEnded = false;
   bool inputBusy = false;
   bool inputEnded = false;
   int inputSeq = 0;

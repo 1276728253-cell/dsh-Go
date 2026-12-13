@@ -130,7 +130,7 @@ class _Transport extends Fake implements SshTransport, SshExecTransport {
     if (isClosed) return;
     isClosed = true;
     for (final channel in channels) {
-      unawaited(channel.close());
+      unawaited(channel.close().catchError((Object _) {}));
     }
     ended.complete();
   }
@@ -285,6 +285,61 @@ void main() {
     expect(channel.closed, isTrue);
     expect(rig.socket.messages('error').single['code'], 'EXEC_HOST_SSH_CHANNEL_CLOSED');
     expect(rig.socket.messages('exit'), isEmpty);
+  });
+
+  for (final code in <int?>[0, null]) {
+    test('remote completion keeps exit $code when pending stdin fails', () async {
+      final rig = _Rig();
+      addTearDown(rig.bridge.close);
+      await rig.start();
+      rig.open('early-exit');
+      final channel = await rig.channel('early-exit');
+      channel.writeGate = Completer<void>();
+      channel.out.add(Uint8List.fromList([111, 107]));
+      channel.finish(code);
+      await _until(() => rig.socket.messages('stdout').isNotEmpty);
+      rig.socket.receive({'type': 'stdin', 'id': 'early-exit', 'seq': 0, 'data': base64Encode([42])});
+      await _until(() => channel.writes.isNotEmpty);
+      channel.writeGate!.completeError(const SshExecClosed());
+      await Future<void>.delayed(Duration.zero);
+      rig.ack(rig.socket.messages('stdout').single);
+      await _until(() => rig.socket.messages('exit').isNotEmpty || rig.socket.messages('error').isNotEmpty);
+      expect(rig.socket.messages('error'), isEmpty);
+      expect(rig.socket.messages('ack'), isEmpty);
+      expect(rig.socket.messages('exit').single, {'type': 'exit', 'id': 'early-exit', 'code': code, 'signal': null});
+      expect(base64Decode(rig.socket.messages('stdout').single['data'] as String), [111, 107]);
+    });
+  }
+
+  test('an in-flight stdin failure still reports channel failure', () async {
+    final rig = _Rig();
+    addTearDown(rig.bridge.close);
+    await rig.start();
+    rig.open('write-failure');
+    final channel = await rig.channel('write-failure');
+    channel.writeGate = Completer<void>();
+    rig.socket.receive({'type': 'stdin', 'id': 'write-failure', 'seq': 0, 'data': base64Encode([42])});
+    await _until(() => channel.writes.isNotEmpty);
+    channel.writeGate!.completeError(const SshExecClosed());
+    await _until(() => rig.socket.messages('error').isNotEmpty);
+    expect(channel.closed, isTrue);
+    expect(rig.socket.messages('ack'), isEmpty);
+    expect(rig.socket.messages('exit'), isEmpty);
+    expect(rig.socket.messages('error').single['code'], 'EXEC_HOST_SSH_CHANNEL_CLOSED');
+  });
+
+  test('a failed channel completion never invents an exit result', () async {
+    final rig = _Rig();
+    addTearDown(rig.bridge.close);
+    await rig.start();
+    rig.open('done-failure');
+    final channel = await rig.channel('done-failure');
+    unawaited(channel.out.close());
+    unawaited(channel.err.close());
+    channel.ended.completeError(StateError('synthetic channel failure'));
+    await _until(() => rig.socket.messages('error').isNotEmpty);
+    expect(rig.socket.messages('exit'), isEmpty);
+    expect(rig.socket.messages('error').single['code'], 'EXEC_HOST_SSH_CHANNEL_CLOSED');
   });
 
   test('bootstrap commands reuse SSH and removing a host retires its active channels', () async {
