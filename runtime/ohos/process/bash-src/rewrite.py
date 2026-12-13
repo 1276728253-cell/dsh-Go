@@ -628,9 +628,9 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(head_tail, 'o.append(I(`==> ${c} <==\n`))',
            'o.append(I(`==> ${p===null?"standard input":c} <==\n`))')
     # Negative head byte counts omit the final bytes; preserve signed zero.
-    # Only full negative decimal safe integers enter the new head path.
+    # Validate the raw token whenever parseInt yields a negative value or -0.
     change(head_tail, "function A(e,s){",
-           "function ohosHeadByteCount(e,s){let i=parseInt(e,10);return s===\"head\"&&e.startsWith(\"-\")&&(e.length===1||/[^0-9]/.test(e.slice(1))||!Number.isSafeInteger(i))?NaN:i}function A(e,s){")
+           "function ohosHeadByteCount(e,s){let i=parseInt(e,10);return s===\"head\"&&(i<0||Object.is(i,-0))&&(e[0]!==\"-\"||e.length===1||/[^0-9]/.test(e.slice(1))||!Number.isSafeInteger(i))?NaN:i}function A(e,s){")
     change(head_tail, "r=parseInt(e[++o],10)",
            "r=ohosHeadByteCount(e[++o],s)")
     change(head_tail, "r=parseInt(t.slice(2),10)",
