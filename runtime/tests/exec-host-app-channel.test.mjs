@@ -60,6 +60,22 @@ test('status revisions are retained, echoed, and clear only superseded state', t
   assert.equal(app.sent.at(-1).statusRevision, Number.MAX_SAFE_INTEGER);
 });
 
+test('open carries its saved host revision and preserves legacy metadata', async t => {
+  for (const statusRevision of [undefined, 0, 7]) {
+    const { broker, app } = fixture(t);
+    app.receive({ v: 1, type: 'hosts', hosts: [{ ...host,
+      ...(statusRevision === undefined ? {} : { statusRevision }) }] });
+    const opening = broker.open(host.id, 'original command');
+    const request = await app.next('open');
+    app.receive({ type: 'opened', id: request.id });
+    const channel = await opening;
+    app.receive({ type: 'exit', id: request.id, code: 0, signal: null });
+    await channel.done;
+    assert.equal(Object.hasOwn(request, 'statusRevision'), statusRevision !== undefined);
+    assert.equal(request.statusRevision, statusRevision);
+  }
+});
+
 test('status revisions reject non-integer, negative, and unsafe metadata', t => {
   for (const statusRevision of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
     const { broker, app } = fixture(t);

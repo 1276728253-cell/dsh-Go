@@ -202,7 +202,8 @@ export class AppExecHostBroker extends EventEmitter {
     signal?.addEventListener('abort', abort, { once: true });
     request.unlisten = () => signal?.removeEventListener('abort', abort);
     this.#channels.set(id, request);
-    this.#send({ type: 'open', id, hostId, command });
+    this.#send({ type: 'open', id, hostId, command,
+      ...(request.statusRevision === undefined ? {} : { statusRevision: request.statusRevision }) });
     return request.open.promise;
   }
 

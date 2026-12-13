@@ -594,6 +594,54 @@ void main() {
     });
   }
 
+  for (final change in ['address', 'credential']) {
+    test('queued open cannot use a replacement $change', () async {
+      final rig = _Rig();
+      addTearDown(rig.bridge.close);
+      await rig.start();
+      final revision = rig.statusRevision(_host.id);
+      final next = change == 'address'
+          ? _host.copyWith(host: 'replacement.invalid', hostKeyFingerprint: () => _host.hostKeyFingerprint)
+          : _host;
+      rig.bridge.updateHosts([next], credentialRevisions: {_host.id: change == 'credential' ? 1 : 0});
+      rig.socket.receive({
+        'type': 'open', 'id': 'stale', 'hostId': _host.id, 'command': 'old-command', 'statusRevision': revision,
+      });
+      await _until(() => rig.socket.messages('error').isNotEmpty || rig.socket.messages('opened').isNotEmpty);
+      expect(rig.socket.messages('opened'), isEmpty);
+      expect(rig.socket.messages('error').single['code'], 'EXEC_HOST_SSH_HOST_REMOVED');
+      expect(rig.secretReads, 0);
+      expect(rig.connects, 0);
+      expect(rig.socket.closed, isFalse);
+
+      rig.socket.receive({
+        'type': 'open', 'id': 'current', 'hostId': _host.id, 'command': 'new-command',
+        'statusRevision': rig.statusRevision(_host.id),
+      });
+      final channel = await rig.channel('current');
+      expect(rig.transports.single.commands, ['new-command']);
+      channel.finish(0);
+    });
+  }
+
+  for (final legacy in [false, true]) {
+    test('queued open preserves a rename with legacy=$legacy', () async {
+      final rig = _Rig();
+      addTearDown(rig.bridge.close);
+      await rig.start();
+      final revision = rig.statusRevision(_host.id);
+      rig.bridge.updateHosts([_host.copyWith(name: 'Renamed')]);
+      rig.socket.receive({
+        'type': 'open', 'id': 'renamed', 'hostId': _host.id, 'command': 'unchanged-command',
+        if (!legacy) 'statusRevision': revision,
+      });
+      final channel = await rig.channel('renamed');
+      expect(rig.transports.single.commands, ['unchanged-command']);
+      expect(rig.socket.messages('error'), isEmpty);
+      channel.finish(0);
+    });
+  }
+
   test('versioned status accepts renames and current hosts but rejects an old address', () async {
     final rig = _Rig();
     addTearDown(rig.bridge.close);

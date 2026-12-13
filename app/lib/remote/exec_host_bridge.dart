@@ -201,12 +201,13 @@ class ExecHostBridge {
       if (message['type'] == 'open') {
         final hostId = message['hostId'];
         final command = message['command'];
-        if (hostId is! String || command is! String || _jobs[id]?.generation == generation) {
+        if (hostId is! String || command is! String || _jobs[id]?.generation == generation ||
+            (message.containsKey('statusRevision') && message['statusRevision'] is! int)) {
           throw const FormatException();
         }
         final job = _ExecJob(id, hostId, generation);
         _jobs[id] = job;
-        job.finished = _run(job, command);
+        job.finished = _run(job, command, message['statusRevision'] as int?);
         return;
       }
       final job = _jobs[id];
@@ -257,10 +258,11 @@ class ExecHostBridge {
     }
   }
 
-  Future<void> _run(_ExecJob job, String command) async {
+  Future<void> _run(_ExecJob job, String command, int? statusRevision) async {
     try {
       final host = _hosts?[job.hostId];
       if (host == null) throw _hostRemoved;
+      if (statusRevision != null && statusRevision != _statusRevisions[host.id]) throw _hostRemoved;
       if (host.hostKeyFingerprint == null || host.hostKeyFingerprint!.isEmpty) throw _untrusted;
       final owner = job.owner = _owners[host.id] ?? _newOwner(host);
       final transport = await Future.any<SshTransport>([
