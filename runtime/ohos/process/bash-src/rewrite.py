@@ -627,6 +627,20 @@ function ohosCompareLargeDecimal(left, right, negative) {
            'g+=d.length,p!==null&&e.executionScope?.consumeInput(d.length,i),B&&')
     change(head_tail, 'o.append(I(`==> ${c} <==\n`))',
            'o.append(I(`==> ${p===null?"standard input":c} <==\n`))')
+    # Negative head byte counts omit the final bytes; preserve signed zero.
+    # Only full negative decimal safe integers enter the new head path.
+    change(head_tail, "function A(e,s){",
+           "function ohosHeadByteCount(e,s){let i=parseInt(e,10);return s===\"head\"&&e.startsWith(\"-\")&&(e.length===1||/[^0-9]/.test(e.slice(1))||!Number.isSafeInteger(i))?NaN:i}function A(e,s){")
+    change(head_tail, "r=parseInt(e[++o],10)",
+           "r=ohosHeadByteCount(e[++o],s)")
+    change(head_tail, "r=parseInt(t.slice(2),10)",
+           "r=ohosHeadByteCount(t.slice(2),s)")
+    change(head_tail, "r=parseInt(t.slice(8),10)",
+           "r=ohosHeadByteCount(t.slice(8),s)")
+    change(head_tail, "Number.isNaN(r)||r<0",
+           "Number.isNaN(r)||r<0&&s!==\"head\"")
+    change(head_tail, "if(i!==null)return e.slice(0,i);",
+           "if(i!==null)return Object.is(i,-0)?e:e.slice(0,i);")
     # Case folding is for matching; default output keeps the source join field.
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
