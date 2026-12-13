@@ -68,6 +68,38 @@ void main() {
     });
   }
 
+  test('file URI drive paths use the Windows session base', () {
+    const fileUris = <String, String>{
+      'file:///C:/A/probe.png': 'C:/A/probe.png',
+      'file:/C:/A/report.pdf': 'C:/A/report.pdf',
+      'FILE:///c:/A/report.pdf': 'c:/A/report.pdf',
+      '<file:///C:/A/my%20shot.png>': 'C:/A/my shot.png',
+      'file://localhost/D:/A/report%23v1.pdf?download=1#page2': 'D:/A/report#v1.pdf',
+      'file:///D:/A/a%2520b.pdf': 'D:/A/a%20b.pdf',
+      'file:///C:/A/%20report.pdf%20': 'C:/A/ report.pdf ',
+    };
+    for (final baseDir in ['C:/work', r'C:\work']) {
+      for (final MapEntry(key: target, value: expected) in fileUris.entries) {
+        expect(MarkdownBody.workspaceLinkPath(target, baseDir: baseDir), expected);
+        expect(linkedPaths('[document]($target)', cwd: baseDir), [expected]);
+      }
+    }
+  });
+
+  test('file URI drive handling preserves POSIX paths and authority rules', () {
+    for (final baseDir in <String?>[null, '/root/workspace', 'output']) {
+      expect(resolveWorkspaceLink('file:///C:/A/probe.png', baseDir: baseDir), '/C:/A/probe.png');
+    }
+    expect(resolveWorkspaceLink('/C:/A/probe.png', baseDir: r'C:\work'), '/C:/A/probe.png');
+    for (final target in [
+      'file://example.com/C:/A/probe.png',
+      'file://user@localhost/C:/A/probe.png',
+      'file://localhost:80/C:/A/probe.png',
+    ]) {
+      expect(resolveWorkspaceLink(target, baseDir: r'C:\work'), isNull);
+    }
+  });
+
   test('links shown as examples in code are not artifacts (#1432)', () {
     const reply =
         '写好了 README：\n\n```markdown\n[截图](shot.png)\n```\n\n行内的 `[报告](out/report.pdf)` 也是示例，[真的](real.pdf) 才算。';

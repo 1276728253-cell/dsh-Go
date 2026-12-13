@@ -307,6 +307,15 @@ String? resolveWorkspaceLink(String url, {String? baseDir}) {
   // resolveSessionPath also accepts file:// input. Do not feed it a decoded
   // scheme and accidentally decode a literal percent escape a second time.
   if (path.isEmpty || _scheme.hasMatch(path)) return null;
+  // A file URI's leading slash is not part of a Windows drive path.
+  // Use the session's path syntax, not the phone's operating system.
+  if (uri.scheme == 'file' &&
+      baseDir != null &&
+      _drive.hasMatch(baseDir) &&
+      path.startsWith('/') &&
+      _drive.hasMatch(path.substring(1))) {
+    return path.substring(1);
+  }
   if (!path.startsWith('/') && baseDir != null && baseDir.isNotEmpty && !baseDir.startsWith('/')) {
     return '$baseDir/$path';
   }
