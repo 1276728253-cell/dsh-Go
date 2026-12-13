@@ -186,6 +186,78 @@ class ForkContract(unittest.TestCase):
                  ok=False, contains='fork missing from package config')
         self.assertEqual(overrides.read_bytes(), original)
 
+    def test_utf8_overrides_preserved_with_ascii_default_encoding(self):
+        for path in (Path(sys.executable), HELPER, SOURCE, self.root):
+            if not str(path).isascii():
+                self.skipTest('ASCII paths are required to isolate text encoding')
+
+        environment = os.environ.copy()
+        environment.update({'LC_ALL': 'C', 'LANG': 'C'})
+        command = [sys.executable, '-I', '-X', 'utf8=0', '-B']
+
+        def run_ascii(*args):
+            return subprocess.run([*command, *map(str, args)], env=environment,
+                                  capture_output=True, text=False, timeout=30)
+
+        def require_success(result):
+            self.assertEqual(result.returncode, 0,
+                             (result.stdout + result.stderr).decode(
+                                 'utf-8', errors='backslashreplace'))
+
+        probe_file = self.root / 'encoding-probe.txt'
+        probe_file.write_bytes(b'ASCII probe\n')
+        probe = run_ascii(
+            '-c',
+            'import codecs, json, pathlib, sys\n'
+            'with pathlib.Path(sys.argv[1]).open() as stream:\n'
+            '    encoding = codecs.lookup(stream.encoding).name\n'
+            'print(json.dumps({"encoding": encoding, '
+            '"utf8_mode": sys.flags.utf8_mode}))\n',
+            probe_file)
+        require_success(probe)
+        observed = json.loads(probe.stdout)
+        if observed['encoding'] != 'ascii' or observed['utf8_mode'] != 0:
+            self.skipTest('ASCII default encoding unavailable: ' + repr(observed))
+
+        app = self.root / 'app'
+        config = app / '.dart_tool/package_config.json'
+        config.parent.mkdir(parents=True)
+        config.write_text(json.dumps({'packages': [
+            {'name': 'webview_flutter_ohos', 'rootUri': SOURCE.as_uri()},
+        ]}), encoding='utf-8')
+        overrides = app / 'pubspec_overrides.yaml'
+        original = ('# 本地覆盖：保留备注\n'
+                    'dependency_overrides:\n'
+                    '  unrelated:\n'
+                    '    path: ../unchanged\n')
+        overrides.write_bytes(original.encode('utf-8'))
+        output = app / 'ohos/.vendor/forks'
+        prepared = run_ascii(HELPER, '--package-config', config, '--output', output,
+                             '--overrides', overrides)
+        require_success(prepared)
+
+        rewritten = overrides.read_bytes()
+        self.assertTrue(rewritten.startswith(original.encode('utf-8')))
+        text = rewritten.decode('utf-8')
+        self.assertIn('  unrelated:\n    path: ../unchanged\n', text)
+        self.assertIn('  webview_flutter_ohos:\n'
+                      '    path: "ohos/.vendor/forks/webview_flutter_ohos/package"\n',
+                      text)
+
+        selected = output / 'webview_flutter_ohos/package'
+        config.write_text(json.dumps({'packages': [
+            {'name': 'webview_flutter_ohos',
+             'rootUri': '../ohos/.vendor/forks/webview_flutter_ohos/package'},
+        ]}), encoding='utf-8')
+        verified = run_ascii(HELPER, '--verify-package-config', config,
+                             '--output', output)
+        require_success(verified)
+        selection = json.loads(verified.stdout)
+        self.assertEqual(len(selection), 1)
+        self.assertEqual(selection[0]['package'], 'webview_flutter_ohos')
+        self.assertEqual(Path(selection[0]['root']), selected.resolve())
+        self.assertEqual(selection[0]['sha256'], ENTRY['outputTreeSha256'])
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
