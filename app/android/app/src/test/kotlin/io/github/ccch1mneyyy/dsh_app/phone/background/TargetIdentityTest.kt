@@ -35,6 +35,9 @@ class TargetIdentityTest {
         // Another background display is not the main screen; this display still takes precedence.
         assertEquals(TargetIdentity.Placement.OTHER_DISPLAY, TargetIdentity.placement(a.packageName, owned,
             listOf(0 to setOf("launcher"), 8 to setOf(a.packageName))))
+        // Task metadata can lack a readable display ID.
+        assertEquals(TargetIdentity.Placement.OTHER_DISPLAY, TargetIdentity.placement(a.packageName, owned,
+            listOf(-1 to setOf(a.packageName))))
         assertEquals(TargetIdentity.Placement.OWNED_DISPLAY, TargetIdentity.placement(a.packageName, owned,
             listOf(8 to setOf(a.packageName), owned to setOf(a.packageName))))
         assertEquals(TargetIdentity.Placement.NONE, TargetIdentity.placement(a.packageName, owned,
