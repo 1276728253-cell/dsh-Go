@@ -60,6 +60,24 @@ void main() {
     });
   });
 
+  test('built-in LOOKUP stays reserved when a motion is renamed', () {
+    final moves = CompanionMoves.from(_info, const {
+      'm:TapBody': {'label': 'LOOKUP', 'ai': true},
+      'm:Wave': {'label': '打招呼', 'ai': true},
+    });
+    final rules = moves.rules()!;
+    expect(moves.motions.firstWhere((move) => move.raw == 'TapBody').ai, isTrue);
+    expect(moves.actionLabels['打招呼'], 'Wave');
+    expect(rules, contains('[动作:打招呼]'));
+    expect(
+      {'actions': moves.actionLabels, 'offersLOOKUP': rules.contains('[动作:LOOKUP]')},
+      {
+        'actions': {'打招呼': 'Wave'},
+        'offersLOOKUP': false,
+      },
+    );
+  });
+
   test('what the person changed wins, and survives a round trip', () {
     final saved = {
       'e:04 脸红': {'label': '红脸蛋', 'ai': true},

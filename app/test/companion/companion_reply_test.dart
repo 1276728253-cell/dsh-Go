@@ -106,6 +106,31 @@ void main() {
       expect(parseCompanionReply('[ACTION:wave] hi').marks.single.name, 'wave');
     });
 
+    test('built-in lookUp aliases keep their canonical stage name', () {
+      Map<String, Object> fact(String name) {
+        final reply = parseCompanionReply('[动作:$name]看这里。');
+        return {
+          'words': reply.words,
+          'marks': reply.marks,
+          'known': companionMarkKnown(CompanionMarkKind.action, name),
+        };
+      }
+
+      const expected = {
+        'words': '看这里。',
+        'marks': [CompanionMark(CompanionMarkKind.action, 'lookUp')],
+        'known': true,
+      };
+      expect(fact('lookUp'), expected);
+      expect(fact('抬头'), expected);
+      expect(
+        {
+          for (final name in ['lookup', 'LOOKUP']) name: fact(name),
+        },
+        {'lookup': expected, 'LOOKUP': expected},
+      );
+    });
+
     test('an unknown name still disappears from the words', () {
       const raw = '[表情:翻白眼]算了。';
       final reply = parseCompanionReply(raw);
