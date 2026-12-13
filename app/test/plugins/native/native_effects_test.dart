@@ -103,6 +103,49 @@ void main() {
       expect((effects.last as InsertEffect).text.length, 2000);
       expect(issues, hasLength(2));
     });
+
+    for (final (kind, limit) in [('copy', 8000), ('insert', 2000), ('toast', 40), ('command', 500)]) {
+      test('$kind keeps the last Unicode code point at its text limit', () {
+        final text = '${'a' * (limit - 1)}🐳';
+        final issues = <NativeIssue>[];
+        final effect = parse([
+          if (kind == 'command')
+            {
+              'command': {'name': 'compact', 'args': text},
+            }
+          else
+            {kind: text},
+        ], issues).single;
+        final actual = switch (effect) {
+          CopyEffect(:final text) || InsertEffect(:final text) || ToastEffect(:final text) => text,
+          CommandEffect(:final args) => args!,
+          _ => throw StateError('Unexpected effect'),
+        };
+        expect(actual, text);
+        expect(issues, isEmpty);
+      });
+
+      test('$kind trims one extra code point without splitting the retained pair', () {
+        final kept = '${'a' * (limit - 1)}🐳';
+        final issues = <NativeIssue>[];
+        final effect = parse([
+          if (kind == 'command')
+            {
+              'command': {'name': 'compact', 'args': '${kept}尾'},
+            }
+          else
+            {kind: '${kept}尾'},
+        ], issues).single;
+        final actual = switch (effect) {
+          CopyEffect(:final text) || InsertEffect(:final text) || ToastEffect(:final text) => text,
+          CommandEffect(:final args) => args!,
+          _ => throw StateError('Unexpected effect'),
+        };
+        expect(actual, kept);
+        expect(actual.runes.length, limit);
+        expect(issues.single.pointer, '/effects/0/${kind == 'command' ? 'args' : 'text'}');
+      });
+    }
   });
 
   group('3 s window', () {
