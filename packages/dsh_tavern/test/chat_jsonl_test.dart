@@ -40,6 +40,185 @@ void main() {
     expect(codec.exportChat(store, chat).single.messages.single['swipes'], ['Edited', 'Alt']);
   });
 
+  test('inactive external swipe edits survive JSONL import and refresh their baseline', () {
+    final original = load([
+      _document('edits', [
+        _row('question', user: true),
+        _row('A', swipes: ['A', 'B']),
+      ]),
+    ]);
+    final exported = _jsonlRoundTrip(codec.exportChat(store, original).single);
+    final message = exported.messages.last;
+    final infos = message['swipe_info'] as List<Object?>;
+    for (final extra in [message['extra'], for (final info in infos) _map(info)['extra']]) {
+      final own = _jsonlEnvelope(extra);
+      expect(own.containsKey('rawSwipe'), isTrue);
+      expect(own['rawSwipe'], isNull);
+    }
+    final unchanged = load([exported]);
+    final unchangedPath = store.path(unchanged);
+    expect(unchangedPath.map((message) => message.text), ['question', 'A']);
+    expect(store.children(unchanged, unchangedPath.first.nodeId).map((node) => node.message.text), ['A', 'B']);
+
+    for (final edited in ['B2', '']) {
+      final row = _map(message);
+      // ST saves edited raw text but leaves our private extra untouched when
+      // switching back to A (script.js updateMessage / syncMesToSwipe).
+      (row['swipes'] as List<Object?>)[1] = edited;
+      expect(_jsonlEnvelope(_map((row['swipe_info'] as List<Object?>)[1])['extra'])['text'], 'B');
+      final saved = _jsonlRoundTrip(
+        StChatDocument(
+          fileName: exported.fileName,
+          header: exported.header,
+          messages: [exported.messages.first, row],
+        ),
+      );
+      final imported = load([saved]);
+      final path = store.path(imported);
+      final siblings = store.children(imported, path.first.nodeId);
+      expect(path.map((message) => message.text), ['question', 'A']);
+      expect(siblings.map((node) => node.message.text), ['A', edited]);
+      expect(siblings.last.original['swipes'], ['A', edited]);
+
+      final refreshed = _jsonlRoundTrip(codec.exportChat(store, imported).single);
+      final refreshedInfo = _map((refreshed.messages.last['swipe_info'] as List<Object?>)[1]);
+      final refreshedOwn = _jsonlEnvelope(refreshedInfo['extra']);
+      expect(refreshedOwn['text'], edited);
+      expect(refreshedOwn.containsKey('rawSwipe'), isTrue);
+      expect(refreshedOwn['rawSwipe'], isNull);
+      final restored = load([refreshed]);
+      expect(store.children(restored, store.path(restored).first.nodeId).last.message.text, edited);
+
+      final selected = _map(row);
+      final selectedInfo = _map((selected['swipe_info'] as List<Object?>)[1]);
+      selected.addAll({'swipe_id': 1, 'mes': edited, 'extra': selectedInfo['extra']});
+      final selectedChat = load([
+        _jsonlRoundTrip(
+          StChatDocument(
+            fileName: exported.fileName,
+            header: exported.header,
+            messages: [exported.messages.first, selected],
+          ),
+        ),
+      ]);
+      expect(store.path(selectedChat).last.text, edited);
+    }
+  });
+
+  test('inactive pristine text and empty raw baselines retain the legacy fallback', () {
+    for (final sample in [
+      (raw: 'Hello {{user}}', text: 'Hello Alice'),
+      (raw: '', text: 'Expanded'),
+    ]) {
+      final original = load([
+        _document('pristine', [
+          _row(sample.text, swipes: [sample.raw, 'Other']),
+        ]),
+      ]);
+      store.selectNode(original, store.children(original, null).last.message.nodeId);
+      final exported = _jsonlRoundTrip(codec.exportChat(store, original).single);
+      final row = exported.messages.single;
+      final own = _jsonlEnvelope(_map((row['swipe_info'] as List<Object?>).first)['extra']);
+      expect(row['swipe_id'], 1);
+      expect(own['text'], sample.text);
+      expect(own.containsKey('rawSwipe'), isTrue);
+      expect(own['rawSwipe'], sample.raw);
+      final unchanged = load([exported]);
+      expect(store.path(unchanged).single.text, 'Other');
+      expect(store.children(unchanged, null).first.message.text, sample.text);
+      expect(store.children(unchanged, null).first.original['swipes'], [sample.raw, 'Other']);
+
+      final edited = _map(row);
+      (edited['swipes'] as List<Object?>)[0] = 'Edited {{user}}';
+      final changed = load([
+        _jsonlRoundTrip(
+          StChatDocument(fileName: exported.fileName, header: exported.header, messages: [edited]),
+        ),
+      ]);
+      expect(store.path(changed).single.text, 'Other');
+      expect(store.children(changed, null).first.message.text, 'Edited {{user}}');
+
+      final legacy = _map(edited);
+      _jsonlEnvelope(legacy['extra']).remove('rawSwipe');
+      for (final info in legacy['swipe_info'] as List<Object?>) {
+        final extra = (info as Map<String, Object?>)['extra'];
+        _jsonlEnvelope(extra).remove('rawSwipe');
+      }
+      final oldFile = load([
+        _jsonlRoundTrip(
+          StChatDocument(fileName: exported.fileName, header: exported.header, messages: [legacy]),
+        ),
+      ]);
+      expect(store.path(oldFile).single.text, 'Other');
+      expect(store.children(oldFile, null).first.message.text, sample.text);
+      expect(store.children(oldFile, null).first.original['swipes'], ['Edited {{user}}', 'Other']);
+    }
+  });
+
+  test('swipe baselines validate atomically without changing source record identity', () {
+    final original = load([
+      _document('main', [
+        _row('question', user: true),
+        _row('A', swipes: ['A', 'B']),
+      ]),
+    ]);
+    final main = _jsonlRoundTrip(codec.exportChat(store, original, fileName: 'main.jsonl').single);
+    final header = _map(main.header);
+    final metadata = _map(header['chat_metadata'])..['main_chat'] = 'main';
+    header['chat_metadata'] = metadata;
+    final legacyRows = [for (final row in main.messages) _map(row)];
+    for (final row in legacyRows) {
+      _jsonlEnvelope(row['extra']).remove('rawSwipe');
+      for (final info in row['swipe_info'] as List<Object?>) {
+        _jsonlEnvelope((info as Map<String, Object?>)['extra']).remove('rawSwipe');
+      }
+    }
+    final legacy = _jsonlRoundTrip(
+      StChatDocument(fileName: 'branch.jsonl', header: header, messages: legacyRows),
+    );
+    final same = load([main, legacy]);
+    expect(store.allNodes(same), hasLength(3));
+    expect(store.path(same).map((message) => message.text), ['question', 'A']);
+
+    // The legacy envelope still selects B as its effective text. Only the raw
+    // candidate changes, so the raw fingerprint must continue to distinguish it.
+    final differentRows = [for (final row in legacy.messages) _map(row)];
+    (differentRows.last['swipes'] as List<Object?>)[1] = 'B2';
+    final different = _jsonlRoundTrip(
+      StChatDocument(fileName: legacy.fileName, header: legacy.header, messages: differentRows),
+    );
+    final forked = load([main, different]);
+    expect(store.allNodes(forked), hasLength(4));
+    final siblings = store.children(forked, store.path(forked).first.nodeId);
+    expect(siblings.map((node) => node.message.text), ['A', 'B', 'B']);
+    expect(siblings.last.original['swipes'], ['A', 'B2']);
+
+    for (final invalid in <Object?>[true, 1, <Object?>[], <String, Object?>{}]) {
+      for (final selected in [true, false]) {
+        final row = _map(main.messages.last);
+        final extra = selected ? row['extra'] : _map((row['swipe_info'] as List<Object?>)[1])['extra'];
+        _jsonlEnvelope(extra)['rawSwipe'] = invalid;
+        if (!selected) {
+          final info = _map((row['swipe_info'] as List<Object?>)[1]);
+          info['extra'] = extra;
+          (row['swipe_info'] as List<Object?>)[1] = info;
+        }
+        final malformed = _jsonlRoundTrip(
+          StChatDocument(fileName: 'malformed.jsonl', header: main.header, messages: [row]),
+        );
+        final count = store.listChats().length;
+        expect(
+          () => load([
+            _document('valid.jsonl', [_row('valid')]),
+            malformed,
+          ]),
+          throwsA(isA<StChatFormatException>()),
+        );
+        expect(store.listChats(), hasLength(count));
+      }
+    }
+  });
+
   test('duplicate swipes retain occurrence and full inactive info rather than current extra', () {
     final chat = load([
       _document(
@@ -1482,6 +1661,14 @@ Map<String, Object?> _row(
 Map<String, Object?> _map(Object? value) =>
     value is Map<String, Object?> ? jsonDecode(jsonEncode(value)) as Map<String, Object?> : {};
 
+StChatDocument _jsonlRoundTrip(StChatDocument document) =>
+    StChatDocument.decode(document.fileName, document.encode());
+
+Map<String, Object?> _jsonlEnvelope(Object? extra) {
+  final dshgo = (extra as Map<String, Object?>)['dshgo'] as Map<String, Object?>;
+  return dshgo['chatJsonl'] as Map<String, Object?>;
+}
+
 Map<String, Object?> _state(ChatStore store, String chat, StoredNode node) {
   final direct = _map(node.extra['dshgo'])['tavernState'];
   return (direct is Map<String, Object?> ? _map(direct) : store.nodeState(chat, node.message.nodeId))
@@ -1527,6 +1714,7 @@ Map<String, Object?> _tree(ChatStore store, String chat) {
       'selectedChildId',
       'message',
       'text',
+      'rawSwipe',
       'role',
       'hidden',
       'usage',
