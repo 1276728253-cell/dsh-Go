@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -349,6 +350,84 @@ void main() {
       final moved = WebBootGraph.fromJson({..._graph, 'rev': 'g2'})!;
       expect(ClientInventory.combine(boot: moved, bridge: fresh).occupancyStale, isTrue);
       expect(ClientInventory.combine(boot: boot, bridge: fresh).occupancyStale, isFalse);
+    });
+
+    test('reads the trimmed boot fixture once when combining all three sources', () {
+      final entries = _CountingBootEntries(boot.entries);
+      final countedBoot = WebBootGraph(rev: boot.rev, release: boot.release, entries: entries);
+      final inventory = ClientInventory.combine(bundles: bundles, boot: countedBoot, bridge: bridge);
+      expect(inventory.packages.keys, [
+        'dsh-pet',
+        'dsh-cost-meter',
+        'novel-writer',
+        '@deepseek-ai/dsh-experimental-session-search',
+        '@deepseek-ai/dsh-client-modules',
+        '@deepseek-ai/dsh-client-ui-chat',
+      ]);
+      expect(inventory.packages['dsh-pet']!.rev, 'p1');
+      expect(
+        entries.reads,
+        lessThanOrEqualTo(boot.entries.length),
+        reason: 'at most one graph scan, including misses for bundles',
+      );
+    });
+
+    test('keeps the first duplicate and observes changes on the next combine', () {
+      final source = [
+        const WebBootEntry(id: 'first', rev: 'kept'),
+        const WebBootEntry(id: 'second', rev: 'middle'),
+        const WebBootEntry(id: 'first', rev: 'duplicate'),
+      ];
+      final entries = _CountingBootEntries(source);
+      final graph = WebBootGraph(rev: 'direct-constructor', entries: entries);
+      final earlier = ClientInventory.combine(boot: graph);
+      expect(earlier.packages.keys, ['first', 'second']);
+      expect(earlier.packages['first']!.rev, 'kept');
+
+      source[0] = const WebBootEntry(id: 'second', rev: 'new-second');
+      source.add(const WebBootEntry(id: 'first', rev: 'later-first'));
+      final later = ClientInventory.combine(boot: graph);
+      expect(later.packages.keys, ['second', 'first']);
+      expect(later.packages['second']!.rev, 'new-second');
+      expect(later.packages['first']!.rev, 'duplicate');
+      expect(earlier.packages.keys, ['first', 'second']);
+      expect(earlier.packages['first']!.rev, 'kept');
+      expect(entries.reads, lessThanOrEqualTo(7), reason: 'three then four entries, with no persistent DTO cache');
+    });
+
+    test('empty boot stays authoritative while an absent boot uses bridge-only packages', () {
+      final withExtra = BridgeInventory.fromJson({
+        ..._bridge,
+        'packages': [
+          ..._bridge['packages'] as List,
+          {
+            'name': 'bridge-only',
+            'hasClient': true,
+            'rev': 'bridge-revision',
+            'panels': ['extra-panel'],
+            'pet': 'codex',
+          },
+        ],
+      })!;
+      for (final graph in <WebBootGraph?>[null, const WebBootGraph(rev: 'g1')]) {
+        final inventory = ClientInventory.combine(bundles: bundles, boot: graph, bridge: withExtra);
+        final extra = inventory.packages['bridge-only']!;
+        expect(inventory.tier, ClientInventoryTier.bridge);
+        expect(inventory.packages.keys.last, 'bridge-only');
+        expect(extra.hasClient, graph == null);
+        expect(extra.rev, 'bridge-revision');
+        expect(extra.enabled, isTrue);
+        expect(extra.installed, isFalse);
+        expect(extra.official, isFalse);
+        expect(extra.version, isNull);
+        expect(extra.rowIds, isEmpty);
+        expect(extra.panels, ['extra-panel']);
+        expect(extra.pet, 'codex');
+        expect(inventory.bootRev, 'g1');
+        expect(inventory.release, const WebBootRelease(version: '0.2.1-rc.2'));
+        expect(inventory.occupancyStale, isFalse);
+        expect(inventory.routeGuard, isTrue);
+      }
     });
   });
 
@@ -725,4 +804,26 @@ class _RelayCarrier extends DshCarrier {
 
   @override
   Future<void> close() async {}
+}
+
+/// Counts the real SDK's entry reads without replacing any inventory logic.
+class _CountingBootEntries extends ListBase<WebBootEntry> {
+  _CountingBootEntries(this.source);
+  final List<WebBootEntry> source;
+  int reads = 0;
+
+  @override
+  int get length => source.length;
+
+  @override
+  set length(int value) => throw UnsupportedError('read-only observation');
+
+  @override
+  WebBootEntry operator [](int index) {
+    reads++;
+    return source[index];
+  }
+
+  @override
+  void operator []=(int index, WebBootEntry value) => throw UnsupportedError('read-only observation');
 }

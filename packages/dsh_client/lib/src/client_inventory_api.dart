@@ -389,14 +389,20 @@ class ClientInventory {
     BridgeInventory? bridge,
   }) {
     final bridgePackages = {for (final p in bridge?.packages ?? const <BridgePackage>[]) p.name: p};
-    final clients = boot?.packages;
+    Map<String, WebBootEntry>? clients;
+    if (boot != null) {
+      clients = {};
+      for (final entry in boot.entries) {
+        clients.putIfAbsent(entry.id, () => entry);
+      }
+    }
     final packages = <String, ClientPackage>{};
     ClientPackage package(String name, {PluginBundle? bundle}) {
       final fromBridge = bridgePackages[name];
-      final entry = boot?.entry(name);
+      final entry = clients?[name];
       return ClientPackage(
         name: name,
-        hasClient: clients?.contains(name) ?? fromBridge?.hasClient ?? false,
+        hasClient: clients?.containsKey(name) ?? fromBridge?.hasClient ?? false,
         rev: entry?.rev ?? fromBridge?.rev,
         official: (bundle?.official ?? false) || isOfficialPackageName(name),
         enabled: bundle?.enabled ?? (entry != null || (fromBridge?.hasClient ?? false)),
@@ -416,7 +422,7 @@ class ClientInventory {
     }
     // Client packages that are not bundles of their own (hand-written rows,
     // installation infrastructure).
-    for (final name in [...?clients, ...bridgePackages.keys]) {
+    for (final name in [...?clients?.keys, ...bridgePackages.keys]) {
       packages.putIfAbsent(name, () => package(name));
     }
 
