@@ -40,6 +40,7 @@ class ExecHostBridge {
   final Duration openTimeout;
 
   Map<String, SshHostConfig>? _hosts;
+  Map<String, int> _credentialRevisions = const {};
   final _owners = <String, _SshOwner>{};
   final _jobs = <String, _ExecJob>{};
   final _statuses = <String, ExecHostBridgeStatus>{};
@@ -57,11 +58,13 @@ class ExecHostBridge {
   bool get _wanted => !_closed && _foreground && _hosts != null;
 
   /// null means the saved list could not be read, rather than an empty list.
-  void updateHosts(List<SshHostConfig>? hosts) {
+  void updateHosts(List<SshHostConfig>? hosts, {Map<String, int> credentialRevisions = const {}}) {
     _hosts = hosts == null ? null : {for (final host in hosts) host.id: host};
+    _credentialRevisions = credentialRevisions;
     for (final owner in _owners.values.toList()) {
       final next = _hosts?[owner.config.id];
-      if (next == null || _connectionKey(next) != _connectionKey(owner.config)) {
+      if (next == null || _connectionKey(next) != _connectionKey(owner.config) ||
+          (_credentialRevisions[next.id] ?? 0) != owner.credentialRevision) {
         _retire(owner, next == null ? _hostRemoved : _channelClosed);
       }
     }
@@ -301,7 +304,7 @@ class ExecHostBridge {
   }
 
   _SshOwner _newOwner(SshHostConfig host) {
-    final owner = _SshOwner(host);
+    final owner = _SshOwner(host, _credentialRevisions[host.id] ?? 0);
     _owners[host.id] = owner;
     owner.ready = _authenticate(owner);
     return owner;
@@ -440,8 +443,9 @@ Object _connectionKey(SshHostConfig host) => (
 );
 
 class _SshOwner {
-  _SshOwner(this.config);
+  _SshOwner(this.config, this.credentialRevision);
   final SshHostConfig config;
+  final int credentialRevision;
   late final Future<SshTransport> ready;
   SshTransport? transport;
   final cancelled = Completer<void>();

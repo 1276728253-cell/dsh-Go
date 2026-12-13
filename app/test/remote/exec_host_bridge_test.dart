@@ -5,6 +5,14 @@ import 'dart:typed_data';
 
 import 'package:dsh_app/remote/exec_host_bridge.dart';
 import 'package:dsh_app/remote/link_status.dart';
+import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/exec_host_bridge_state.dart';
+import 'package:dsh_app/state/hosts_state.dart';
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:dsh_app/remote/ssh/ssh_host_config.dart';
 import 'package:dsh_app/remote/ssh/ssh_transport.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -196,7 +204,192 @@ class _Rig {
   });
 }
 
+class _LocalConnection extends LocalConnectionController {
+  _LocalConnection(this.client);
+  final DshClient client;
+  @override
+  Future<HostConnection?> build() async => HostConnection(client: client, isLocal: true);
+}
+
+class _Client extends Fake implements DshClient {
+  _Client(_Socket socket) : carrier = DshHttpCarrier(_Connection(socket));
+  @override
+  final DshHttpCarrier carrier;
+}
+
+class _Connection extends Fake implements DshConnection {
+  _Connection(this.socket);
+  final _Socket socket;
+  @override
+  Uri get baseUri => Uri.parse('http://127.0.0.1:3080');
+  @override
+  Future<WebSocket> connectWebSocket(String path, {Duration? timeout}) async {
+    expect(path, ExecHostBridge.path);
+    return socket;
+  }
+}
+
+class _SavedHostsRig {
+  _SavedHostsRig(List<SshHostConfig> hosts, SecretStore secrets) {
+    SharedPreferences.setMockInitialValues({HostsController.prefsKey: jsonEncode([for (final h in hosts) h.toJson()])});
+    container = ProviderContainer(overrides: [
+      secretStoreProvider.overrideWithValue(secrets),
+      localConnectionProvider.overrideWith(() => _LocalConnection(_Client(socket))),
+      networkKicksProvider.overrideWithValue(const Stream.empty()),
+      sshTransportFactoryProvider.overrideWithValue((params, verify) async {
+        expect(await verify(const PresentedHostKey('ssh-ed25519', 'SHA256:synthetic-pinned-key')), isTrue);
+        logins.add(params);
+        final transport = _Transport();
+        transports.add(transport);
+        return transport;
+      }),
+    ]);
+    addTearDown(() async {
+      container.dispose();
+      await _until(() => socket.closed);
+    });
+  }
+  late final ProviderContainer container;
+  final socket = _Socket();
+  final logins = <SshConnectParams>[];
+  final transports = <_Transport>[];
+
+  Future<void> start() async {
+    await container.read(hostsProvider.notifier).ready;
+    container.listen(execHostBridgeStatusProvider, (_, _) {});
+    await _until(() => socket.listening);
+    socket.receive({'v': 1, 'type': 'ready'});
+    await _until(() => socket.messages('hosts').isNotEmpty);
+  }
+
+  Future<_Channel> open(String id, {String hostId = 'saved-host'}) async {
+    socket.receive({'type': 'open', 'id': id, 'hostId': hostId, 'command': 'synthetic-command'});
+    await _until(() => socket.messages('opened').any((m) => m['id'] == id));
+    return transports.last.channels.last;
+  }
+}
+
+class _PartialSecretStore extends MemorySecretStore {
+  _PartialSecretStore(Map<String, String> values) : super(values);
+  String? rejectDelete;
+  @override
+  Future<void> delete(String key) async {
+    if (key == rejectDelete) {
+      rejectDelete = null;
+      throw StateError('synthetic cleanup failure');
+    }
+    await super.delete(key);
+  }
+}
+
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized().handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+
+  for (final change in ['password', 'privateKey', 'passphrase']) {
+    test('saved $change changes retire pooled SSH; a name edit keeps it', () async {
+      final host = _host.copyWith(auth: change == 'password' ? SshAuthMethod.password : SshAuthMethod.privateKey);
+      final secrets = MemorySecretStore({
+        SshSecrets.passwordKey(host.id): 'synthetic-old-password',
+        SshSecrets.privateKeyKey(host.id): 'synthetic-old-key',
+        SshSecrets.passphraseKey(host.id): 'synthetic-old-passphrase',
+      });
+      final rig = _SavedHostsRig([host], secrets);
+      await rig.start();
+      final old = await rig.open('old-login');
+      final renamed = host.copyWith(name: 'Renamed computer');
+      final controller = rig.container.read(hostsProvider.notifier);
+      await controller.saveSsh(renamed, secrets: const SshSecrets(
+        password: 'synthetic-old-password', privateKey: '  synthetic-old-key  ', passphrase: 'synthetic-old-passphrase',
+      ));
+      expect(old.closed, isFalse);
+      expect(rig.transports.single.isClosed, isFalse);
+
+      await controller.saveSsh(renamed, secrets: SshSecrets(
+        password: change == 'password' ? 'synthetic-new-password' : 'synthetic-old-password',
+        privateKey: change == 'privateKey' ? 'synthetic-new-key' : 'synthetic-old-key',
+        passphrase: change == 'passphrase' ? 'synthetic-new-passphrase' : 'synthetic-old-passphrase',
+      ));
+      await _until(() => old.closed);
+      final next = await rig.open('new-login');
+      expect(rig.transports, hasLength(2));
+      expect(rig.transports.first.isClosed, isTrue);
+      expect(rig.logins.last.secrets.password, change == 'password' ? 'synthetic-new-password' : isNull);
+      expect(rig.logins.last.secrets.privateKey, change == 'password' ? isNull :
+          change == 'privateKey' ? 'synthetic-new-key' : 'synthetic-old-key');
+      expect(rig.logins.last.secrets.passphrase, change == 'password' ? isNull :
+          change == 'passphrase' ? 'synthetic-new-passphrase' : 'synthetic-old-passphrase');
+      expect((rig.socket.messages('hosts').last['hosts'] as List).single.keys.toSet(), {
+        'id', 'name', 'host', 'port', 'user', 'hostKeyType', 'hostKeyFingerprint',
+      });
+      final raw = (await SharedPreferences.getInstance()).getString(HostsController.prefsKey)!;
+      expect(raw, isNot(contains('credential')));
+      expect(raw, isNot(contains('synthetic-new-')));
+      next.finish(0);
+    });
+  }
+
+  test('credential rotation is per host and an attach token edit keeps SSH', () async {
+    final first = _host.copyWith(dshMode: SshDshMode.attachOnly);
+    final other = SshHostConfig.fromJson({..._host.toJson(), 'id': 'other-host', 'host': 'other.invalid'})!;
+    final secrets = MemorySecretStore({
+      SshSecrets.passwordKey(first.id): 'synthetic-old-password',
+      SshSecrets.passwordKey(other.id): 'synthetic-other-password',
+    });
+    final rig = _SavedHostsRig([first, other], secrets);
+    await rig.start();
+    final firstChannel = await rig.open('first');
+    final otherChannel = await rig.open('other', hostId: other.id);
+    final controller = rig.container.read(hostsProvider.notifier);
+    await controller.saveSsh(first, secrets: const SshSecrets(
+      password: 'synthetic-old-password', attachToken: 'synthetic-new-attach-token',
+    ));
+    expect(firstChannel.closed, isFalse);
+    expect(otherChannel.closed, isFalse);
+    await controller.saveSsh(first, secrets: const SshSecrets(password: 'synthetic-new-password'));
+    await _until(() => firstChannel.closed);
+    expect(otherChannel.closed, isFalse);
+    expect(rig.transports.last.isClosed, isFalse);
+    otherChannel.finish(0);
+    await _until(() => rig.socket.messages('exit').any((m) => m['id'] == 'other' && m['code'] == 0));
+  });
+
+  test('a partial credential write retires the previous login despite the save error', () async {
+    final secrets = _PartialSecretStore({SshSecrets.passwordKey(_host.id): 'synthetic-old-password'});
+    final rig = _SavedHostsRig([_host], secrets);
+    await rig.start();
+    final old = await rig.open('before-write');
+    secrets.rejectDelete = SshSecrets.privateKeyKey(_host.id);
+    await expectLater(
+      rig.container.read(hostsProvider.notifier).saveSsh(_host, secrets: const SshSecrets(password: 'synthetic-new-password')),
+      throwsStateError,
+    );
+    await _until(() => old.closed);
+    expect(secrets.values[SshSecrets.passwordKey(_host.id)], 'synthetic-new-password');
+    final next = await rig.open('after-write');
+    expect(rig.logins.last.secrets.password, 'synthetic-new-password');
+    next.finish(0);
+  });
+
+  test('retrying a partially saved auth switch still retires the password owner', () async {
+    final secrets = _PartialSecretStore({SshSecrets.passwordKey(_host.id): 'synthetic-old-password'});
+    final rig = _SavedHostsRig([_host], secrets);
+    await rig.start();
+    final first = await rig.open('original-login');
+    final keyHost = _host.copyWith(auth: SshAuthMethod.privateKey);
+    const key = SshSecrets(privateKey: 'synthetic-new-key', passphrase: 'synthetic-passphrase');
+    final controller = rig.container.read(hostsProvider.notifier);
+    secrets.rejectDelete = SshSecrets.passwordKey(_host.id);
+    await expectLater(controller.saveSsh(keyHost, secrets: key), throwsStateError);
+    await _until(() => first.closed);
+    expect(rig.container.read(hostsProvider).ssh.single.auth, SshAuthMethod.password);
+    final retry = await rig.open('password-retry');
+    secrets.rejectDelete = SshSecrets.attachTokenKey(_host.id);
+    await expectLater(controller.saveSsh(keyHost, secrets: key), throwsStateError);
+    await _until(() => retry.closed);
+    expect(secrets.values[SshSecrets.passwordKey(_host.id)], isNull);
+    expect(rig.container.read(hostsProvider).ssh.single.auth, SshAuthMethod.password);
+  });
+
   test('only saved metadata leaves the phone, and an unpinned host reads no secrets', () async {
     final rig = _Rig();
     addTearDown(rig.bridge.close);
