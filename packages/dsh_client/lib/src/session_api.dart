@@ -295,6 +295,7 @@ class DshClient {
   final DshCarrier carrier;
   final DshRpc rpc;
   final DshMux mux;
+  final Map<String, Future<void>> _credentialWrites = {};
 
   /// The HTTP connection of the default carrier (cookie, health check).
   ///
@@ -891,15 +892,30 @@ class DshClient {
   /// (`credentials/set`). Takes effect on the next model request; no
   /// restart. Fails with `credential/rejected` when the launch environment
   /// already supplies [ref] (start `dsh web` without `DEEPSEEK_API_KEY`).
+  /// Writes to the same reference on this client are sent in call order.
   Future<void> setProviderKey(String apiKey, {String ref = 'DEEPSEEK_API_KEY'}) async {
     _checkRef(ref);
     if (apiKey.trim().isEmpty) throw ArgumentError.value('<empty>', 'apiKey', 'must not be empty');
-    await rpc.call('credentials/set', {'ref': ref, 'value': apiKey});
+    await _writeCredential(ref, apiKey);
   }
 
   Future<void> clearProviderKey({String ref = 'DEEPSEEK_API_KEY'}) async {
     _checkRef(ref);
-    await rpc.call('credentials/unset', {'ref': ref});
+    await _writeCredential(ref, null);
+  }
+
+  Future<void> _writeCredential(String ref, String? value) {
+    // Separate HTTP requests can arrive out of order. The Host's document
+    // queue orders arrivals, so it cannot recover this client's edit order.
+    final previous = _credentialWrites[ref] ?? Future<void>.value();
+    final operation = previous.then<void>((_) async {
+      await rpc.call(value == null ? 'credentials/unset' : 'credentials/set', {'ref': ref, 'value': ?value});
+    });
+    final settled = operation.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    _credentialWrites[ref] = settled;
+    return operation.whenComplete(() {
+      if (identical(_credentialWrites[ref], settled)) _credentialWrites.remove(ref);
+    });
   }
 
   /// `permissionPresets/catalog`: selectable presets and the default.

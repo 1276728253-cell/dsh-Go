@@ -67,9 +67,10 @@ void main() {
           ? client.clearProviderKey()
           : client.setProviderKey('synthetic-first');
       await connection.firstHeld.future;
-      final later = scenario == 'clear'
-          ? client.clearProviderKey()
-          : client.setProviderKey('synthetic-latest');
+      final later = scenario == 'clear' ? client.clearProviderKey() : client.setProviderKey('synthetic-latest');
+      // Let microtask-only dispatch reach the transport before choosing the
+      // ingress order; merely deferring a call must not satisfy this test.
+      await Future<void>(() {});
 
       // If the later call was handed to the transport, let that ordinary HTTP
       // request finish first. A serialized caller has no such request to wait
