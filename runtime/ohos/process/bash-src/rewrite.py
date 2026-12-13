@@ -418,6 +418,10 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(index, 'if(g){let I=Ls(e,u);',
            'if(g){if(y?.kind==="readwrite"&&(l>=0?l:a)!==0){try{y.content=await In(e.fs,y.path)}catch(ohosError){return L("",`bash: read: ${u}: ${ohosError.message}\n`,1)}}let I=Ls(e,u);')
 
+    # A true OR result must not leave valid following terms unparsed.
+    change('chunks/chunk-TUQG2YRH.js', 'if(e!=="0"&&e!=="")return e;e=r',
+           'if(e==="0"||e==="")e=r')
+
     # wc -m and -c are independent columns, including combined options and totals.
     wc = 'chunks/chunk-P5BOIHWV.js'
     change(wc, 'x(r,o,n,c,"",0)', 'x(r,o,n,c,"",0,l,e)')
