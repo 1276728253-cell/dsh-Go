@@ -1106,9 +1106,13 @@ class _SessionWatch {
       case HostReadyEvent():
         // Requests settled elsewhere while disconnected are not redelivered:
         // once redeliveries had time to arrive, retract the leftovers.
+        final generation = client.mux.provenanceFor(event)?.generation;
         final stale = Set<String>.of(_forwarded);
         _reconcileTimer?.cancel();
         _reconcileTimer = Timer(options.hostRequestGrace, () {
+          // Loss clears pendingRequests; only this ready's live generation
+          // can prove a previously forwarded request was not redelivered.
+          if (generation == null || !identical(client.mux.generation, generation)) return;
           final pending = <String>{};
           for (final request in client.mux.pendingRequests) {
             switch (request) {
