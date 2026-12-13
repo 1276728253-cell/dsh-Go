@@ -130,7 +130,6 @@ export function createChildProcessFacade(spawnJob) {
       if (!failure && (code !== 0 || signal)) failure = Object.assign(new Error(`Command failed: ${file}`), { code, signal, killed: child.killed, cmd: [file, ...args].join(' ') });
       callback?.(failure ?? null, stdout, stderr);
     });
-    child.stdin?.end();
     return child;
   }
   execFile[promisify.custom] = (file, args, options) => {
