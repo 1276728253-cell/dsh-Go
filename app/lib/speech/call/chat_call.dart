@@ -26,6 +26,7 @@ class ChatCallConversation implements CallConversation {
 
   /// The assistant steps already there before the last send.
   Set<String> _before = const {};
+  int _turn = 0;
   bool _tracking = false;
   bool _sawRunning = false;
   String _last = '';
@@ -66,6 +67,8 @@ class ChatCallConversation implements CallConversation {
     // Hung up while the conversation caught up: it is not sent.
     if (_disposed) return false;
     state = _container.read(chatProvider(id));
+    final turn = ++_turn;
+    _idle?.cancel();
     _before = {
       for (final item in state.items)
         if (item is AssistantChatItem) item.key,
@@ -79,13 +82,13 @@ class ChatCallConversation implements CallConversation {
     } else {
       ok = await chat.send(text);
     }
+    // The follow can finish this turn before its HTTP acknowledgement arrives.
+    if (turn != _turn) return ok;
     if (!ok) {
       _tracking = false;
       return false;
     }
-    if (_disposed) return true;
     // A turn that never starts (sent while another one wraps up): give up waiting after a while.
-    _idle?.cancel();
     _idle = Timer(const Duration(seconds: 90), () {
       if (_tracking && !_sawRunning) _done();
     });
@@ -109,6 +112,7 @@ class ChatCallConversation implements CallConversation {
 
   void _done() {
     if (!_tracking) return;
+    _turn++;
     _tracking = false;
     _idle?.cancel();
     if (!_replies.isClosed) _replies.add(CallReply(_last, done: true));
@@ -117,6 +121,7 @@ class ChatCallConversation implements CallConversation {
   @override
   Future<void> interrupt() async {
     final id = _id;
+    _turn++;
     _tracking = false;
     _idle?.cancel();
     if (id == null) return;
@@ -126,6 +131,8 @@ class ChatCallConversation implements CallConversation {
   @override
   void dispose() {
     _disposed = true;
+    _turn++;
+    _tracking = false;
     _idle?.cancel();
     _sub?.close();
     _sub = null;
