@@ -14,6 +14,7 @@ dsh-session-title.diff
 dsh-tool-str-replace-editor.diff
 dsh-client-ui-conversation.diff
 dsh-api-session-controller.diff
+dsh-api-terminal-controller.diff
 dsh-app-boot.diff
 dsh-home-paths.diff
 dsh-skill-filesystem.diff

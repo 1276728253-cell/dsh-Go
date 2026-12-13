@@ -444,6 +444,14 @@
         }
       }
     },
+    "dsh-api-terminal-controller.diff": {
+      "0.3.0-rc.1": {
+        "node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/index.js": {
+          "after": "4b9b687b51f076bc2f2b203ca00f288636be6a906a10ae2e5e06762f1f4864bc",
+          "before": "012179b339e342287a7238251f39860141731674959c0c6ea0c4eb972f3ceb69"
+        }
+      }
+    },
     "dsh-api-workspace-files.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-api-workspace-files/lib/index.js": {
@@ -1651,6 +1659,7 @@
       "dsh-tool-str-replace-editor.diff",
       "dsh-client-ui-conversation.diff",
       "dsh-api-session-controller.diff",
+      "dsh-api-terminal-controller.diff",
       "dsh-app-boot.diff",
       "dsh-home-paths.diff",
       "dsh-skill-filesystem.diff",
@@ -1772,6 +1781,7 @@
       "dsh-tool-str-replace-editor.diff",
       "dsh-client-ui-conversation.diff",
       "dsh-api-session-controller.diff",
+      "dsh-api-terminal-controller.diff",
       "dsh-app-boot.diff",
       "dsh-home-paths.diff",
       "dsh-skill-filesystem.diff",

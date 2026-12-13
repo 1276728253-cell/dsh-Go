@@ -1,0 +1,36 @@
+# Keep terminal input closed after cleanup failure while allowing cleanup retries; rc.1 reopens existing attachments when its close promise is cleared; test: terminal-close-retry.test.mjs.
+--- a/node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/index.js
+@@ -501,6 +501,7 @@
+ 	/** Provider completion precedes output drainage and the published exit state. */
+ 	exited = false;
+ 	closing;
++	closePromise;
+ 	screenDisposed = false;
+ 	retention;
+ 	controller;
+@@ -880,8 +881,9 @@
+ 		return this.retention?.dispose() ?? this.closeProcess();
+ 	}
+ 	closeProcess() {
+-		if (this.closing !== void 0) return this.closing;
+-		this.closing = (async () => {
++		this.closing = true;
++		if (this.closePromise !== void 0) return this.closePromise;
++		this.closePromise = (async () => {
+ 			await this.handle.terminate();
+ 			await this.drained;
+ 			await this.release();
+@@ -890,10 +892,10 @@
+ 			this.screenDisposed = true;
+ 			this.screen.dispose();
+ 		})().catch((error) => {
+-			this.closing = void 0;
++			this.closePromise = void 0;
+ 			throw error;
+ 		});
+-		return this.closing;
++		return this.closePromise;
+ 	}
+ 	requireController(follower) {
+ 		if (this.exited || this.closing !== void 0 || this.info.state !== "running") throw new RemoteError("terminal/control-unavailable", "Terminal is not running", { reason: "not-running" });
