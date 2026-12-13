@@ -33,6 +33,10 @@ def rewrite(inputs):
     rm = 'chunks/chunk-N6W6FM4N.js'
     change(rm, 'catch(n){if(!a){let o=u(n);',
            'catch(n){let o=u(n);if(!a||!(n?.code==="ENOENT"||n?.code==="ENOTDIR"||(n?.code==null&&/^(ENOENT|ENOTDIR):/.test(o)))){')
+    # Classify the operand itself before rejecting a non-recursive directory.
+    # A directory symlink must reach the existing unlink path.
+    change(rm, '(await s.fs.stat(n)).isDirectory',
+           '(await s.fs.lstat(n)).isDirectory')
     # A non-directory ancestor is not a confinement failure. Keep its errno
     # without leaking the physical path from the underlying realpath error.
     change(index, 'catch(n){if(n.code==="ENOENT"){let r=$e.dirname(e);',
