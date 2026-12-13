@@ -244,12 +244,14 @@ void main() {
     test('picked messages stop at the next turn after an implicit interruption', () {
       final transcript = ChatTranscript();
       void event(int seq, String type, Map<String, Object?> data) {
-        transcript.apply(SessionLogEvent.fromJson({
-          'seq': seq,
-          'time': _now.millisecondsSinceEpoch + seq * 1000,
-          'type': type,
-          'data': data,
-        }));
+        transcript.apply(
+          SessionLogEvent.fromJson({
+            'seq': seq,
+            'time': _now.millisecondsSinceEpoch + seq * 1000,
+            'type': type,
+            'data': data,
+          }),
+        );
       }
 
       for (final (turn, start) in [(1, 1), (2, 10)]) {
@@ -259,7 +261,9 @@ void main() {
         event(start + 1, 'user/message', {
           'id': 'u$turn',
           'role': 'user',
-          'content': [{'type': 'text', 'text': 'prompt $turn'}],
+          'content': [
+            {'type': 'text', 'text': 'prompt $turn'},
+          ],
           'source': {'kind': 'user'},
         });
         event(start + 2, 'assistant/message', {
@@ -289,25 +293,32 @@ void main() {
             'id': 't$turn',
             'role': 'tool',
             'toolCallId': callId,
-            'content': [{'type': 'text', 'text': 'output $turn'}],
+            'content': [
+              {'type': 'text', 'text': 'output $turn'},
+            ],
             'source': {'kind': 'tool'},
           },
         });
       }
       // The first Host went away without turn/end; the later turn was stopped.
-      event(15, 'turn/end', {'turn': 2, 'reason': {'kind': 'aborted'}});
+      event(15, 'turn/end', {
+        'turn': 2,
+        'reason': {'kind': 'aborted'},
+      });
       final oldReply = transcript.items.whereType<AssistantChatItem>().first;
       expect(oldReply.streaming, isFalse);
       expect(transcript.turns.first.running, isFalse);
       expect(transcript.turns.first.endSeq, isNull);
       expect(transcript.turns.first.endReason!.kind, 'interrupted');
       expect(transcript.items.whereType<ToolChatItem>().map((tool) => tool.seq), [3, 12]);
-      final export = ConversationExport(ConversationSource(
-        title: 'two turns',
-        items: transcript.items,
-        turns: transcript.turns,
-        events: transcript.events,
-      ));
+      final export = ConversationExport(
+        ConversationSource(
+          title: 'two turns',
+          items: transcript.items,
+          turns: transcript.turns,
+          events: transcript.events,
+        ),
+      );
       final picked = export.build(only: {oldReply.key}, now: _now);
       expect(picked.entries.whereType<ReplyEntry>().single.text, 'reply 1');
       expect(picked.entries.whereType<ToolEntry>().map((tool) => tool.result), ['output 1']);
