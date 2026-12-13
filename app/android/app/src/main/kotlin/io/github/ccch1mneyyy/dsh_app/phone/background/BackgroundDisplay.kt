@@ -1560,7 +1560,7 @@ class BackgroundDisplay internal constructor(
 
     private fun placementNote(placement: String?): String = when (placement) {
         // l10n:keep agent target identity
-        "leftDisplay" -> "；${openedTarget?.packageName} 未在本次后台屏上，系统任务列表在其他显示屏上仍能找到它；请先核对所在屏幕再操作"
+        "leftDisplay" -> "；系统任务列表中仍有 ${openedTarget?.packageName}，但这里不能确认它所在的显示屏；请先核对所在屏幕后再操作"
         // l10n:keep agent target identity
         "closed" -> "；${openedTarget?.packageName} 已经退出，需要时重新打开"
         else -> ""
