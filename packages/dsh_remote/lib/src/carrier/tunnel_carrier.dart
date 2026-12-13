@@ -1011,7 +1011,9 @@ class _TunnelLink implements DshMuxLink {
               'error': {
                 'code': code,
                 'message': message,
-                'details': error is RemoteRpcException ? asMapOrEmpty(error.details) : const {},
+                'details': error is RemoteRpcException
+                    ? {...asMapOrEmpty(error.details), if (error.retryable) 'retryable': true}
+                    : const {},
               },
             });
           },
