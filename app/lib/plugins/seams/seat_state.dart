@@ -15,7 +15,7 @@ import '../../ui/plugins/islands/island_host.dart' show liveIslandBudgetProvider
 import '../../ui/plugins/seats/seat_island.dart';
 import '../../ui/plugins/seats/seat_links.dart';
 import '../../ui_config/ui_config_state.dart' show uiConfigProvider, uiSeatOverridesProvider;
-import '../native/native_state.dart' show nativePanelsProvider;
+import '../native/native_state.dart' show nativePanelsProvider, nativeRawContributionsProvider;
 import 'seat_inventory.dart';
 import 'seat_models.dart';
 import 'seat_planner.dart';
@@ -28,9 +28,9 @@ import 'slot_catalog.dart' show Slots;
 /// the installed list changes. Null without a page (relay) or when it could
 /// not be read.
 final webBootProvider = FutureProvider.autoDispose<WebBootGraph?>((ref) async {
-  final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+  final client = ref.watch(activeConnectionProvider.select((c) => c.asData?.value?.client));
   if (client == null || !client.canReadWebBoot) return null;
-  ref.watch(installedPluginsProvider.select((s) => s.value));
+  ref.watch(installedPluginsProvider.select((s) => s.asData?.value));
   try {
     return await client.readWebBoot();
   } on DshException {
@@ -42,9 +42,9 @@ final webBootProvider = FutureProvider.autoDispose<WebBootGraph?>((ref) async {
 /// installed, the carrier has no pages, or the read failed. The islands
 /// runtime invalidates it after a probe island reported.
 final bridgeInventoryProvider = FutureProvider.autoDispose<BridgeInventory?>((ref) async {
-  final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
+  final client = ref.watch(activeConnectionProvider.select((c) => c.asData?.value?.client));
   if (client == null || !client.canReadWebBoot) return null;
-  ref.watch(installedPluginsProvider.select((s) => s.value));
+  ref.watch(installedPluginsProvider.select((s) => s.asData?.value));
   try {
     return await client.readBridgeInventory();
   } on DshException {
@@ -55,17 +55,20 @@ final bridgeInventoryProvider = FutureProvider.autoDispose<BridgeInventory?>((re
 /// The active host's inventory as the seats read it; null while not
 /// connected or before the bundle list arrived.
 final seatInventoryProvider = Provider.autoDispose<SeatInventory?>((ref) {
-  final client = ref.watch(activeConnectionProvider.select((c) => c.value?.client));
-  final bundles = ref.watch(installedPluginsProvider.select((s) => s.value));
+  final client = ref.watch(activeConnectionProvider.select((c) => c.asData?.value?.client));
+  final bundles = ref.watch(installedPluginsProvider.select((s) => s.asData?.value));
   if (client == null || bundles == null) return null;
-  final boot = ref.watch(webBootProvider.select((s) => s.value));
-  final bridge = ref.watch(bridgeInventoryProvider.select((s) => s.value));
-  final namespaces = ref.watch(engineSettingsProvider.select((s) => s.value?.namespaces));
+  final boot = ref.watch(webBootProvider.select((s) => s.asData?.value));
+  final bridge = ref.watch(bridgeInventoryProvider.select((s) => s.asData?.value));
+  final namespaces = ref.watch(engineSettingsProvider.select((s) => s.asData?.value?.namespaces));
+  // Reloads and errors may retain another host's previous values. Manual
+  // refreshes keep AsyncData, so the current host can still show its entries.
+  final nativeReady = ref.watch(nativeRawContributionsProvider.select((s) => s.asData != null));
   return SeatInventory.from(
     ClientInventory.combine(bundles: bundles, boot: boot, bridge: bridge),
     namespaces: namespaces,
     webReachable: client.canReadWebBoot,
-    nativePanels: ref.watch(nativePanelsProvider),
+    nativePanels: nativeReady ? ref.watch(nativePanelsProvider) : const [],
   );
 });
 
@@ -84,7 +87,7 @@ final islandBudgetProvider = Provider<IslandBudget>((ref) => ref.watch(liveIslan
 /// (`islandRouteGuardReportProvider`).
 final seatRouteGuardReportProvider = Provider.family<bool?, HostRef>((ref, host) {
   if (ref.watch(activeHostProvider) != host) return null;
-  return ref.watch(bridgeInventoryProvider.select((s) => s.value?.routeGuard));
+  return ref.watch(bridgeInventoryProvider.select((s) => s.asData?.value?.routeGuard));
 });
 
 /// Explicit ui.json values win over the active host's local overlay choices.
