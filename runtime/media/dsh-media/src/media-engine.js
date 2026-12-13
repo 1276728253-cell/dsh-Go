@@ -88,7 +88,10 @@ export async function generateMedia(request, context) {
     // Request fields and the private index identity must not repeat credential bytes.
     if (containsSecret({ request, sessionId: context.sessionId, cwd: store.cwd }, secret)) fail('credential');
     await store.recheck();
-    await validateReferencePins(context.references?.pins);
+    await validateReferencePins(context.references?.pins).catch(error => {
+      if (error instanceof MediaError) throw error;
+      throw new MediaError('reference_unavailable');
+    });
     checkAbort(signal);
     let performCreate;
     if (!context.resumeTaskId) {

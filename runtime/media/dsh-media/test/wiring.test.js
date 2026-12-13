@@ -799,3 +799,72 @@ test('reference input: a readable image reaches the production core and controll
   assert.equal(ledger.requests.length, 1);
   assert.equal(ledger.requests[0].state, 'settled');
 });
+
+test('reference input: a file moved while resolving credentials reports a local diagnostic before submission', {
+  skip: process.platform !== 'linux' ? 'requires the supported Linux directory durability backend' : false,
+}, async t => {
+  let reserved;
+  const f = await referenceInputFixture(t, {
+    async admitted(admission, context) {
+      assert.equal(context.references.sources.length, 1);
+      assert.equal(context.references.pins.length, 1);
+      const state = await createBudgetLedger(join(context.hostStateDir, 'budget')).snapshot();
+      assert.equal(state.requests.length, 1);
+      assert.equal(state.requests[0].rid, admission.rid);
+      reserved = { rid: admission.rid, state: state.requests[0].state };
+    },
+  });
+  const reference = join(f.workspace, 'reference.png');
+  const moved = join(f.workspace, 'reference-moved.png');
+  await writeFile(reference, REFERENCE_INPUT_PNG, { mode: 0o600 });
+  const resolveCredential = f.ctx.credentials.resolve;
+  let renamed = false;
+  f.ctx.credentials.resolve = async function (...args) {
+    await fs.rename(reference, moved);
+    renamed = true;
+    return resolveCredential.apply(this, args);
+  };
+  const originalLstat = fs.lstat, nativeErrors = [];
+  const observed = t.mock.method(fs, 'lstat', async function (path, ...args) {
+    try { return await originalLstat.call(this, path, ...args); }
+    catch (error) {
+      if (String(path) === reference) nativeErrors.push({ code: error.code, syscall: error.syscall });
+      throw error;
+    }
+  });
+  syncBuiltinESMExports();
+  const exec = { ...f.exec(), name: 'edit_image' };
+  let error;
+  try {
+    try { await f.tool.execute({ prompt: 'Use this selected image', refs: [reference] }, exec); }
+    catch (failure) { error = failure; }
+  } finally {
+    observed.mock.restore();
+    syncBuiltinESMExports();
+    f.ctx.credentials.resolve = resolveCredential;
+    if (renamed) await fs.rename(moved, reference);
+  }
+  assert.equal(renamed, true);
+  assert.deepEqual(nativeErrors, [{ code: 'ENOENT', syscall: 'lstat' }]);
+  assert.deepEqual(f.snapshot(), { admission: 1, approvals: 1, jobs: 0, credentialResolves: 1, providerCalls: 0 });
+  assert.equal(exec.signal.aborted, false);
+  assert.equal(reserved.state, 'reserved');
+  const state = await createBudgetLedger(join(f.home, 'media', 'dsh-media', 'budget')).snapshot();
+  assert.equal(state.requests.length, 1);
+  const record = state.requests[0];
+  assert.equal(record.rid, reserved.rid);
+  assert.equal(record.state, 'released');
+  assert.equal(record.providerTaskId, undefined);
+  assert.equal(record.chargeMicros, undefined);
+  assert.deepEqual(await readdir(join(f.workspace, 'generated', record.outputDate)), []);
+  assert.deepEqual(await readdir(join(f.home, 'media', 'dsh-media', 'works', record.outputDate)), []);
+  assert.deepEqual(await readFile(reference), REFERENCE_INPUT_PNG);
+  assert.ok(error instanceof MediaError);
+  assert.equal(error.cause, undefined);
+  assert.equal(String(error.message).includes('ENOENT'), false);
+  assert.equal(String(error.stack).includes(reference), false);
+  t.diagnostic(JSON.stringify({ nativeErrors, observedCode: error.code, counts: f.snapshot(),
+    states: [reserved.state, record.state], sameReservation: record.rid === reserved.rid, signalAborted: exec.signal.aborted }));
+  assert.equal(error.code, 'reference_unavailable');
+  assert.equal(error.message, '无法读取参考图片，请检查文件路径、读取权限与主机存储。');
+});
