@@ -10177,6 +10177,37 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get engineGeneralFoldedReplies => 'Replies after collapse';
+
+  @override
+  String get engineGeneralFoldedAll => 'All replies';
+
+  @override
+  String get engineGeneralFoldedFinal => 'Final answer only';
+
+  @override
+  String get engineGeneralParallelUploads => 'Files uploaded at once';
+
+  @override
+  String get enginePersonaTitle => 'Persona';
+
+  @override
+  String get enginePersonaPrefix => 'Persona prefix';
+
+  @override
+  String get enginePersonaSuffix => 'Persona suffix';
+
+  @override
+  String get enginePersonaFooter =>
+      'Added at the very start and end of the system prompt, from the next turn. Double braces reference a variable; a misspelt one fails the turn.';
+
+  @override
+  String get engineActionCards => 'Personalized recommendations';
+
+  @override
+  String get engineActionCardsHint => 'Cards below answers';
+
+  @override
   String get featuresCordisSubtitle => 'Dynamic plugins · Cleared when the engine restarts';
 
   @override
@@ -14234,6 +14265,268 @@ class L10nEn extends L10n {
 
   @override
   String get marketReactionFun => 'Fun';
+
+  @override
+  String get mcpAddTitle => 'Add MCP server';
+
+  @override
+  String get mcpImport => 'Import from Codex / Claude Code';
+
+  @override
+  String get mcpOff => 'Off';
+
+  @override
+  String get mcpUnrecognized => 'Unrecognized entry; edit it on the host';
+
+  @override
+  String get mcpNotEditable => 'A connector provides this server, so it can’t be edited here';
+
+  @override
+  String get mcpEnableFailed => 'Couldn’t switch on the Connectors plugin';
+
+  @override
+  String get mcpUnsupported => 'This host’s DSH can’t manage MCP servers here';
+
+  @override
+  String get mcpConflict => 'The server list just changed. Try again';
+
+  @override
+  String get mcpOfficialWeb => 'Manage official connectors on the web';
+
+  @override
+  String get mcpOfficialWebHint =>
+      'Install or switch Feishu, WeCom, DingTalk, Tencent Meeting, Notion, Tencent Docs and Linear';
+
+  @override
+  String get mcpNameHint => 'Letters, digits, - or _, up to 32 characters';
+
+  @override
+  String get mcpNameFixed => 'The name can’t change after saving';
+
+  @override
+  String get mcpNameRequired => 'Enter a name';
+
+  @override
+  String get mcpTransport => 'Connection';
+
+  @override
+  String get mcpTransportHttp => 'Remote URL';
+
+  @override
+  String get mcpTransportStdio => 'Local command';
+
+  @override
+  String get mcpCommandHelp => 'The command runs on the host with your permissions, outside the sandbox';
+
+  @override
+  String get mcpUrl => 'URL';
+
+  @override
+  String get mcpUrlRequired => 'Enter the server URL';
+
+  @override
+  String get mcpHeaders => 'Headers';
+
+  @override
+  String get mcpHeaderAdd => 'Add header';
+
+  @override
+  String get mcpCommand => 'Command';
+
+  @override
+  String get mcpCommandRequired => 'Enter a command';
+
+  @override
+  String mcpArg(int index) {
+    return 'Argument $index';
+  }
+
+  @override
+  String get mcpArgAdd => 'Add argument';
+
+  @override
+  String get mcpEnv => 'Environment variables';
+
+  @override
+  String get mcpEnvAdd => 'Add variable';
+
+  @override
+  String get mcpCwd => 'Working directory';
+
+  @override
+  String get mcpCwdHint => 'Blank: the host’s default';
+
+  @override
+  String get mcpRowValue => 'Value';
+
+  @override
+  String get mcpRowSecret => 'Secret';
+
+  @override
+  String get mcpRowSecretHelp => 'Values marked secret go to the host’s credentials; the config keeps only a reference';
+
+  @override
+  String get mcpSecretKept => 'Saved. Leave blank to keep it';
+
+  @override
+  String get mcpAuth => 'Authentication';
+
+  @override
+  String get mcpAuthNone => 'None';
+
+  @override
+  String get mcpAuthToken => 'Token';
+
+  @override
+  String get mcpToken => 'Bearer token';
+
+  @override
+  String get mcpTokenRequired => 'Enter a token';
+
+  @override
+  String get mcpClientId => 'Client ID (optional)';
+
+  @override
+  String get mcpScope => 'Scope (optional)';
+
+  @override
+  String get mcpOAuthHelp => 'Once it’s saved and on, sign in under Accounts';
+
+  @override
+  String get mcpInheritedNote => 'A plugin adds this server: it can be edited or switched off, not deleted';
+
+  @override
+  String get mcpDelete => 'Delete server';
+
+  @override
+  String mcpDeleteTitle(String name) {
+    return 'Delete “$name”?';
+  }
+
+  @override
+  String get mcpDeleteBody => 'Its stored secrets and OAuth grant go with it';
+
+  @override
+  String get mcpProblemNameInvalid => 'Use letters, digits, - and _ only, up to 32 characters';
+
+  @override
+  String get mcpProblemNameTaken => 'A server with this name already exists (case, - and _ don’t count)';
+
+  @override
+  String get mcpProblemUrlInvalid => 'The URL must start with http:// or https://';
+
+  @override
+  String get mcpProblemRowKeyMissing => 'Every row needs a name';
+
+  @override
+  String get mcpProblemRowKeyReserved => 'A row can’t be named __jsExpr';
+
+  @override
+  String get mcpProblemRowKeyDuplicate => 'Two rows share a name (case, - and _ don’t count)';
+
+  @override
+  String get mcpProblemRowSecretMissing => 'A row marked secret needs a value';
+
+  @override
+  String get mcpProblemAuthorizationHeader => 'With a token or OAuth, leave out the Authorization header';
+
+  @override
+  String get mcpProblemNameOAuth =>
+      'With OAuth, the name uses lowercase letters, digits and - and starts with a letter';
+
+  @override
+  String get mcpImportTitle => 'Import MCP servers';
+
+  @override
+  String get mcpImportNote =>
+      'Only the name and the URL or command come along; set headers, tokens, OAuth and environment variables on the server afterwards';
+
+  @override
+  String mcpImportMissing(String path) {
+    return 'No file at $path';
+  }
+
+  @override
+  String mcpImportUnreadable(String path) {
+    return 'Couldn’t read $path';
+  }
+
+  @override
+  String get mcpImportEmpty => 'It holds no MCP servers';
+
+  @override
+  String mcpImportAction(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Import $count',
+      one: 'Import 1',
+      zero: 'Import',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String mcpImportDone(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Imported $count servers',
+      one: 'Imported 1 server',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get mcpImportDisabled => 'Off in its source';
+
+  @override
+  String mcpImportProject(String project) {
+    return 'Project $project only';
+  }
+
+  @override
+  String get mcpImportImported => 'Imported';
+
+  @override
+  String get mcpImportSkipped => 'Not imported: it changed after it was read';
+
+  @override
+  String mcpImportFailedItem(String message) {
+    return 'Not finished: $message';
+  }
+
+  @override
+  String get mcpBlockedAppEntry => 'The Codex app provides it, and it runs only in Codex';
+
+  @override
+  String get mcpBlockedTemplate => 'It holds a \${…} expression DSH can’t keep';
+
+  @override
+  String get mcpBlockedDirectory => 'Its project folder no longer exists';
+
+  @override
+  String mcpBlockedTransport(String detail) {
+    return 'The $detail connection type isn’t supported';
+  }
+
+  @override
+  String mcpBlockedEnvironment(String detail) {
+    return 'It runs in the Codex environment $detail, not on this host';
+  }
+
+  @override
+  String mcpBlockedEntry(String detail) {
+    return 'The $detail setting is missing or unusable';
+  }
+
+  @override
+  String mcpBlockedNameTaken(String detail) {
+    return 'Its name clashes with the server “$detail”';
+  }
+
+  @override
+  String get mcpBlockedDraft => 'DSH doesn’t accept this configuration:';
 
   @override
   String get mediaGenerateTile => 'Create';
@@ -34085,6 +34378,9 @@ class L10nEn extends L10n {
   String webConnectHostFirst(String name) {
     return 'Connect to “$name” to open DSH Web';
   }
+
+  @override
+  String get webTargetTabMissing => 'Couldn’t find this tab. Its plugin may be off.';
 
   @override
   String get workshopTitle => 'Workshop';

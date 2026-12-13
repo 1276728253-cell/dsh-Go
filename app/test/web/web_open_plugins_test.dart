@@ -65,6 +65,68 @@ void main() {
   bool missed(_Run run, String step) =>
       run.reports.length == 1 && run.reports.single['ok'] == false && run.reports.single['step'] == step;
 
+  group('a tab of the Plugins page', () {
+    const connectors = {'id': 'connectors', 'label': '连接器'};
+
+    test('the tab with that registration id', () async {
+      final run = await page({
+        'open': {'panel': 'plugins', 'pluginsTab': 'connectors'},
+        'bundles': [_weather],
+        'tabs': [connectors],
+      });
+      expect(pressed(run), ['插件', '连接器']);
+      expect(run.view, 'tab:connectors');
+      expect(landed(run), isTrue);
+    }, skip: skip);
+
+    test('a tab already chosen is not pressed again', () async {
+      final run = await page({
+        'open': {'panel': 'plugins', 'pluginsTab': 'connectors'},
+        'tabs': [connectors],
+        'tab': 'connectors',
+      });
+      expect(pressed(run), ['插件']);
+      expect(landed(run), isTrue);
+    }, skip: skip);
+
+    test('a page opened inside the tab goes back by its crumb', () async {
+      final run = await page({
+        'open': {'panel': 'plugins', 'pluginsTab': 'connectors'},
+        'tabs': [connectors],
+        'tab': 'connectors',
+        'tabPage': true,
+      });
+      expect(pressed(run), ['插件', '返回 连接器']);
+      expect(run.view, 'tab:connectors');
+      expect(landed(run), isTrue);
+    }, skip: skip);
+
+    test('a card is found from another tab the panel remembered', () async {
+      final run = await page({
+        'open': {
+          'pluginItem': ['@acme/dsh-weather'],
+        },
+        'bundles': [_weather],
+        'tabs': [connectors],
+        'tab': 'connectors',
+      });
+      expect(pressed(run), ['插件', '已安装', '查看 天气']);
+      expect(run.view, 'package:@acme/dsh-weather');
+      expect(landed(run), isTrue);
+    }, skip: skip);
+
+    test('without the tab (its plugin is off) the Plugins page stays, and says so', () async {
+      final run = await page({
+        'open': {'panel': 'plugins', 'pluginsTab': 'connectors'},
+        'bundles': [_weather],
+      });
+      expect(pressed(run), ['插件']);
+      expect(run.view, 'list');
+      expect(missed(run, 'pluginsTab'), isTrue);
+      expect(run.switched, isEmpty);
+    }, skip: skip);
+  });
+
   group('finding the card', () {
     test('by the package name the page marks it with, whatever language the page is in', () async {
       final run = await page({
