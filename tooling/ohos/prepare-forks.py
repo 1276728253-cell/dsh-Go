@@ -232,7 +232,7 @@ def main():
         return
     if args.overrides is None or args.package:
         parser.error('--package-config requires --overrides and no --package')
-    original = args.overrides.read_text()
+    original = args.overrides.read_text(encoding='utf-8')
     if len(re.findall(r'^dependency_overrides:\s*$', original, re.M)) != 1:
         raise ValueError('expected one dependency_overrides mapping')
     roots = package_roots(args.package_config)
@@ -246,9 +246,9 @@ def main():
         prepare(name, roots[name], output, config, config_sha)
         relative = os.path.relpath(output / 'package', args.overrides.parent)
         additions.append(f'  {name}:\n    path: {json.dumps(relative)}\n')
-    if args.overrides.read_text() != original:
+    if args.overrides.read_text(encoding='utf-8') != original:
         raise ValueError('overrides changed while preparing')
-    args.overrides.write_text(original.rstrip('\n') + '\n' + ''.join(additions))
+    args.overrides.write_text(original.rstrip('\n') + '\n' + ''.join(additions), encoding='utf-8')
     print(json.dumps({'prepared': list(entries), 'overrides': str(args.overrides)}, indent=2))
 
 
