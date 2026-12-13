@@ -19,6 +19,7 @@ import 'package:http/http.dart' as http;
 
 import '../state/account_state.dart';
 import '../state/connection_state.dart';
+import '../state/read_list_epoch.dart';
 import '../state/settings_state.dart';
 
 part 'ohos_deepseek_speech.dart';
@@ -328,24 +329,25 @@ class BridgeDeepSeekSpeech implements DeepSeekSpeech {
   }
 }
 
-/// What the bridge says it can pay with, read once per engine connection
-/// (a sign-in or sign-out reads it again: [invalidateDeepSeekSpeech]).
+/// The bridge's answer, cached briefly for one client and credential epoch.
 class _BridgeProbe {
-  _BridgeProbe(this.client, this.route, this.at);
+  _BridgeProbe(this.client, this.credentialEpoch, this.route, this.at);
   final DshClient client;
+  final int credentialEpoch;
   final DeepSeekSpeechRoute? route;
   final DateTime at;
 }
 
 _BridgeProbe? _probe;
 
-/// Forget what the bridge said (after signing in or out).
+/// Forget the cached bridge answer.
 void invalidateDeepSeekSpeech() => _probe = null;
 
-Future<DeepSeekSpeechRoute?> _bridgeRoute(DshClient client, {DshHttpAbort? abort}) async {
+Future<DeepSeekSpeechRoute?> _bridgeRoute(DshClient client, int credentialEpoch, {DshHttpAbort? abort}) async {
   final cached = _probe;
   if (cached != null &&
       identical(cached.client, client) &&
+      cached.credentialEpoch == credentialEpoch &&
       DateTime.now().difference(cached.at) < const Duration(minutes: 2)) {
     return cached.route;
   }
@@ -370,7 +372,9 @@ Future<DeepSeekSpeechRoute?> _bridgeRoute(DshClient client, {DshHttpAbort? abort
     }
   }
   if (abort?.isAborted == true) return null;
-  _probe = _BridgeProbe(client, route, DateTime.now());
+  // Keep the identity captured before I/O so a late answer cannot become a
+  // current credential observation.
+  _probe = _BridgeProbe(client, credentialEpoch, route, DateTime.now());
   return route;
 }
 
@@ -457,7 +461,9 @@ final deepSeekSpeechHttpProvider = Provider<http.Client Function()>((ref) => htt
 final deepSeekSpeechProvider = Provider<DeepSeekSpeechResolver>((ref) {
   return ({DshHttpAbort? abort}) async {
     final client = ref.read(activeConnectionProvider).value?.client;
-    final bridge = client == null ? null : await _bridgeRoute(client, abort: abort);
+    final bridge = client == null
+        ? null
+        : await _bridgeRoute(client, ref.read(readListCredentialEpochProvider), abort: abort);
     if (abort?.isAborted == true) return null;
     final carrier = client?.carrier;
     final key = ref.read(settingsProvider).apiKey.trim();

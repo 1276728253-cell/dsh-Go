@@ -14,7 +14,7 @@
 ## 1. DeepSeek 语音接口与凭据优先级
 
 - **能力特性**：TTS 边合成边返回 `24 kHz / 16-bit / mono` 裸 PCM（另支持 WebSocket 流式合成），不支持调语速与断点续传；ASR 整段返回 `{text, duration_ms}`，无中间结果。
-- **凭据选择顺序**（`deepseek_speech.dart`，Bridge 能力探测按连接缓存 2 分钟）：
+- **凭据选择顺序**（`deepseek_speech.dart`，Bridge 能力探测按连接与 App 的凭据代次缓存 2 分钟；App 已观察到的登录、退出或凭据变更会让下次调用重新探测，晚到旧探测仍属于原代次）：
   1. **DeepSeek 账号登录**（token 仅驻引擎，经 Bridge `POST /dsh-go/v1/speech`，能力名 `speech`，上游拒绝时回退并报 `speech/sign-in-required`）；
   2. **App 设置中的 DeepSeek API Key**（直连 `api.deepseek.com`）；
   3. **主机配置的 Key**（经 Bridge 解析 `DEEPSEEK_API_KEY`）；
