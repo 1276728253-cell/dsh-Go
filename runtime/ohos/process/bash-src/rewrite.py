@@ -661,6 +661,14 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(index, 'return a!==null&&(o===null||o.mtime<a.mtime)',
            'return a!==null&&(o===null||(o.mtimeMs??o.mtime)<(a.mtimeMs??a.mtime))')
 
+    # Every dash names the same finite input stream; ordinary file operands
+    # continue to read at each occurrence.
+    od = 'chunks/chunk-XHFP44Y4.js'
+    change(od, 'A=p.length===0?["-"]:p;',
+           'A=p.length===0?["-"]:p,ohosStdinRead=!1;')
+    change(od, 'm.append(n.stdin)',
+           'm.append(ohosStdinRead?"":(ohosStdinRead=!0,n.stdin))')
+
     notice = ('/* Modified for dsh-go OHOS: permission diagnostics, typed output and statement delivery.\n'
               ' * Derived from just-bash 3.6.0; Apache-2.0. See LICENSE and PROVENANCE.json. */\n')
     return {name: (notice + text).encode('utf-8') for name, text in texts.items()}
