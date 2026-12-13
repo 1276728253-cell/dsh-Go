@@ -281,7 +281,7 @@ export function createReceiptsToSheetRunner({ctx, store, execution}) {
   function wake(id) {
     if (closed) return;
     if (active?.id === id) {
-      const record = store.read(id);
+      const record = store.stored(id);
       if (record.taskRev !== active.rev || record.cancelRequested)
         active.controller.abort(new ReceiptTaskError('task_agreement_changed'));
     }
