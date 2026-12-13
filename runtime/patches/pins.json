@@ -447,7 +447,7 @@
     "dsh-api-workspace-files.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-api-workspace-files/lib/index.js": {
-          "after": "ca0f87742c8e1165949d7d163896a43c0f7cde1e047c4422d52c709371506b0c",
+          "after": "b5de45e873205c8367d5edbd666cd6ca87aaa2604102e885015f93e08b558ecf",
           "before": "0bf07ad8b77c31026207cfcb9ed716b38afc4ae033d6cdf08983c88de93211dc"
         }
       }
