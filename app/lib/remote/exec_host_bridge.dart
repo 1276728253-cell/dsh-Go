@@ -62,12 +62,14 @@ class ExecHostBridge {
   /// null means the saved list could not be read, rather than an empty list.
   void updateHosts(List<SshHostConfig>? hosts, {Map<String, int> credentialRevisions = const {}}) {
     final previous = _hosts;
+    final previousCredentialRevisions = _credentialRevisions;
     _hosts = hosts == null ? null : {for (final host in hosts) host.id: host};
     _credentialRevisions = credentialRevisions;
     _statusRevisions.removeWhere((id, _) => !(_hosts?.containsKey(id) ?? false));
     for (final host in _hosts?.values ?? const <SshHostConfig>[]) {
       final old = previous?[host.id];
-      if (old == null || _connectionKey(host) != _connectionKey(old)) {
+      if (old == null || _connectionKey(host) != _connectionKey(old) ||
+          (previousCredentialRevisions[host.id] ?? 0) != (_credentialRevisions[host.id] ?? 0)) {
         _statusRevisions[host.id] = ++_nextStatusRevision;
       }
     }
@@ -81,7 +83,8 @@ class ExecHostBridge {
     _statuses.removeWhere((id, _) {
       final next = _hosts?[id];
       final old = previous?[id];
-      return next == null || old == null || _connectionKey(next) != _connectionKey(old);
+      return next == null || old == null || _connectionKey(next) != _connectionKey(old) ||
+          (previousCredentialRevisions[id] ?? 0) != (_credentialRevisions[id] ?? 0);
     });
     _publishStatus();
     if (!_wanted) {

@@ -325,7 +325,7 @@ void main() {
       expect(rig.logins.last.secrets.passphrase, change == 'password' ? isNull :
           change == 'passphrase' ? 'synthetic-new-passphrase' : 'synthetic-old-passphrase');
       expect((rig.socket.messages('hosts').last['hosts'] as List).single.keys.toSet(), {
-        'id', 'name', 'host', 'port', 'user', 'hostKeyType', 'hostKeyFingerprint',
+        'id', 'name', 'host', 'port', 'user', 'hostKeyType', 'hostKeyFingerprint', 'statusRevision',
       });
       final raw = (await SharedPreferences.getInstance()).getString(HostsController.prefsKey)!;
       expect(raw, isNot(contains('credential')));
@@ -555,6 +555,44 @@ void main() {
     expect(rig.secretReads, 0);
     expect(rig.connects, 0);
   });
+
+  for (final rotated in [true, false]) {
+    test(rotated
+        ? 'changed credential revisions reject queued old status'
+        : 'unchanged credential revisions keep queued status', () async {
+      final rig = _Rig();
+      addTearDown(rig.bridge.close);
+      await rig.start([_host, _otherHost]);
+      final old = rig.statusRevision(_host.id);
+      final other = rig.statusRevision(_otherHost.id);
+      rig.socket.receive({'type': 'status', 'hostId': _host.id, 'statusRevision': old, 'phase': 'connecting'});
+      await _until(() => rig.status[_host.id]?.phase == ExecHostBridgePhase.connecting);
+      final queuedStatus = {
+        'type': 'status', 'hostId': _host.id, 'statusRevision': old, 'phase': 'error',
+        'error': {'code': 'EXEC_HOST_SSH_AUTH_FAILED'},
+      };
+
+      rig.bridge.updateHosts([_host, _otherHost], credentialRevisions: {_host.id: rotated ? 1 : 0});
+      if (rotated) {
+        expect(rig.statusRevision(_host.id), greaterThan(old));
+        expect(rig.status[_host.id], isNull);
+      } else {
+        expect(rig.statusRevision(_host.id), old);
+        expect(rig.status[_host.id]?.phase, ExecHostBridgePhase.connecting);
+      }
+      expect(rig.statusRevision(_otherHost.id), other);
+      rig.socket.receive(queuedStatus);
+      rig.socket.receive({'type': 'status', 'hostId': _otherHost.id, 'statusRevision': other, 'phase': 'ready'});
+      await _until(() => rig.status[_otherHost.id]?.phase == ExecHostBridgePhase.ready);
+      if (rotated) {
+        expect(rig.status[_host.id], isNull);
+      } else {
+        expect(rig.status[_host.id]?.code, 'EXEC_HOST_SSH_AUTH_FAILED');
+      }
+      expect(rig.secretReads, 0);
+      expect(rig.connects, 0);
+    });
+  }
 
   test('versioned status accepts renames and current hosts but rejects an old address', () async {
     final rig = _Rig();
