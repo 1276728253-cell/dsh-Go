@@ -185,3 +185,37 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const [name, mode, exitCode, limited] of [
+  ['exit callback', 'callback', 7, false],
+  ['exit promise', 'promise', 7, false],
+  ['maxBuffer promise', 'promise', 0, true],
+  ['success callback', 'callback', 0, false],
+]) {
+  test('execFile failures expose command diagnostics: ' + name, { timeout: 10000 }, async t => {
+    const router = new CommandRouter({ workspaceRoots: [process.cwd()] });
+    t.after(() => router.dispose());
+    const cp = createChildProcessFacade(spec => router.spawnPlugin(spec));
+    const source = limited ? 'process.stdout.write("01234567");setInterval(()=>{},1000);'
+      : 'process.stdout.write("out");process.stderr.write("err");process.exitCode=' + exitCode;
+    const args = ['-e', source, 'argument with spaces'];
+    const options = limited ? { maxBuffer: 4 } : {};
+    const cmd = ['node', ...args].join(' ');
+    const observe = (error, stdout, stderr) => ({
+      stdout, stderr,
+      error: error ? { name: error.name, code: error.code, cmd: error.cmd ?? null, message: error.message } : null,
+    });
+    const pending = mode === 'callback'
+      ? new Promise(resolve => cp.execFile('node', args, options, (...values) => resolve(observe(...values))))
+      : promisify(cp.execFile)('node', args, options).then(value => observe(null, value.stdout, value.stderr));
+    const result = await pending.catch(error => observe(error, error.stdout, error.stderr));
+    assert.deepEqual(result, {
+      stdout: limited ? '0123' : 'out', stderr: limited ? '' : 'err',
+      error: limited
+        ? { name: 'RangeError', code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', cmd, message: 'stdout maxBuffer length exceeded' }
+        : exitCode ? { name: 'Error', code: exitCode, cmd, message: 'Command failed: ' + cmd + '\nerr' } : null,
+    });
+    assert.equal(router.pluginNode.live.size, 0);
+    assert.equal(router.prepared.size, 0);
+  });
+}
