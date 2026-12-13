@@ -17,7 +17,11 @@ export function toJson(value) {
 }
 
 export const utf8Bytes = (s) => Buffer.byteLength(s, "utf8");
-export const chars = (s) => [...s].length;
+export const chars = (s) => {
+  let count = 0;
+  for (const _ of s) count++;
+  return count;
+};
 export const truncateChars = (s, n) => [...s].slice(0, n).join("");
 
 /** Single-line display text: control characters and line breaks become spaces, runs collapse. */
