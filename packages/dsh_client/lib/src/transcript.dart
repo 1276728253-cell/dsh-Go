@@ -1196,13 +1196,13 @@ class TurnTrace {
   }
 }
 
-extension<T> on Iterable<T> {
+extension<T> on List<T> {
   T? lastWhereOrNull(bool Function(T) test) {
-    T? found;
-    for (final value in this) {
-      if (test(value)) found = value;
+    for (var index = length - 1; index >= 0; index--) {
+      final value = this[index];
+      if (test(value)) return value;
     }
-    return found;
+    return null;
   }
 }
 
