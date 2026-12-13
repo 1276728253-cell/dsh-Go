@@ -256,7 +256,8 @@ export function createHttpDispatcher({
             done = true;
             retire();
             if (!request.writableFinished) { upload?.destroy(); request.destroy(); }
-            handler.onComplete(incoming.rawTrailers);
+            try { handler.onComplete(incoming.rawTrailers); }
+            catch (error) { handler.onError(error); }
           });
           try {
             handler.onResponseStarted?.();
