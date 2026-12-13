@@ -43,6 +43,8 @@ class ExecHostBridge {
   final _owners = <String, _SshOwner>{};
   final _jobs = <String, _ExecJob>{};
   final _statuses = <String, ExecHostBridgeStatus>{};
+  final _statusRevisions = <String, int>{};
+  int _nextStatusRevision = 0;
   WebSocket? _socket;
   StreamSubscription<dynamic>? _messages;
   Timer? _retry;
@@ -60,6 +62,13 @@ class ExecHostBridge {
   void updateHosts(List<SshHostConfig>? hosts) {
     final previous = _hosts;
     _hosts = hosts == null ? null : {for (final host in hosts) host.id: host};
+    _statusRevisions.removeWhere((id, _) => !(_hosts?.containsKey(id) ?? false));
+    for (final host in _hosts?.values ?? const <SshHostConfig>[]) {
+      final old = previous?[host.id];
+      if (old == null || _connectionKey(host) != _connectionKey(old)) {
+        _statusRevisions[host.id] = ++_nextStatusRevision;
+      }
+    }
     for (final owner in _owners.values.toList()) {
       final next = _hosts?[owner.config.id];
       if (next == null || _connectionKey(next) != _connectionKey(owner.config)) {
@@ -158,6 +167,7 @@ class ExecHostBridge {
           'user': h.user,
           'hostKeyType': h.hostKeyType,
           'hostKeyFingerprint': h.hostKeyFingerprint,
+          'statusRevision': _statusRevisions[h.id]!,
         },
     ],
   });
@@ -376,6 +386,8 @@ class ExecHostBridge {
   void _status(Map<String, dynamic> message) {
     final id = message['hostId'];
     if (id is! String || !(_hosts?.containsKey(id) ?? false)) return;
+    if (message.containsKey('statusRevision') &&
+        (message['statusRevision'] is! int || message['statusRevision'] != _statusRevisions[id])) return;
     final phase = switch (message['phase']) {
       'connecting' => ExecHostBridgePhase.connecting,
       'preparing' => ExecHostBridgePhase.preparing,

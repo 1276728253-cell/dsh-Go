@@ -19,6 +19,9 @@ const _host = SshHostConfig(
   hostKeyFingerprint: 'SHA256:synthetic-pinned-key',
 );
 const _secrets = SshSecrets(password: 'synthetic-password', privateKey: 'synthetic-key', passphrase: 'synthetic-passphrase');
+const _otherHost = SshHostConfig(
+  id: 'other-host', name: 'Other computer', host: 'other.invalid', user: 'other-user', auth: SshAuthMethod.password,
+);
 
 Future<void> _until(bool Function() ready) async {
   for (var attempt = 0; attempt < 200; attempt++) {
@@ -194,6 +197,9 @@ class _Rig {
   void ack(Map<String, dynamic> frame) => socket.receive({
     'type': 'ack', 'id': frame['id'], 'stream': frame['type'], 'seq': frame['seq'],
   });
+
+  int statusRevision(String id) => (socket.messages('hosts').last['hosts'] as List)
+      .cast<Map>().firstWhere((host) => host['id'] == id)['statusRevision'] as int;
 }
 
 void main() {
@@ -204,6 +210,7 @@ void main() {
     final metadata = (rig.socket.messages('hosts').single['hosts'] as List).single as Map;
     expect(metadata.keys.toSet(), {
       'id', 'name', 'host', 'port', 'user', 'hostKeyType', 'hostKeyFingerprint',
+      'statusRevision',
     });
     expect(metadata['hostKeyFingerprint'], isNull);
     rig.open('untrusted');
@@ -330,6 +337,82 @@ void main() {
       await _until(() => rig.status[_host.id]?.phase == ExecHostBridgePhase.connecting);
     });
   }
+
+  test('status revisions follow connection identity and are never reused', () async {
+    final rig = _Rig();
+    addTearDown(rig.bridge.close);
+    await rig.start([_host, _otherHost]);
+    final first = rig.statusRevision(_host.id);
+    final other = rig.statusRevision(_otherHost.id);
+    rig.bridge.updateHosts([_host.copyWith(name: 'Renamed'), _otherHost]);
+    expect(rig.statusRevision(_host.id), first);
+    rig.bridge.updateHosts([_host.copyWith(port: 2222), _otherHost]);
+    final moved = rig.statusRevision(_host.id);
+    expect(moved, greaterThan(first));
+    rig.bridge.updateHosts([_host, _otherHost]);
+    final returned = rig.statusRevision(_host.id);
+    expect(returned, greaterThan(moved));
+    rig.bridge.updateHosts([_otherHost]);
+    rig.bridge.updateHosts([_host, _otherHost]);
+    final addedAgain = rig.statusRevision(_host.id);
+    expect(addedAgain, greaterThan(returned));
+    rig.bridge.updateHosts([_host.copyWith(user: 'changed-user'), _otherHost]);
+    expect(rig.statusRevision(_host.id), greaterThan(addedAgain));
+    expect(rig.statusRevision(_otherHost.id), other);
+    expect(rig.secretReads, 0);
+    expect(rig.connects, 0);
+  });
+
+  test('versioned status accepts renames and current hosts but rejects an old address', () async {
+    final rig = _Rig();
+    addTearDown(rig.bridge.close);
+    await rig.start([_host, _otherHost]);
+    final old = rig.statusRevision(_host.id);
+    rig.bridge.updateHosts([_host.copyWith(name: 'Renamed'), _otherHost]);
+    rig.socket.receive({'type': 'status', 'hostId': _host.id, 'statusRevision': old, 'phase': 'ready'});
+    await _until(() => rig.status[_host.id]?.phase == ExecHostBridgePhase.ready);
+    rig.bridge.updateHosts([_host.copyWith(host: 'moved.invalid'), _otherHost]);
+    rig.socket.receive({'type': 'status', 'hostId': _host.id, 'statusRevision': old, 'phase': 'error'});
+    rig.socket.receive({
+      'type': 'status', 'hostId': _otherHost.id, 'statusRevision': rig.statusRevision(_otherHost.id), 'phase': 'ready',
+    });
+    await _until(() => rig.status[_otherHost.id]?.phase == ExecHostBridgePhase.ready);
+    expect(rig.status[_host.id], isNull);
+    rig.socket.receive({
+      'type': 'status', 'hostId': _host.id, 'statusRevision': rig.statusRevision(_host.id), 'phase': 'connecting',
+    });
+    await _until(() => rig.status[_host.id]?.phase == ExecHostBridgePhase.connecting);
+    expect(rig.status[_otherHost.id]?.phase, ExecHostBridgePhase.ready);
+    expect(rig.socket.closed, isFalse);
+  });
+
+  test('versioned status rejects old frames after ABA and delete then re-add', () async {
+    final rig = _Rig();
+    addTearDown(rig.bridge.close);
+    await rig.start([_host, _otherHost]);
+    final first = rig.statusRevision(_host.id);
+    rig.bridge.updateHosts([_host.copyWith(port: 2222), _otherHost]);
+    rig.bridge.updateHosts([_host, _otherHost]);
+    rig.socket.receive({'type': 'status', 'hostId': _host.id, 'statusRevision': first, 'phase': 'error'});
+    rig.socket.receive({
+      'type': 'status', 'hostId': _otherHost.id, 'statusRevision': rig.statusRevision(_otherHost.id), 'phase': 'ready',
+    });
+    await _until(() => rig.status[_otherHost.id]?.phase == ExecHostBridgePhase.ready);
+    expect(rig.status[_host.id], isNull);
+    final returned = rig.statusRevision(_host.id);
+    rig.bridge.updateHosts([_otherHost]);
+    rig.bridge.updateHosts([_host, _otherHost]);
+    rig.socket.receive({'type': 'status', 'hostId': _host.id, 'statusRevision': returned, 'phase': 'error'});
+    rig.socket.receive({
+      'type': 'status', 'hostId': _otherHost.id, 'statusRevision': rig.statusRevision(_otherHost.id), 'phase': 'preparing',
+    });
+    await _until(() => rig.status[_otherHost.id]?.phase == ExecHostBridgePhase.preparing);
+    expect(rig.status[_host.id], isNull);
+    rig.socket.receive({
+      'type': 'status', 'hostId': _host.id, 'statusRevision': rig.statusRevision(_host.id), 'phase': 'ready',
+    });
+    await _until(() => rig.status[_host.id]?.phase == ExecHostBridgePhase.ready);
+  });
 
   test('a pin edit retires pooled SSH before another command can use it', () async {
     final rig = _Rig();
