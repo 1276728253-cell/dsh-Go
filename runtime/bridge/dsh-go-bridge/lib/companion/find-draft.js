@@ -147,9 +147,9 @@ export function createFindDraftRunner({ctx, store}) {
   async function work() {
     while (!closed && queue.size) {
       const id=queue.values().next().value;queue.delete(id);
-      const record=store.read(id);
-      if (record.kind !== FIND_KIND) continue;
-      const controller=new AbortController();active={id,rev:record.taskRev,controller};
+      const {kind,taskRev}=store.stored(id);
+      if (kind !== FIND_KIND) continue;
+      const controller=new AbortController();active={id,rev:taskRev,controller};
       try {await run(id,controller);} catch { /* Persisted claims remain explicit recovery evidence. */ }
       finally {active=null;controller.abort();}
     }
@@ -157,8 +157,8 @@ export function createFindDraftRunner({ctx, store}) {
   function wake(id) {
     if (closed) return;
     if (active?.id===id) {
-      const record=store.read(id);
-      if (record.taskRev!==active.rev || record.cancelRequested) active.controller.abort(stopped('task_agreement_changed'));
+      const {taskRev,cancelRequested}=store.stored(id);
+      if (taskRev!==active.rev || cancelRequested) active.controller.abort(stopped('task_agreement_changed'));
     }
     queue.add(id);
     if (!drain) drain=Promise.resolve().then(work).finally(()=>{drain=null;if(!closed&&queue.size)wake(queue.values().next().value);});

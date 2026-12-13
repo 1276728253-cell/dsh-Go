@@ -273,7 +273,7 @@ export function createReceiptsToSheetRunner({ctx, store, execution}) {
   async function work() {
     while (!closed && queue.size) {
       const id = queue.values().next().value; queue.delete(id); const controller = new AbortController();
-      active = {id, rev: store.read(id).taskRev, controller};
+      active = {id, rev: store.stored(id).taskRev, controller};
       try { await run(id, controller); } catch { /* Original unresolved facts stay durable. */ }
       finally { controller.abort(); active = null; }
     }

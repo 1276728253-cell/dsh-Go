@@ -305,7 +305,7 @@ export function createNotesToTodosRunner({ctx, store, execution}) {
     while (!closed && queue.size) {
       const id = queue.values().next().value; queue.delete(id);
       const controller = new AbortController();
-      const revision = store.read(id).taskRev, held = foregrounds.get(id);
+      const revision = store.stored(id).taskRev, held = foregrounds.get(id);
       active = {id, revision, controller, foreground: held?.revision === revision ? held : null};
       try {await run(id, controller, active.foreground);} catch { /* Durable unresolved facts remain for explicit recovery. */ }
       finally {
@@ -318,8 +318,8 @@ export function createNotesToTodosRunner({ctx, store, execution}) {
   function wake(id) {
     if (closed) return;
     if (active?.id === id) {
-      const record = store.read(id);
-      if (record.taskRev !== active.revision || record.cancelRequested) active.controller.abort(new NotesTaskError('task_agreement_changed'));
+      const {taskRev, cancelRequested} = store.stored(id);
+      if (taskRev !== active.revision || cancelRequested) active.controller.abort(new NotesTaskError('task_agreement_changed'));
     }
     queue.add(id);
     if (!drain) drain = Promise.resolve().then(work).finally(() => {drain = null; if (!closed && queue.size) wake(queue.values().next().value);});
@@ -337,7 +337,7 @@ export function createNotesToTodosRunner({ctx, store, execution}) {
     const completed = new Promise(resolve => { finish = resolve; });
     const held = {revision, signal, finish}; foregrounds.set(id, held);
     const abort = () => {
-      if (store.read(id).taskRev === revision) queue.delete(id);
+      if (store.stored(id).taskRev === revision) queue.delete(id);
       if (active?.foreground === held)
         active.controller.abort(new NotesTaskError('foreground_withdrawn'));
       else finish();
