@@ -167,6 +167,14 @@ class SpeechChunker {
         if (!final_) break;
         cut = rest.length;
       }
+      if (cut > 0 && cut < rest.length) {
+        final last = rest.codeUnitAt(cut - 1);
+        final next = rest.codeUnitAt(cut);
+        if (last >= 0xD800 && last <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) {
+          // One spoken request must keep the pair whole, even under a one-unit limit.
+          cut += cut == 1 ? 1 : -1;
+        }
+      }
       final piece = rest.substring(0, cut).trim();
       rest = rest.substring(cut);
       if (piece.isNotEmpty && RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(piece)) {
