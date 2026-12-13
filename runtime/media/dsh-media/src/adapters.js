@@ -86,6 +86,7 @@ export function normalizeTask(profile, value, expectedId) {
     url = value?.results?.videos?.[0]?.url;
   }
   if (taskId(id) !== expectedId || !state || (state === 'succeeded' && typeof url !== 'string')) fail('response');
+  if (profile === 'ali-video' && state === 'failed' && value.output.code === 'DataInspectionFailed') fail('policy');
   return { taskId: id, state, ...(state === 'succeeded' ? { url } : {}) };
 }
 
