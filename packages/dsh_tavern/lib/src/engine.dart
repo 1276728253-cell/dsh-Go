@@ -3226,7 +3226,18 @@ class TavernEngine implements Tavern, TavernSPresetLogApi, TavernSPresetPageLife
         await file.parent.create(recursive: true);
         final temporary = File('${file.path}.writing');
         await temporary.writeAsString(text, flush: true);
-        if (request == null) check?.call();
+        if (request == null) {
+          try {
+            check?.call();
+          } catch (_) {
+            try {
+              await temporary.delete();
+            } catch (_) {
+              // Keep the original post-write check failure.
+            }
+            rethrow;
+          }
+        }
         ticket.enteredEffect = true;
         await temporary.rename(file.path);
         ticket.knownAdopted = true;
