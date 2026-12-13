@@ -107,4 +107,3 @@ for (const query of cases) test(query.title, async t => {
   assert.equal(runtime.live.size, 0);
   assert.equal(runtime.prepared.size, 0);
 });
-
