@@ -362,8 +362,10 @@ String _xstring(String value) => value.replaceAllMapped(
 /// dates and times, percentages, fixed decimals, thousands separators).
 String formatSheetNumber(double value, String? format, {bool date1904 = false}) {
   final code = format ?? 'General';
-  final elapsedHours = RegExp(r'^\[h\]:mm(:ss)?$', caseSensitive: false).firstMatch(code.split(';').first);
-  if (value >= 0 && elapsedHours != null) {
+  final elapsedHours = value >= 0 && code.startsWith('[')
+      ? RegExp(r'^\[h\]:mm(:ss)?$', caseSensitive: false).firstMatch(code.split(';').first)
+      : null;
+  if (elapsedHours != null) {
     // A duration keeps whole days and does not depend on the workbook's epoch.
     final duration = Duration(milliseconds: (value * Duration.millisecondsPerDay).round());
     final minutes = (duration.inMinutes % 60).toString().padLeft(2, '0');
