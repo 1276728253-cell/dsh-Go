@@ -27,7 +27,8 @@ void main() {
       ],
       'voiceStages': [
         {'at': 1, 'stage': 'failed', 'backend': 'cloud', 'code': 5, 'text': 'PRIVATE_CHAT', 'audio': 'PRIVATE_AUDIO'},
-        {'at': 2, 'stage': 'PRIVATE_CHAT', 'backend': 'cloud'},
+        {'at': 2, 'stage': 'recognized', 'backend': 'engine', 'text': 'PRIVATE_CHAT', 'audio': 'PRIVATE_AUDIO'},
+        {'at': 3, 'stage': 'PRIVATE_CHAT', 'backend': 'cloud'},
       ],
       'processExits': [
         for (var i = 0; i < 20; i++) {'at': i, 'reason': 6, 'trace': 'PRIVATE_TRACE', 'description': 'PRIVATE_CHAT'},
@@ -37,7 +38,8 @@ void main() {
     final facts = NativeDiagnostics.fromMap({'evidence': raw}).evidence;
     expect(facts['appErrors'], hasLength(40));
     expect((facts['appErrors'] as List).first['at'], 20);
-    expect(facts['voiceStages'], hasLength(1));
+    expect(facts['voiceStages'], hasLength(2));
+    expect((facts['voiceStages'] as List).last, {'at': 2, 'stage': 'recognized', 'backend': 'engine'});
     expect(facts['processExits'], hasLength(8));
     expect(jsonEncode(facts), isNot(contains('PRIVATE_')));
     expect(utf8.encode(jsonEncode(facts)).length, lessThanOrEqualTo(64 * 1024));
@@ -60,11 +62,13 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(method, null));
     const channel = DiagnosticsChannel(method);
     await channel.recordVoiceStage('failed', backend: 'deepseek', code: 5);
+    await channel.recordVoiceStage('recognized', backend: 'engine');
     await channel.recordVoiceStage('PRIVATE_CHAT', backend: 'cloud');
     await channel.recordVoiceStage('recognized', backend: 'https://private');
-    expect(calls, hasLength(1));
-    expect(calls.single.method, 'recordVoiceStage');
-    expect(calls.single.arguments, {'stage': 'failed', 'backend': 'deepseek', 'code': 5});
+    expect(calls, hasLength(2));
+    expect(calls.map((call) => call.method), ['recordVoiceStage', 'recordVoiceStage']);
+    expect(calls.first.arguments, {'stage': 'failed', 'backend': 'deepseek', 'code': 5});
+    expect(calls.last.arguments, {'stage': 'recognized', 'backend': 'engine'});
     messenger.setMockMethodCallHandler(method, (_) async => throw MissingPluginException());
     await channel.recordVoiceStage('playback_started', backend: 'system');
   });
@@ -103,16 +107,35 @@ void main() {
       settings: const AppSettings(),
       voiceMode: VoiceMode.engine,
       // Direct construction must pass the same boundary at export.
-      native: NativeDiagnostics(voice: hostile),
+      native: NativeDiagnostics(
+        voice: hostile,
+        evidence: {
+          'voiceStages': [
+            {
+              'at': 1,
+              'stage': 'recognized',
+              'backend': 'engine',
+              'text': 'PRIVATE_ENGINE_TEXT',
+              'audio': 'PRIVATE_ENGINE_AUDIO',
+            },
+          ],
+        },
+      ),
     );
     final entries = readZip(DiagnosticsBundle.build(snapshot));
     final text = entries.map((entry) => utf8.decode(entry.data)).join('\n');
     expect(text, isNot(contains('PRIVATE_SPOKEN_WORDS')));
     expect(text, isNot(contains('PRIVATE_AUDIO_BYTES')));
     expect(text, isNot(contains('exceptionMessage')));
+    expect(text, isNot(contains('PRIVATE_ENGINE_')));
     final summary = jsonDecode(utf8.decode(entries.firstWhere((e) => e.name == 'summary.json').data)) as Map;
     expect(summary['voice']['mode'], 'engine');
     expect(summary['voice']['recentFailures'], hasLength(20));
     expect(summary['voice']['recognizerAvailable'], isTrue);
+    final evidence = jsonDecode(utf8.decode(entries.firstWhere((e) => e.name == 'app-evidence.json').data)) as Map;
+    expect(evidence['voiceStages'], [
+      {'at': 1, 'stage': 'recognized', 'backend': 'engine'},
+    ]);
+    expect(summary['evidence']['voiceStages'], evidence['voiceStages']);
   });
 }

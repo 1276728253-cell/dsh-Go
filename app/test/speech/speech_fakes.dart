@@ -208,7 +208,9 @@ class FakeConversation implements CallConversation {
 }
 
 class FakeCloud implements VoiceCloud {
-  FakeCloud([this.text = '今天天气怎么样']);
+  FakeCloud([this.text = '今天天气怎么样', this.backend = 'cloud']);
+  @override
+  final String backend;
   String text;
   Object? fail;
   final heard = <Uint8List>[];

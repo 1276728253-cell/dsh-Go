@@ -129,6 +129,100 @@ void main() {
     rig.call.dispose();
   });
 
+  for (final backend in ['engine', 'deepseek', 'cloud']) {
+    for (final failed in [false, true]) {
+      test('call recognition records $backend ${failed ? 'failure' : 'success'}', () async {
+        const channel = MethodChannel('dsh/diagnostics');
+        final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final records = <Map<Object?, Object?>>[];
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'recordVoiceStage') records.add(call.arguments as Map<Object?, Object?>);
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final cloud = FakeCloud('PRIVATE_TRANSCRIPT', backend);
+        if (failed) cloud.fail = const DeepSeekSpeechError(DeepSeekSpeechFailure.insufficientBalance);
+        final rig = _Rig(cloud: cloud);
+        try {
+          await rig.call.start();
+          await rig.say();
+          final stages = records
+              .where((row) => const ['recognizing', 'recognized', 'failed'].contains(row['stage']))
+              .map((row) => [row['stage'], row['backend']])
+              .toList();
+          expect(stages, [
+            ['recognizing', backend],
+            [failed ? 'failed' : 'recognized', backend],
+          ]);
+          expect(cloud.heard, hasLength(1));
+          expect(records.toString(), isNot(contains('PRIVATE_')));
+          if (failed) {
+            expect(rig.conversation.sent, isEmpty);
+            expect(rig.call.error, isA<DeepSeekSpeechError>());
+          } else {
+            expect(rig.conversation.sent.single, endsWith('PRIVATE_TRANSCRIPT'));
+          }
+        } finally {
+          rig.call.dispose();
+          await pumpEventQueue();
+        }
+      });
+    }
+  }
+
+  for (final failed in [false, true]) {
+    test('an in-flight ${failed ? 'failure' : 'success'} keeps the original recognition backend', () async {
+      const channel = MethodChannel('dsh/diagnostics');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final records = <Map<Object?, Object?>>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'recordVoiceStage') records.add(call.arguments as Map<Object?, Object?>);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final answer = Completer<void>();
+      final first = FakeCloud('first words', 'engine')..wait = answer.future;
+      if (failed) first.fail = const DeepSeekSpeechError(DeepSeekSpeechFailure.insufficientBalance);
+      final second = FakeCloud('next words', 'deepseek');
+      final rig = _Rig(cloud: first);
+      List<List<Object?>> stages() => records
+          .where((row) => const ['recognizing', 'recognized', 'failed'].contains(row['stage']))
+          .map((row) => [row['stage'], row['backend']])
+          .toList();
+      try {
+        await rig.call.start();
+        await rig.say();
+        expect(first.heard, hasLength(1));
+        expect(stages(), [
+          ['recognizing', 'engine'],
+        ]);
+        rig.next = second;
+        await rig.call.refreshRecognizer();
+        answer.complete();
+        await pumpEventQueue();
+        expect(stages(), [
+          ['recognizing', 'engine'],
+          [failed ? 'failed' : 'recognized', 'engine'],
+        ]);
+        if (!failed) rig.conversation.reply('', done: true);
+        expect(rig.call.phase, CallPhase.listening);
+        await rig.say();
+        expect(second.heard, hasLength(1));
+        expect(stages(), [
+          ['recognizing', 'engine'],
+          [failed ? 'failed' : 'recognized', 'engine'],
+          ['recognizing', 'deepseek'],
+          ['recognized', 'deepseek'],
+        ]);
+      } finally {
+        if (!answer.isCompleted) answer.complete();
+        await pumpEventQueue();
+        rig.call.dispose();
+        await pumpEventQueue();
+      }
+    });
+  }
+
   test('a turn: heard, sent with the hint once, the reply read as it grows', () async {
     final rig = _Rig();
     await rig.call.start();

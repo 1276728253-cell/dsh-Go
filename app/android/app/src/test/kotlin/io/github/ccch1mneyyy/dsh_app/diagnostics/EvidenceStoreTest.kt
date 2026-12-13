@@ -25,6 +25,18 @@ class EvidenceStoreTest {
     }
 
     @Test
+    fun engineRecognitionSurvivesStoreRecreationWithoutContent() {
+        val store = EvidenceStore(dir.root)
+        store.append("voiceStages", mapOf(
+            "stage" to "failed", "backend" to "engine", "code" to 5,
+            "text" to "PRIVATE_TRANSCRIPT", "audio" to "PRIVATE_AUDIO",
+        ), 1)
+        val row = EvidenceStore(dir.root).read("voiceStages").single()
+        assertEquals(mapOf("at" to 1L, "stage" to "failed", "backend" to "engine", "code" to 5), row)
+        assertFalse(File(dir.root, "voiceStages.json").readText().contains("PRIVATE_"))
+    }
+
+    @Test
     fun exceptionBodiesAndArbitraryStackLinesNeverPersist() {
         val store = EvidenceStore(dir.root)
         store.append("appErrors", mapOf(

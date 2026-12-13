@@ -39,6 +39,25 @@ test('OH implements the Android recordVoiceStage validation and persistence cont
   assert.equal(evidence.voiceStages[0].code, 7);
 });
 
+test('engine recognition evidence survives reload without transcript or audio fields', async t => {
+  const f = await diagnosticsFixture(t), first = f.attach();
+  assert.deepEqual(await f.call(first, 'recordVoiceStage', {
+    stage: 'recognized', backend: 'engine', text: 'PRIVATE_TRANSCRIPT', audio: 'PRIVATE_AUDIO',
+  }).done, { value: null });
+  first.detach();
+  const next = f.reload(), second = f.attach(new next.Plugin()), value = await info(f, second);
+  assert.equal(value.voiceStages.length, 1);
+  const row = value.voiceStages[0];
+  assert.equal(row.stage, 'recognized');
+  assert.equal(row.backend, 'engine');
+  assert.equal(typeof row.at, 'number');
+  assert.deepEqual(Object.keys(row).sort(), ['at', 'backend', 'stage']);
+  const disk = await fs.readFile(evidencePath(f, 'voiceStages'), 'utf8');
+  assert(!disk.includes('PRIVATE_'));
+  assert.equal(value.availability.voiceStages, 'available');
+  assert.equal(f.fds.size, 0);
+});
+
 test('same-name records persist across fresh module state and contain only fixed fields', async t => {
   const f = await diagnosticsFixture(t), first = f.attach();
   await info(f, first);
