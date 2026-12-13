@@ -119,8 +119,8 @@ export function formatChanges(rows, { numstat = false, nul = false, nameOnly = f
     else if (!row.after) header += `deleted file mode ${row.before.mode.toString(8)}\n`;
     else if (row.before.mode !== row.after.mode) header += `old mode ${row.before.mode.toString(8)}\nnew mode ${row.after.mode.toString(8)}\n`;
     if (row.oldPath) header += `rename from ${row.oldPath}\nrename to ${row.path}\n`;
-    if (row.added === '-') return header + `Binary files ${oldName} and ${newName} differ\n`;
     if (row.oldBytes.equals(row.newBytes)) return header;
+    if (row.added === '-') return header + `Binary files ${oldName} and ${newName} differ\n`;
     const patch = createTwoFilesPatch(quoteGitPath(oldName, quoteHighBytes), quoteGitPath(newName, quoteHighBytes), row.oldBytes.toString('utf8'), row.newBytes.toString('utf8'), '', '', { context: 3 });
     return header + patch.replace(/^(?:Index:.*\n)?={3,}\n/, '');
   }).join('');
