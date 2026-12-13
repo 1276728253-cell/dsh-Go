@@ -1,17 +1,21 @@
+# Recover dead or dangling App PID-file symlink locks without applying legacy age leases to live App writers; atomic-symlink-lock.test.mjs covers target/link replacement and conservative unreadable owners.
 # Bind new locks to Linux boot/start identity and recover legacy PID-only records after 60s during upgrade; atomic-owner-identity.test.mjs covers reused PIDs, legacy recovery and long live holders.
 # Recover expired incomplete locks and abandoned takeover claims: 0.3 retains these after interrupted writers; atomic-lock-write-failure.test.mjs and atomic-claim-write-failure.test.mjs cover recovery, live holders and contention.
 # Clean only an acquired takeover claim when its record write fails: 0.3 leaves an empty claim after EFBIG; atomic-claim-write-failure.test.mjs covers real kernel failure, recovery, foreign claims and modes.
 # Clean only an acquired writer lock when its record write fails: 0.3 leaves an empty lock that later callers cannot reclaim; atomic-lock-write-failure.test.mjs covers real EFBIG, contention and normal release.
 --- a/node_modules/@deepseek-ai/dsh-atomic-write/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-atomic-write/lib/index.js
-@@ -1,5 +1,5 @@
+@@ -1,6 +1,7 @@
  import { createHash, randomBytes } from "node:crypto";
 -import { lstat, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
- import { dirname } from "node:path";
+-import { dirname } from "node:path";
++import { constants } from "node:fs";
++import { lstat, mkdir, open, readFile, readlink, rename, rm, writeFile } from "node:fs/promises";
++import { dirname, join } from "node:path";
  import { setTimeout as setTimeout$1 } from "node:timers/promises";
  import { HarnessError } from "@deepseek-ai/dsh-error";
-@@ -89,58 +89,132 @@
+ //#region lib/types/index.js
+@@ -89,58 +90,164 @@
  		return false;
  	}
  }
@@ -62,9 +66,34 @@
 +// Old PID-only writers must be stopped during upgrade. Their records cannot
 +// distinguish a reused PID, so migration favors recovery after one minute.
 +const LEGACY_LOCK_MS = 6e4;
-+async function readLockSnapshot(lockPath) {
++async function readLockSnapshot(lockPath, appOwner = false) {
 +	try {
 +		const info = await lstat(lockPath);
++		if (appOwner && info.isSymbolicLink()) {
++			const target = await readlink(lockPath);
++			// App writers publish only complete, sibling PID files. Never follow
++			// a second link, or treat an unreadable/unsupported target as missing.
++			if (!/^\.dsh-(?:lkg|helper)-lock-[a-zA-Z0-9-]+\.pid$/.test(target) || !constants.O_NOFOLLOW || !constants.O_NONBLOCK) return;
++			const ownerPath = join(dirname(lockPath), target);
++			let handle, ownerInfo, record = "";
++			try {
++				handle = await open(ownerPath, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
++			} catch (error) {
++				if (error.code !== "ENOENT") return;
++			}
++			if (handle !== void 0) {
++				try {
++					ownerInfo = await handle.stat();
++					if (!ownerInfo.isFile()) return;
++					record = await handle.readFile("utf8");
++					if (fileIdentity(ownerInfo) !== fileIdentity(await lstat(ownerPath))) return;
++				} finally {
++					await handle.close();
++				}
++			}
++			if (fileIdentity(info) !== fileIdentity(await lstat(lockPath)) || target !== await readlink(lockPath)) return;
++			return { record, info, target, ownerInfo };
++		}
 +		if (!info.isFile()) return;
 +		const record = await readFile(lockPath, "utf8");
 +		return { record, info };
@@ -72,20 +101,27 @@
 +		return;
 +	}
 +}
-+function lockIdentity(snapshot) {
-+	const { dev, ino, mtimeMs, ctimeMs } = snapshot.info;
++function fileIdentity(info) {
++	const { dev, ino, mtimeMs, ctimeMs } = info;
 +	return `${dev}:${ino}:${mtimeMs}:${ctimeMs}`;
++}
++function lockIdentity(snapshot) {
++	const identity = fileIdentity(snapshot.info);
++	return snapshot.target === void 0 ? identity : `${identity}\n${snapshot.target}\n${snapshot.ownerInfo === void 0 ? "missing" : fileIdentity(snapshot.ownerInfo)}`;
 +}
 +function sameLock(left, right) {
 +	return left !== void 0 && left.record === right.record && lockIdentity(left) === lockIdentity(right);
 +}
 +async function canTakeOver(snapshot, claim = false) {
 +	if (snapshot === void 0) return false;
++	const linked = snapshot.target !== void 0;
++	if (linked && snapshot.ownerInfo === void 0) return true;
 +	const age = Date.now() - snapshot.info.mtimeMs;
 +	const owner = recordOwner(snapshot.record);
-+	if (owner === void 0) return age >= ABANDONED_LOCK_MS;
++	if (owner === void 0) return !linked && age >= ABANDONED_LOCK_MS;
 +	if (claim && age < ABANDONED_LOCK_MS) return false;
-+	if (owner.identity === void 0 && age >= LEGACY_LOCK_MS) return true;
++	// App PID-only owners may still be running across an engine restart.
++	if (!linked && owner.identity === void 0 && age >= LEGACY_LOCK_MS) return true;
 +	if (owner.identity !== void 0 && owner.identity !== "-") {
 +		const [boot, start] = owner.identity.split(":");
 +		const currentBoot = await bootIdentity();
@@ -148,7 +184,7 @@
 +* Old generations are cleaned only after acquiring the new main writer lock.
 +*/
 +async function takeOverExitedLock(lockPath, abandonedClaims, ownerRecord) {
-+	const snapshot = await readLockSnapshot(lockPath);
++	const snapshot = await readLockSnapshot(lockPath, true);
 +	if (!await canTakeOver(snapshot)) return false;
 +	let claim = `${lockPath}.takeover-${createHash("sha256").update(snapshot.record).digest("hex").slice(0, 16)}`;
 +	const abandoned = [];
@@ -177,7 +213,7 @@
 +		}
 +	}
 +	try {
-+		const current = await readLockSnapshot(lockPath);
++		const current = await readLockSnapshot(lockPath, true);
 +		if (!sameLock(current, snapshot) || !await canTakeOver(current)) return false;
  		try {
  			await rm(lockPath, { force: true });
@@ -189,7 +225,7 @@
  		return true;
  	} finally {
  		await rm(claim, { force: true }).catch((error) => {});
-@@ -187,13 +261,16 @@
+@@ -187,13 +294,16 @@
  * contention only when a fresh `lstat` confirms the lock path exists, covering
  * Windows exclusive-create behavior. Windows retries one unconfirmed EPERM
  * because the holder can release before the probe; a repeated unconfirmed
@@ -213,7 +249,7 @@
  * writers must stop them with it or leave its successor a way to find them.
  * PIDs are compared on the contender's host, so writers on other hosts or in
  * other PID namespaces sharing the file are unsupported and could both hold
-@@ -207,27 +284,39 @@
+@@ -207,27 +317,39 @@
  async function withFileLock(filename, operation, options) {
  	const lockPath = `${filename}.lock`;
  	const deadline = Date.now() + (options?.waitMs ?? DEFAULT_LOCK_WAIT_MS);
