@@ -23,6 +23,7 @@ async function fixture(t) {
   server.on('connection', socket => { connections++; track(socket, accepted); });
   server.on('upgrade', (request, socket) => {
     requests.push({ method: request.method, path: request.url, upgrade: request.headers.upgrade });
+    socket.on('end', () => socket.end());
     let input = '';
     socket.on('data', chunk => {
       input += chunk;
