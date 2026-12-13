@@ -248,7 +248,7 @@ SheetGrid _sheet(
           if (rr != null) row = rr;
         }
         type = attrs['t'];
-        style = int.tryParse(attrs['s'] ?? '');
+        style = int.tryParse(attrs['s'] ?? '0');
         value = null;
         inline = null;
         if (selfClosing) {
