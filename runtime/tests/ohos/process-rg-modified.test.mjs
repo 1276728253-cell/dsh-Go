@@ -18,8 +18,17 @@ const [{ executeRg }, { createFilesystem }, { VirtualSubprocessRuntime }] = awai
 const flags = ['--no-config', '--no-ignore', '--files', '--null', '--sort=modified'];
 
 async function cleanupFixture(root, cleanups, t) {
-  for (const cleanup of cleanups.reverse()) await cleanup();
-  await fs.rm(root, { recursive: true, force: true });
+  const errors = [];
+  try {
+    for (const cleanup of cleanups.reverse()) {
+      try { await cleanup(); } catch (error) { errors.push(error); }
+    }
+  } finally {
+    try { await fs.rm(root, { recursive: true, force: true }); }
+    catch (error) { errors.push(error); }
+  }
+  for (const error of errors) t.diagnostic(String(error?.stack ?? error));
+  if (errors.length) throw errors[0];
 }
 
 async function fixture(t) {
@@ -106,11 +115,14 @@ test('modified sort keeps the native directory lease timestamp precision', async
   const fd = openSync(f.work, 'r');
   try { publisher.workspaceGrant('publish', id, 1, fd, false); } finally { closeSync(fd); }
   let job, filesystem;
-  f.cleanups.push(() => {
-    filesystem?.close(); if (job) assert.equal(job.retire(), true);
-    assert.equal(publisher.workspaceGrant('status', id, 1).leases, 0);
-    publisher.workspaceGrant('retire', id, 1); assert.equal(authority.close(), true);
-  });
+  // The fixture drains in reverse order, even if a lease assertion fails.
+  f.cleanups.push(
+    () => assert.equal(authority.close(), true),
+    () => publisher.workspaceGrant('retire', id, 1),
+    () => assert.equal(publisher.workspaceGrant('status', id, 1).leases, 0),
+    () => { if (job) assert.equal(job.retire(), true); },
+    () => filesystem?.close(),
+  );
   job = authority.issue([{ id, generation: 1, mountPoint, writable: false }], { workspaceRoot: mountPoint, readOnly: true });
   filesystem = createFilesystem([f.temporaryRoot], { mode: 'read-only' }, { grantMounts: job.mounts, binding });
   filesystem.seal();
