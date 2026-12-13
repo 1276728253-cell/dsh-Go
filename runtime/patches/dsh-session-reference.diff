@@ -4,15 +4,9 @@
 # Evict in one stable pass: repeated splice shifts every surviving suffix; reference-drop-cost.test.mjs checks linear reference copies.
 --- a/node_modules/@deepseek-ai/dsh-session-reference/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-session-reference/lib/index.js
-@@ -170,7 +170,7 @@
- */
- function retainReferencedSession(snapshot, label, maxBytes) {
- 	const original = projectSessionConversation(snapshot);
+@@ -173,1 +173,1 @@
 -	const retained = original.map((item) => ({ ...item }));
 +	let retained = original.map((item) => ({ ...item }));
- 	let omittedMessages = 0;
- 	let droppedOmittedBytes = 0;
- 	const data = () => ({
 @@ -185,17 +185,22 @@
  	});
  	const fullData = data();
