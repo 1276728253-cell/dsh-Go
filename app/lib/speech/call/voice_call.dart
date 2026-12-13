@@ -459,6 +459,7 @@ class VoiceCallController extends ChangeNotifier {
       _set(_out == null ? CallPhase.listening : CallPhase.speaking);
       return;
     }
+    _stopVoice();
     _heard = text.trim();
     _turns.add(CallTurn(_heard));
     _reply = '';
