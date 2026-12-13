@@ -163,3 +163,93 @@ test('tampered download and cancellation mid-download restore the entire attempt
     tx.finish(false);
   }
 });
+
+test('installs equivalent npm bin declarations on roots and dependency nodes', async t => {
+  const dir = await fixture(t);
+  const dependencies = { '@scope/tool': '1', helper: '1', plain: '1' };
+  const fetchImpl = packages({
+    root: { '1.0.0': {
+      manifest: { dependencies, bin: { root: 'cli.js' } },
+      archiveManifest: { name: 'root', version: '1.0.0', dependencies, bin: './cli.js' },
+      files: { 'index.js': "module.exports = [require('@scope/tool'), require('helper'), require('plain')];",
+        'cli.js': 'module.exports = 1;' },
+    } },
+    '@scope/tool': { '1.0.0': {
+      manifest: { bin: { tool: 'bin/cli.js' } },
+      archiveManifest: { name: '@scope/tool', version: '1.0.0', bin: './bin/cli.js' },
+      files: { 'index.js': "module.exports = 'scoped';", 'bin/cli.js': 'module.exports = 1;' },
+    } },
+    helper: { '1.0.0': {
+      manifest: { bin: { helper: 'helper.js', other: 'other.js' } },
+      archiveManifest: { name: 'helper', version: '1.0.0', bin: { other: './other.js', helper: './helper.js' } },
+      files: { 'index.js': "module.exports = 'helper';", 'helper.js': 'module.exports = 1;',
+        'other.js': 'module.exports = 2;' },
+    } },
+    plain: { '1.0.0': {
+      manifest: { bin: { plain: 'cli.js' } },
+      files: { 'index.js': "module.exports = 'plain';", 'cli.js': 'module.exports = 1;' },
+    } },
+  });
+  const tx = beginTransaction(dir);
+  try {
+    const result = await runProfileOperation({ dir }, ['add', 'root@1'], opts(fetchImpl));
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(createRequire(join(dir, 'package.json'))('root'), ['scoped', 'helper', 'plain']);
+    assert.equal(JSON.parse(await readFile(join(dir, 'package.json'))).dependencies.root, '1.0.0');
+    const target = await selected(dir);
+    assert.equal(JSON.parse(await readFile(join(target, 'package.json'))).bin, './cli.js');
+    const lock = JSON.parse(await readFile(join(target, '../../..', 'lock.json')));
+    assert.equal(lock.nodes.length, 4);
+    assert.deepEqual(lock.nodes.find(node => node.name === '@scope/tool').manifest.bin, { tool: 'bin/cli.js' });
+  } finally { tx.finish(false); }
+});
+
+test('bin equivalence does not hide manifest changes or unsupported declarations', async t => {
+  for (const [label, bin, extra = {}, field = 'bin'] of [
+    ['different command', { renamed: 'cli.js' }],
+    ['missing command', {}],
+    ['extra command', { root: 'cli.js', other: 'other.js' }],
+    ['different target', { root: 'other.js' }],
+    ['non-string target', { root: 7 }],
+    ['extra non-string target', { root: 'cli.js', other: 7 }],
+    ['tuple array', [['root', 'cli.js']]],
+    ['missing bin', undefined],
+    ['null bin', null],
+    ['explicit scoped command', { '@scope/root': 'cli.js' }],
+    ['absolute target', { root: '/cli.js' }],
+    ['parent segment', { root: 'lib/../cli.js' }],
+    ['backslash target', { root: '.\\cli.js' }],
+    ['dependency drift', './cli.js', { dependencies: { hidden: '1' } }, 'dependencies'],
+  ]) await t.test(label, async t => {
+    const dir = await fixture(t), profile = join(dir, 'package.json');
+    const original = await readFile(profile);
+    const fetchImpl = packages({ root: { '1.0.0': {
+      manifest: { bin: { root: 'cli.js' } },
+      archiveManifest: { name: 'root', version: '1.0.0', bin, ...extra },
+      files: { 'index.js': 'module.exports = 1;', 'cli.js': 'module.exports = 1;',
+        'other.js': 'module.exports = 2;' },
+    } } });
+    const tx = beginTransaction(dir);
+    try {
+      const result = await runProfileOperation({ dir }, ['add', 'root@1'], opts(fetchImpl));
+      assert.equal(result.exitCode, 1, result.output);
+      assert.match(result.output, new RegExp('archive manifest differs from locked ' + field));
+      assert.deepEqual(await readFile(profile), original);
+      await assert.rejects(readFile(join(dir, '.plugin-manager/ohos/active.json')), { code: 'ENOENT' });
+      assert.deepEqual(await readdir(join(dir, '.plugin-manager/ohos/generations')), []);
+    } finally { tx.finish(false); }
+  });
+});
+
+test('identical unsupported bin declarations retain strict comparison behavior', async t => {
+  const dir = await fixture(t), bin = [['root', 'cli.js']];
+  const fetchImpl = packages({ root: { '1.0.0': {
+    manifest: { bin }, files: { 'index.js': 'module.exports = 1;', 'cli.js': 'module.exports = 1;' },
+  } } });
+  const tx = beginTransaction(dir);
+  try {
+    const result = await runProfileOperation({ dir }, ['add', 'root@1'], opts(fetchImpl));
+    assert.equal(result.exitCode, 0, result.output);
+    assert.deepEqual(JSON.parse(await readFile(join(await selected(dir), 'package.json'))).bin, bin);
+  } finally { tx.finish(false); }
+});
