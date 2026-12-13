@@ -28,6 +28,7 @@ import 'connector_accounts.dart';
 import 'engagement_widgets.dart';
 import 'market_disclaimer.dart';
 import 'market_widgets.dart';
+import 'official_connectors.dart' show isOfficialConnectorPackage;
 import 'plugin_reload_action.dart';
 import 'native/native_plugin_section.dart';
 import 'plugin_actions.dart';
@@ -554,8 +555,9 @@ class BundleSheet extends ConsumerWidget {
                 ),
                 const SizedBox(height: 16),
               ],
-              // Signing in to what the plugin connects (飞书, Notion ...).
-              if (!gone && bundle.enabled)
+              // An official connector signs in here (飞书, Notion ...); other
+              // plugins' accounts stay on the connectors page.
+              if (!gone && bundle.enabled && isOfficialConnectorPackage(bundle.name))
                 ConnectorAccountSection(
                   where: (account) => account.packageName == bundle.name,
                   hint: true,
