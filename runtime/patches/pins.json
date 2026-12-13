@@ -309,6 +309,22 @@
         "node_modules/@deepseek-ai/dsh-api-remotes/lib/client.js.map": {
           "after": "315326b9faa5bd42687df14cb94f5bf8d010fc2d4b5f6da0f803343fb9465570",
           "before": "986bc5ca90f1fa82537469adc79bb87d872e44f5a2ff0795d028c974b2f33481"
+        },
+        "node_modules/@deepseek-ai/dsh-api-remotes/lib/index.js": {
+          "after": "17e808ce67bc0a452846ac215e949dfb656f17a0244e13d52e988ccc97e30144",
+          "before": "44315170905d12db840659d5e31586d0749d62bff0d5258c6c8a6590bad46816"
+        },
+        "node_modules/@deepseek-ai/dsh-api-remotes/lib/types/remote-events.d.ts": {
+          "after": "29c192d7a782b9fef2d4d970ddc35a07b9cd3c1574860479130ea27eaf41efe3",
+          "before": "1fb2c29f5a70c47ffe4aba4231f2c781d5714d8f1615e06256f6507fd882992d"
+        },
+        "node_modules/@deepseek-ai/dsh-api-remotes/lib/types/remote-events.js": {
+          "after": "15492c1db200ae532307e602e02bfaf37e825dee2e5f3d4553e1894cb2829f30",
+          "before": "4e13b0ecb618fc3c8b9a0645949fd14a42773f0ed005c70691a69895170d9b60"
+        },
+        "node_modules/@deepseek-ai/dsh-api-remotes/src/remote-events.ts": {
+          "after": "bc19d8add7ea71664169d01f4eefaa42d65e6e2e2088ee23d39cbb80bd957d61",
+          "before": "b85d2ec242d7c6c2e297d22fb3be2a0e1320a1d7172474dcde363d2fd18fa159"
         }
       }
     },
