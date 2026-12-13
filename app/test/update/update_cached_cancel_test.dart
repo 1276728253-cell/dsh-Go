@@ -25,6 +25,47 @@ Map<String, Object?> _offer() => {
   },
 };
 
+// Hold one real existence observation while the cache is reclaimed.
+class _ProbeFiles extends IOOverrides {
+  _ProbeFiles(this.targetPath);
+
+  final String targetPath;
+  final entered = Completer<bool>();
+  final release = Completer<void>();
+
+  @override
+  File createFile(String path) {
+    final file = super.createFile(path);
+    return path == targetPath ? _ProbedFile(file, this) : file;
+  }
+}
+
+class _ProbedFile implements File {
+  _ProbedFile(this.inner, this.probe);
+
+  final File inner;
+  final _ProbeFiles probe;
+
+  @override
+  String get path => inner.path;
+
+  @override
+  Future<bool> exists() async {
+    final found = await inner.exists();
+    if (!probe.entered.isCompleted) {
+      probe.entered.complete(found);
+      await probe.release.future;
+    }
+    return found;
+  }
+
+  @override
+  Future<int> length() => inner.length();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnsupportedError('${invocation.memberName}');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -95,4 +136,64 @@ void main() {
   test('cancel without a cached APK remains idle without HTTP', () => exercise(cancel: true));
   test('an uncancelled valid cache is still verified and reused', () => exercise(cancel: false, cached: _bytes));
   test('an uncancelled invalid cache still downloads and verifies', () => exercise(cancel: false, cached: _wrong));
+
+  test('a reclaimed cache ends preparation with a storage error and permits retry', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh_update_cache_probe_');
+    final target = File('${dir.path}/$_name')..writeAsBytesSync(_bytes);
+    final probe = _ProbeFiles(target.path);
+    SharedPreferences.setMockInitialValues({'update_latest': jsonEncode(_offer())});
+    final http = FakeHttp({_url: fileRoute(_bytes)});
+    final installer = FakeInstaller();
+    final container = ProviderContainer(
+      overrides: [
+        updateHttpProvider.overrideWithValue(http),
+        updateInstallerProvider.overrideWithValue(installer),
+        updateSourcesProvider.overrideWithValue(const UpdateSources(mirrors: [UpdateMirror.github])),
+        updateFlavorNameProvider.overrideWithValue('arm64'),
+        updateDirectoryProvider.overrideWithValue(() async => dir),
+      ],
+    );
+    Future<Object?>? completion;
+    try {
+      final controller = container.read(appUpdateProvider.notifier);
+      await controller.ready;
+      expect(container.read(appUpdateProvider).hasUpdate, isTrue);
+      final downloading = IOOverrides.runWithIOOverrides(controller.startDownload, probe);
+      // Observe an old implementation's real I/O error before releasing the gate.
+      completion = downloading.then<Object?>((_) => null, onError: (Object error) => error);
+      expect(await probe.entered.future, isTrue);
+      expect(container.read(appUpdateProvider).task, UpdateTaskPhase.downloading);
+
+      // This File was created outside the override. length() still uses real I/O.
+      await target.delete();
+      expect(await target.exists(), isFalse);
+      probe.release.complete();
+      expect(await completion, isNull, reason: 'cache metadata failure must settle the update state');
+
+      final failed = container.read(appUpdateProvider);
+      expect(failed.task, UpdateTaskPhase.failed);
+      expect(failed.problem, UpdateProblem.storage);
+      expect(failed.busy, isFalse);
+      expect(failed.apkHere, isFalse);
+      expect(http.requests, isEmpty);
+      await controller.install();
+      expect(installer.installed, isEmpty);
+
+      // Retry outside the override, including the real isolated file hash.
+      await controller.retry();
+      final retried = container.read(appUpdateProvider);
+      expect(retried.task, UpdateTaskPhase.ready);
+      expect(retried.problem, isNull);
+      expect(retried.busy, isFalse);
+      expect(retried.apkHere, isTrue);
+      expect(target.readAsBytesSync(), _bytes);
+      expect(http.requests, hasLength(1));
+      expect(installer.installed, isEmpty);
+    } finally {
+      if (!probe.release.isCompleted) probe.release.complete();
+      await completion;
+      container.dispose();
+      dir.deleteSync(recursive: true);
+    }
+  });
 }
