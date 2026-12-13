@@ -303,3 +303,100 @@ test('dispose取消运行与排队任务并等待全部线程退出', async () =
   }
   assert.equal(separate.live.size, 0);
 });
+
+test('expr substr returns an empty result for nonpositive positions or lengths',async t=>{
+ const {createHash}=await import('node:crypto');
+ const pack=bytes=>({bytes:bytes.length,hex:bytes.toString('hex'),sha256:createHash('sha256').update(bytes).digest('hex')});
+ const errorInfo=error=>({name:error?.name??'Error',code:error?.code??null,message:String(error?.message??error)});
+ const queries=[{"id":"A","role":"target","command":"expr substr abcdef 0 2","expected":{"stdout":"\n","stderr":"","exitCode":1}},{"id":"B","role":"target","command":"expr substr abcdef -1 3","expected":{"stdout":"\n","stderr":"","exitCode":1}},{"id":"C","role":"target","command":"expr substr abcdef 3 -1","expected":{"stdout":"\n","stderr":"","exitCode":1}},{"id":"D","role":"control","command":"expr substr abcdef 2 3","expected":{"stdout":"bcd\n","stderr":"","exitCode":0}},{"id":"E","role":"control","command":"expr substr abcdef 10 2","expected":{"stdout":"\n","stderr":"","exitCode":1}},{"id":"F","role":"control","command":"expr substr abcdef 2 0","expected":{"stdout":"\n","stderr":"","exitCode":1}}];
+ const report={kind:'expr-substr-bounds',status:'SETUP',phase:'setup',observations:[],
+  node:{version:process.version,platform:process.platform,execArgv:[...process.execArgv],webAssembly:typeof globalThis.WebAssembly},
+  ledger:{status:'NOT_OBSERVED',reason:'This leaf records live and prepared counters without sampling a ledger.'}};
+ let owned,primaryFailure;
+ const collect=collector=>{
+  const retained=collector.snapshot(),range=collector.readFrom(0);
+  return {raw:pack(retained.bytes),totalBytes:retained.totalBytes,
+   readFrom0:{text:range.text,nextOffset:range.nextOffset,lossy:range.lossy,spillPath:range.spillPath??null}};
+ };
+ const snapshot=async()=>{
+  const result={entries:null,directoryError:null,live:runtime.live.size,prepared:runtime.prepared.size};
+  try{result.entries=(await fs.readdir(owned)).sort();}catch(error){result.directoryError=errorInfo(error);}
+  return result;
+ };
+ const cleanupOwned=async()=>{
+  if(report.cleanup?.removed===true)return;
+  if(!owned){report.cleanup={owned:null,removed:null};return;}
+  await fs.rm(owned,{recursive:true,force:true});
+  let removed=false;
+  try{await fs.lstat(owned);}catch(error){if(error?.code==='ENOENT')removed=true;else throw error;}
+  report.cleanup={owned,removed,live:runtime.live.size,prepared:runtime.prepared.size};
+  assert.equal(removed,true,'owned directory removed');
+ };
+ t.after(async()=>{
+  let cleanupFailure;
+  try{await cleanupOwned();if(!primaryFailure)report.status='PASS_SCOPED';}
+  catch(error){cleanupFailure=error;report.cleanupError=errorInfo(error);report.status='CLEANUP_ERROR';}
+  t.diagnostic(JSON.stringify(report));
+  if(cleanupFailure&&!primaryFailure)throw cleanupFailure;
+ });
+ try{
+  owned=await fs.mkdtemp(join(work,'expr-substr-bounds-'));report.owned=owned;
+  report.initial=await snapshot();
+  report.phase='collect';report.status='COLLECTING';
+  for(const query of queries){
+   const argv=['bash','-c',query.command],row={id:query.id,role:query.role,argv,cwd:owned,
+    expected:{stdout:pack(Buffer.from(query.expected.stdout,'utf8')),stderr:pack(Buffer.from(query.expected.stderr,'utf8')),exitCode:query.expected.exitCode},
+    startedUTC:new Date().toISOString(),result:null,waitForExit:null,executionError:null,stdout:null,stderr:null};
+   report.observations.push(row);
+   const started=performance.now();let handle;
+   try{handle=spawn(argv,{cwd:owned});row.result=await handle.done;row.waitForExit=await handle.waitForExit();}
+   catch(error){row.executionError=errorInfo(error);}
+   if(handle){
+    try{row.stdout=collect(handle.collected.stdout);row.stderr=collect(handle.collected.stderr);}
+    catch(error){row.collectorError=errorInfo(error);}
+   }
+   row.finishedUTC=new Date().toISOString();row.durationMs=performance.now()-started;
+   Object.assign(row,await snapshot());
+  }
+  report.phase='execution-guards';
+  assert.equal(report.observations.length,6,'six commands collected before result assertions');
+  assert.equal(report.initial.directoryError,null,'initial directory observation available');
+  for(const row of report.observations){
+   assert.equal(row.executionError,null,`${row.id} execution completed`);
+   assert.equal(row.collectorError,undefined,`${row.id} collectors available`);
+   assert.equal(row.directoryError,null,`${row.id} directory observation available`);
+   assert.equal(row.result.signal,null,`${row.id} signal`);
+   assert.equal(row.waitForExit,true,`${row.id} worker exit`);
+   for(const channel of ['stdout','stderr']){
+    const output=row[channel];
+    assert.equal(output.raw.bytes,output.totalBytes,`${row.id} ${channel} fully retained`);
+    assert.equal(output.readFrom0.nextOffset,output.totalBytes,`${row.id} ${channel} full range`);
+    assert.equal(output.readFrom0.lossy,false,`${row.id} ${channel} range not lossy`);
+   }
+  }
+  const checkResult=(id,role)=>{
+   const row=report.observations.find(item=>item.id===id);
+   assert.equal(row.result.exitCode,row.expected.exitCode,`${id} ${role} exit`);
+   assert.deepEqual(row.stdout.raw,row.expected.stdout,`${id} ${role} stdout bytes`);
+   assert.deepEqual(row.stderr.raw,row.expected.stderr,`${id} ${role} stderr bytes`);
+  };
+  report.phase='controls';
+  for(const id of ['D','E','F'])checkResult(id,'control');
+  report.phase='invariants';
+  assert.deepEqual(report.initial.entries,[],'initial directory empty');
+  assert.equal(report.initial.live,0,'no initial live worker');
+  assert.equal(report.initial.prepared,0,'no initial prepared request');
+  for(const row of report.observations){
+   assert.deepEqual(row.entries,[],`${row.id} directory remains empty`);
+   assert.equal(row.live,0,`${row.id} no live worker`);
+   assert.equal(row.prepared,0,`${row.id} no prepared request`);
+  }
+  report.phase='cleanup-before-targets';
+  await cleanupOwned();
+  assert.equal(report.cleanup.live,0,'no live worker after cleanup');
+  assert.equal(report.cleanup.prepared,0,'no prepared request after cleanup');
+  report.phase='targets';
+  for(const id of ['A','B','C'])checkResult(id,'target');
+  report.phase='complete';report.status='ASSERTIONS_PASSED';
+ }catch(error){primaryFailure=error;report.status='FAILED';report.failure={phase:report.phase,...errorInfo(error)};throw error;}
+});
