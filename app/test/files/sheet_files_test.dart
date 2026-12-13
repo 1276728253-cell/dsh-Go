@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:dsh_app/state/sheet_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -163,6 +164,23 @@ void main() {
       expect(parseXlsx(mac).first.rows.first, ['2020-05-01']);
     });
 
+    for (final date1904 in [false, true]) {
+      test('localized built-in clock formats ignore the date system ($date1904)', () {
+        final grid = parseXlsx(_clockWorkbook(date1904: date1904)).single;
+        expect(grid.rows, [
+          ['18:30', '18:30:15', '18:30', '18:30:15'],
+        ]);
+        expect(grid.truncated, isFalse);
+      });
+
+      test('explicit formats override localized clock IDs ($date1904)', () {
+        final grid = parseXlsx(_clockWorkbook(date1904: date1904, custom: true)).single;
+        expect(grid.rows, [
+          ['0.77', '0.771', '18:30', '18:30:15'],
+        ]);
+      });
+    }
+
     test('limits', () {
       final big = buildXlsx([
         TestSheet('A', [
@@ -269,4 +287,36 @@ void main() {
     expect(formatSheetNumber(0.5, '[h]:mm:ss'), '12:00:00');
     expect(formatSheetNumber(42, '"¥"#,##0.00'), '42.00');
   });
+}
+
+Uint8List _clockWorkbook({required bool date1904, bool custom = false}) {
+  // 18:30:15 as a fraction of one day, using implied formats 32/33 and controls 20/21.
+  const value = 0.7710069444444444;
+  final source = ZipDecoder().decodeBytes(
+    buildXlsx([
+      const TestSheet('fixture', [], hidden: true),
+      const TestSheet('Clock', [
+        [value, value, value, value],
+      ]),
+    ], date1904: date1904),
+  );
+  final archive = Archive();
+  for (final file in source) {
+    var xml = utf8.decode(file.content);
+    if (file.name == 'xl/styles.xml') {
+      xml =
+          '<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+          '${custom ? '<numFmts count="2"><numFmt numFmtId="32" formatCode="0.00"/><numFmt numFmtId="33" formatCode="0.000"/></numFmts>' : ''}'
+          '<cellXfs count="5"><xf numFmtId="0"/>'
+          '<xf numFmtId="32"/><xf numFmtId="33"/><xf numFmtId="20"/><xf numFmtId="21"/></cellXfs>'
+          '</styleSheet>';
+    } else if (file.name == 'xl/worksheets/sheet2.xml') {
+      for (var i = 0; i < 4; i++) {
+        final ref = '${String.fromCharCode(0x41 + i)}1';
+        xml = xml.replaceFirst('<c r="$ref">', '<c r="$ref" s="${i + 1}">');
+      }
+    }
+    archive.add(ArchiveFile.string(file.name, xml));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
