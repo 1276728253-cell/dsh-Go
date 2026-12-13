@@ -68,6 +68,72 @@ void main() {
     expect(starts, [null, 20]);
   });
 
+  test('a finite partial range continues to the complete file without a manifest size', () async {
+    var calls = 0;
+    final full = fileRoute(_apk);
+    final http = FakeHttp({
+      'https://one/a.apk': (url, headers) {
+        if (calls++ == 0) {
+          Stream<List<int>> body() async* {
+            yield _apk.sublist(0, 16);
+            throw const SocketException('connection reset');
+          }
+
+          return UpdateHttpResponse(status: 200, contentLength: _apk.length, body: body());
+        }
+        if (calls == 2) {
+          return UpdateHttpResponse(
+            status: 206,
+            headers: {'content-range': 'bytes 16-31/${_apk.length}'},
+            contentLength: 16,
+            body: Stream.value(_apk.sublist(16, 32)),
+          );
+        }
+        return full(url, headers);
+      },
+    });
+    final progress = <DownloadProgress>[];
+    final outcome = await downloader(http).download(
+      fileName: 'a.apk',
+      sha256: _sha,
+      urls: [_url('one')],
+      onProgress: progress.add,
+    );
+
+    expect(outcome, isA<DownloadDone>());
+    expect((outcome as DownloadDone).file.readAsBytesSync(), _apk);
+    expect(outcome.from?.mirrorId, 'one');
+    expect(http.requests.map((request) => request.$2['range']), [null, 'bytes=16-', 'bytes=32-']);
+    expect(progress.map((p) => (p.received, p.total)), contains((32, _apk.length)));
+    expect(File('${dir.path}/a.apk.part').existsSync(), isFalse);
+  });
+
+  test('an incomplete range keeps its prefix when the existing retry budget is spent', () async {
+    File('${dir.path}/a.apk.part').writeAsBytesSync(_apk.sublist(0, 16));
+    final http = FakeHttp({
+      'https://one/a.apk': (_, _) => UpdateHttpResponse(
+        status: 206,
+        headers: {'content-range': 'bytes 16-31/${_apk.length}'},
+        contentLength: 16,
+        body: Stream.value(_apk.sublist(16, 32)),
+      ),
+    });
+    var verifying = false;
+    final outcome = await downloader(http, retries: 0).download(
+      fileName: 'a.apk',
+      sha256: _sha,
+      urls: [_url('one')],
+      onVerifying: () => verifying = true,
+    );
+
+    expect(outcome, isA<DownloadFailed>());
+    expect((outcome as DownloadFailed).failure, DownloadFailure.network);
+    expect(verifying, isFalse);
+    expect(http.requests.single.$2['range'], 'bytes=16-');
+    expect(File('${dir.path}/a.apk').existsSync(), isFalse);
+    expect(File('${dir.path}/a.apk.part').readAsBytesSync(), _apk.sublist(0, 32));
+  });
+
   test('a server that ignores Range restarts the file instead of appending', () async {
     File('${dir.path}/a.apk.part').writeAsBytesSync(_apk.sublist(0, 10));
     final http = FakeHttp({'https://one/a.apk': fileRoute(_apk, ranges: false)});
