@@ -14389,7 +14389,7 @@ class L10nEn extends L10n {
   String get mcpScope => 'Scope (optional)';
 
   @override
-  String get mcpOAuthHelp => 'Once it’s saved and on, sign in under Accounts';
+  String get mcpOAuthHelp => 'Once it’s saved and on, sign in right on this page';
 
   @override
   String get mcpInheritedNote => 'A plugin adds this server: it can be edited or switched off, not deleted';

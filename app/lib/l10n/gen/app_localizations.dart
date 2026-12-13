@@ -25425,7 +25425,7 @@ abstract class L10n {
   /// No description provided for @mcpOAuthHelp.
   ///
   /// In zh, this message translates to:
-  /// **'保存并打开后，在「账号」里登录'**
+  /// **'保存并打开后，就在这一页登录'**
   String get mcpOAuthHelp;
 
   /// No description provided for @mcpInheritedNote.

@@ -13661,7 +13661,7 @@ class L10nZh extends L10n {
   String get mcpScope => 'Scope（可选）';
 
   @override
-  String get mcpOAuthHelp => '保存并打开后，在「账号」里登录';
+  String get mcpOAuthHelp => '保存并打开后，就在这一页登录';
 
   @override
   String get mcpInheritedNote => '这个服务器由插件加进来，可以改或关掉，不能删';

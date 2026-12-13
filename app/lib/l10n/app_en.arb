@@ -4218,7 +4218,7 @@
   "mcpTokenRequired": "Enter a token",
   "mcpClientId": "Client ID (optional)",
   "mcpScope": "Scope (optional)",
-  "mcpOAuthHelp": "Once it’s saved and on, sign in under Accounts",
+  "mcpOAuthHelp": "Once it’s saved and on, sign in right on this page",
   "mcpInheritedNote": "A plugin adds this server: it can be edited or switched off, not deleted",
   "mcpDelete": "Delete server",
   "mcpDeleteTitle": "Delete “{name}”?",

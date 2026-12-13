@@ -46,7 +46,7 @@
   "mcpTokenRequired": "请填写令牌",
   "mcpClientId": "Client ID（可选）",
   "mcpScope": "Scope（可选）",
-  "mcpOAuthHelp": "保存并打开后，在「账号」里登录",
+  "mcpOAuthHelp": "保存并打开后，就在这一页登录",
   "mcpInheritedNote": "这个服务器由插件加进来，可以改或关掉，不能删",
   "mcpDelete": "删除服务器",
   "mcpDeleteTitle": "删除「{name}」？",
