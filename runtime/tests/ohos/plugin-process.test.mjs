@@ -185,3 +185,56 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const [name, mode, kind, hex] of [
+  ['callback bytes', 'callback', 'end', '00ffc3a90a'],
+  ['promise split bytes', 'promise', 'split', '00ffc3a90a'],
+  ['explicit empty EOF', 'callback', 'end', ''],
+  ['unused stdin', 'promise', 'unused', null],
+]) {
+  test('execFile leaves stdin with the caller: ' + name, { timeout: 10000 }, async t => {
+    const router = new CommandRouter({ workspaceRoots: [process.cwd()] });
+    t.after(() => router.dispose());
+    const cp = createChildProcessFacade(spec => router.spawnPlugin(spec)), file = 'node';
+    const source = kind === 'unused' ? 'process.stdout.write("ready");'
+      : 'const parts=[];process.stdin.on("data",b=>parts.push(b));process.stdin.on("end",()=>process.stdout.write(Buffer.concat(parts)));';
+    const args = ['-e', source], options = { encoding: 'buffer' };
+    const observe = (error, stdout, stderr) => ({
+      stdout: stdout?.toString('hex') ?? null, stderr: stderr?.toString('hex') ?? null,
+      stdoutIsBuffer: Buffer.isBuffer(stdout), stderrIsBuffer: Buffer.isBuffer(stderr),
+      error: error?.code ?? error?.name ?? null,
+    });
+    let child, pending;
+    if (mode === 'callback') pending = new Promise(resolve => {
+      child = cp.execFile(file, args, options, (...values) => resolve(observe(...values)));
+    });
+    else {
+      const task = promisify(cp.execFile)(file, args, options);
+      child = task.child;
+      pending = task.then(value => observe(null, value.stdout, value.stderr), error => observe(error, error.stdout, error.stderr));
+    }
+    const done = closed(child), inputErrors = [], writeErrors = [], writes = [];
+    child.stdin.on('error', error => inputErrors.push(error.code));
+    const endedBeforeCaller = hex ? child.stdin.writableEnded : null;
+    if (kind !== 'unused') {
+      const bytes = Buffer.from(hex, 'hex');
+      if (kind === 'split') writes.push(new Promise(resolve => {
+        child.stdin.write(bytes.subarray(0, 3), error => { writeErrors.push(error?.code ?? null); resolve(); });
+      }));
+      writes.push(new Promise(resolve => {
+        const finish = error => { writeErrors.push(error?.code ?? null); resolve(); };
+        if (!bytes.length) child.stdin.end(finish);
+        else child.stdin.end(kind === 'split' ? bytes.subarray(3) : bytes, finish);
+      }));
+    }
+    const [result, outcome] = await Promise.all([pending, done, Promise.all(writes)]);
+    assert.deepEqual({ ...result, outcome, endedBeforeCaller, inputErrors, writeErrors }, {
+      stdout: kind === 'unused' ? '7265616479' : hex, stderr: '',
+      stdoutIsBuffer: true, stderrIsBuffer: true, error: null,
+      outcome: { code: 0, signal: null }, endedBeforeCaller: hex ? false : null,
+      inputErrors: [], writeErrors: kind === 'unused' ? [] : kind === 'split' ? [null, null] : [null],
+    });
+    assert.equal(router.pluginNode.live.size, 0);
+    assert.equal(router.prepared.size, 0);
+  });
+}
