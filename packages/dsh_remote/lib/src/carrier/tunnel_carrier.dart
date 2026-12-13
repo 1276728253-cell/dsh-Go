@@ -858,7 +858,9 @@ class _TunnelLink implements DshMuxLink {
         'error': {
           'code': error is RemoteRpcException ? error.code : 'INVALID_MESSAGE',
           'message': 'Remote stream transfer failed: $error',
-          'details': const <String, Object?>{},
+          'details': error is RemoteRpcException
+              ? {...asMapOrEmpty(error.details), if (error.retryable) 'retryable': true}
+              : const <String, Object?>{},
         },
       });
     });
