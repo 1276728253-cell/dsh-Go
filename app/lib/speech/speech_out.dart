@@ -162,7 +162,8 @@ class SpeechChunker {
       if (cut == null && text.length - offset >= max) {
         // Too long without an end: the last sentence end or pause before max, else max.
         final head = text.substring(offset, offset + max);
-        cut = offset + (_sentenceEnd.allMatches(head).lastOrNull?.end ?? _pause.allMatches(head).lastOrNull?.end ?? max);
+        cut =
+            offset + (_sentenceEnd.allMatches(head).lastOrNull?.end ?? _pause.allMatches(head).lastOrNull?.end ?? max);
       }
       if (cut == null) {
         if (!final_) break;
