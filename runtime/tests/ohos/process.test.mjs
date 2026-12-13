@@ -303,3 +303,129 @@ test('dispose取消运行与排队任务并等待全部线程退出', async () =
   }
   assert.equal(separate.live.size, 0);
 });
+
+test('fold resets the column at carriage returns in column mode',async t=>{
+ const {createHash}=await import('node:crypto');
+ const pack=bytes=>({bytes:bytes.length,hex:bytes.toString('hex'),sha256:createHash('sha256').update(bytes).digest('hex')});
+ const errorInfo=error=>({name:error?.name??'Error',code:error?.code??null,message:String(error?.message??error)});
+ const fileName='input.txt',fileData='abc\rde\n';
+ const queries=[
+  {id:'A',role:'target',command:'fold -w 4 input.txt',expected:'abc\rde\n'},
+  {id:'B',role:'target',command:'fold -w 3 input.txt',expected:'abc\rde\n'},
+  {id:'C',role:'target',command:'fold -w 2 input.txt',expected:'ab\nc\rde\n'},
+  {id:'D',role:'control',command:'fold -b -w 4 input.txt',expected:'abc\r\nde\n'},
+  {id:'E',role:'control',command:'fold -b -w 3 input.txt',expected:'abc\n\rde\n'},
+  {id:'F',role:'control',command:'fold -w 8 input.txt',expected:'abc\rde\n'},
+ ];
+ const expectedFile=pack(Buffer.from(fileData,'utf8'));
+ const report={kind:'fold-carriage-return',status:'SETUP',phase:'setup',observations:[],expectedFile,
+  node:{version:process.version,platform:process.platform,execArgv:[...process.execArgv],webAssembly:typeof globalThis.WebAssembly},
+  ledger:{status:'NOT_OBSERVED',reason:'This leaf records live and prepared counters without sampling a ledger.'}};
+ let owned,primaryFailure;
+ const collect=collector=>{
+  const retained=collector.snapshot(),range=collector.readFrom(0);
+  return {raw:pack(retained.bytes),totalBytes:retained.totalBytes,
+   readFrom0:{text:range.text,nextOffset:range.nextOffset,lossy:range.lossy,spillPath:range.spillPath??null}};
+ };
+ const snapshot=async()=>{
+  const result={entries:null,directoryError:null,files:{},fileErrors:{},live:runtime.live.size,prepared:runtime.prepared.size};
+  try{result.entries=(await fs.readdir(owned)).sort();}catch(error){result.directoryError=errorInfo(error);}
+  try{
+   const path=join(owned,fileName),stat=await fs.lstat(path,{bigint:true});
+   result.files[fileName]={data:pack(await fs.readFile(path)),metadata:{
+    regular:stat.isFile(),mode:Number(stat.mode&0o7777n).toString(8).padStart(4,'0'),
+    dev:String(stat.dev),ino:String(stat.ino),size:String(stat.size),
+    mtimeNs:String(stat.mtimeNs),ctimeNs:String(stat.ctimeNs)}};
+  }catch(error){result.fileErrors[fileName]=errorInfo(error);}
+  return result;
+ };
+ const cleanupOwned=async()=>{
+  if(report.cleanup?.removed===true)return;
+  if(!owned){report.cleanup={owned:null,removed:null};return;}
+  await fs.rm(owned,{recursive:true,force:true});
+  let removed=false;
+  try{await fs.lstat(owned);}catch(error){if(error?.code==='ENOENT')removed=true;else throw error;}
+  report.cleanup={owned,removed,live:runtime.live.size,prepared:runtime.prepared.size};
+  assert.equal(removed,true,'owned directory removed');
+ };
+ t.after(async()=>{
+  let cleanupFailure;
+  try{await cleanupOwned();if(!primaryFailure)report.status='PASS_SCOPED';}
+  catch(error){cleanupFailure=error;report.cleanupError=errorInfo(error);report.status='CLEANUP_ERROR';}
+  t.diagnostic(JSON.stringify(report));
+  if(cleanupFailure&&!primaryFailure)throw cleanupFailure;
+ });
+ try{
+  owned=await fs.mkdtemp(join(work,'fold-carriage-return-'));report.owned=owned;
+  await fs.writeFile(join(owned,fileName),fileData,{encoding:'utf8',flag:'wx',mode:0o644});
+  await fs.chmod(join(owned,fileName),0o644);
+  report.initial=await snapshot();
+  report.phase='collect';report.status='COLLECTING';
+  for(const query of queries){
+   const argv=['bash','-c',query.command],row={id:query.id,role:query.role,argv,cwd:owned,
+    input:{mode:'ignore',file:fileName},
+    expected:{stdout:pack(Buffer.from(query.expected,'utf8')),stderr:pack(Buffer.alloc(0)),exitCode:0},
+    startedUTC:new Date().toISOString(),result:null,waitForExit:null,executionError:null,stdout:null,stderr:null};
+   report.observations.push(row);
+   const started=performance.now();let handle;
+   try{
+    handle=spawn(argv,{cwd:owned,stdio:{stdin:'ignore',stdout:{maxBytes:65536},stderr:{maxBytes:65536}}});
+    row.result=await handle.done;row.waitForExit=await handle.waitForExit();
+   }catch(error){row.executionError=errorInfo(error);}
+   if(handle){
+    try{row.stdout=collect(handle.collected.stdout);row.stderr=collect(handle.collected.stderr);}
+    catch(error){row.collectorError=errorInfo(error);}
+   }
+   row.finishedUTC=new Date().toISOString();row.durationMs=performance.now()-started;
+   Object.assign(row,await snapshot());
+  }
+  report.phase='execution-guards';
+  assert.equal(report.observations.length,6,'six commands collected before result assertions');
+  assert.equal(report.initial.directoryError,null,'initial directory observation available');
+  assert.deepEqual(report.initial.fileErrors,{},'initial file observation available');
+  for(const row of report.observations){
+   assert.equal(row.executionError,null,row.id+' execution completed');
+   assert.equal(row.collectorError,undefined,row.id+' collectors available');
+   assert.equal(row.directoryError,null,row.id+' directory observation available');
+   assert.deepEqual(row.fileErrors,{},row.id+' file observation available');
+   assert.equal(row.result.signal,null,row.id+' signal');
+   assert.equal(row.waitForExit,true,row.id+' worker exit');
+   for(const channel of ['stdout','stderr']){
+    const output=row[channel];
+    assert.equal(output.raw.bytes,output.totalBytes,row.id+' '+channel+' fully retained');
+    assert.equal(output.readFrom0.nextOffset,output.totalBytes,row.id+' '+channel+' full range');
+    assert.equal(output.readFrom0.lossy,false,row.id+' '+channel+' range not lossy');
+   }
+  }
+  const checkResult=(id,role)=>{
+   const row=report.observations.find(item=>item.id===id);
+   assert.equal(row.result.exitCode,row.expected.exitCode,id+' '+role+' exit');
+   assert.deepEqual(row.stdout.raw,row.expected.stdout,id+' '+role+' stdout bytes');
+   assert.deepEqual(row.stderr.raw,row.expected.stderr,id+' '+role+' stderr bytes');
+  };
+  report.phase='controls';
+  for(const id of ['D','E','F'])checkResult(id,'control');
+  report.phase='invariants';
+  assert.deepEqual(report.initial.entries,[fileName],'only the owned input file exists');
+  assert.deepEqual(report.initial.files[fileName].data,expectedFile,'initial input bytes');
+  assert.equal(report.initial.files[fileName].metadata.regular,true,'input is a regular file');
+  assert.equal(report.initial.files[fileName].metadata.mode,'0644','initial input mode');
+  assert.equal(report.initial.files[fileName].metadata.size,String(expectedFile.bytes),'initial input size');
+  assert.equal(report.initial.live,0,'no initial live worker');
+  assert.equal(report.initial.prepared,0,'no initial prepared request');
+  for(const row of report.observations){
+   assert.deepEqual(row.entries,report.initial.entries,row.id+' directory entries unchanged');
+   assert.deepEqual(row.files,report.initial.files,row.id+' input bytes and metadata unchanged');
+   assert.equal(row.live,0,row.id+' no live worker');
+   assert.equal(row.prepared,0,row.id+' no prepared request');
+  }
+  report.phase='cleanup-before-targets';
+  await cleanupOwned();
+  assert.equal(report.cleanup.live,0,'no live worker after cleanup');
+  assert.equal(report.cleanup.prepared,0,'no prepared request after cleanup');
+  report.phase='targets';
+  for(const id of ['A','B','C'])checkResult(id,'target');
+  report.phase='complete';report.status='ASSERTIONS_PASSED';
+ }catch(error){primaryFailure=error;report.status=report.phase==='setup'?'SETUP_ERROR':'FAILED';report.failure={phase:report.phase,...errorInfo(error)};throw error;}
+});
+
