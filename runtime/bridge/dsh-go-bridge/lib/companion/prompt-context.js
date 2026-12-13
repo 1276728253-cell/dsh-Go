@@ -22,6 +22,7 @@ export const phoneConfigEvents = new Set(['agent-preset/selected', 'model/select
   'subagent/model-selection-policy', 'permission/preset', 'approval/policy', 'sandbox/mode', 'plan/mode']);
 
 const phoneCollections = new Set(['about_you', 'our_story', 'person', 'recent', 'impression', 'diary']);
+const phoneHasItems = Symbol('phone memory has items');
 const nonempty = v => typeof v === 'string' && v.trim() !== '' && !v.includes('\0') && v.isWellFormed();
 
 function layeredItem(item) {
@@ -54,8 +55,11 @@ function phoneMemoryOf(value) {
     ids.add(item.id);
   }
   // Keep the phone's exact serialization, including source labels and card order.
-  return Object.freeze({ archiveId: value.archiveId, controlRevision: value.controlRevision,
-    historyAfterSeq: value.historyAfterSeq, block: value.block });
+  const phone = { archiveId: value.archiveId, controlRevision: value.controlRevision,
+    historyAfterSeq: value.historyAfterSeq, block: value.block };
+  // Reuse the validated fact across tool rounds without changing fields or digests.
+  Object.defineProperty(phone, phoneHasItems, { value: block.items.length > 0 });
+  return Object.freeze(phone);
 }
 
 const localClock = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}[+-]\d{2}:\d{2}$/u.test(v);
@@ -741,7 +745,7 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       if (active && message?.source.rpcId === active.requestId) {
         const extra = [];
         if (active.deviceContext) extra.push(Object.freeze({ type: 'text', text: active.deviceContext }));
-        if (active.phoneMemory && JSON.parse(active.phoneMemory.block).items.length) {
+        if (active.phoneMemory?.[phoneHasItems]) {
           extra.push(Object.freeze({ type: 'text', text: active.phoneMemory.block }));
         }
         if (extra.length) {
