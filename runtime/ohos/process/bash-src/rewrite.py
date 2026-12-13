@@ -430,6 +430,13 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(wc, 'function x(a,f,s,o,n,l){', 'function x(a,f,s,o,n,l,ohosBytes,ohosChars){')
     change(wc, 'o&&e.push(String(a.third).padStart(l))', 'o&&ohosChars&&e.push(String(a.third).padStart(l)),o&&ohosBytes&&e.push(String(a.bytes).padStart(l))')
 
+    # Match SET positions to the codepoints already used for input and deletion.
+    # Repeat the last whole SET2 character; an empty SET2 leaves undefined so
+    # the existing nullish fallback still preserves the input character.
+    change('chunks/chunk-7M672HB6.js',
+           'let p=new Map;for(let i=0;i<h.length;i++){let O=i<e.length?e[i]:e[e.length-1];p.set(h[i],O)}',
+           'let p=new Map,ohosSet2=e[Symbol.iterator](),ohosLast;for(let i of h){let O=ohosSet2.next();if(!O.done)ohosLast=O.value;p.set(i,ohosLast)}')
+
     # MountableFs routes the link location and target in the same virtual
     # namespace. ReadWriteFs confines a link to one root; another mounted
     # filesystem is not a path alias into that root.
