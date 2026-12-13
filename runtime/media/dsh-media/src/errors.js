@@ -11,6 +11,7 @@ const MESSAGES = Object.freeze({
   not_configured: '请先配置图像服务。',
   credential: '服务密钥不可用，请检查主机上的凭据设置。',
   permission: '当前会话不允许在此工作区保存图片。',
+  reference_unavailable: '无法读取参考图片，请检查文件路径、读取权限与主机存储。',
   unsupported_backend: '当前文件系统不支持保存生成图片。',
   unsafe_url: '服务地址或下载地址不受支持。',
   network: '无法连接生成服务，请稍后重试。',

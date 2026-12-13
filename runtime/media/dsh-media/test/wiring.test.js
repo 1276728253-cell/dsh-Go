@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, realpath, readdir, rm } from 'node:fs/promises';
+import fs, { mkdtemp, mkdir, realpath, readdir, readFile, writeFile, chmod, stat, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
@@ -10,6 +11,7 @@ import { createWorkspaceAuthorizer, installMedia } from '../src/index.js';
 import { MediaError } from '../src/errors.js';
 import { createHttpTransport } from '../src/http.js';
 import { createBudgetLedger } from '../src/budget-ledger.js';
+import { admitGeneration } from '../src/budget.js';
 
 function deferred() {
   let resolve;
@@ -33,7 +35,7 @@ function mockResult(request) {
   };
 }
 
-async function fixture(t, { raw = {}, configured = [], generate, describe, engineOptions, approve } = {}) {
+async function fixture(t, { raw = {}, configured = [], generate, describe, engineOptions, approve, admit } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-media-wiring-'));
   const workspace = join(directory, 'workspace');
   await mkdir(workspace);
@@ -133,7 +135,7 @@ async function fixture(t, { raw = {}, configured = [], generate, describe, engin
   Object.defineProperty(ctx, 'commands', { get() { throw new Error('unexpected command access'); } });
   const installed = installMedia(ctx, config, engineOptions === undefined
     ? { generate: generate ?? (async request => mockResult(request)) }
-    : { engineOptions });
+    : { engineOptions, admit });
   let cleaned = false;
   async function cleanup() {
     if (cleaned) return;
@@ -614,4 +616,106 @@ test('registered video tool follows the per-kind video default over the legacy i
   assert.equal(captured.length, 1);
   assert.equal(captured[0].service.id, 'video');
   assert.equal(captured[0].model.id, 'doubao-seedance-2-5-260628');
+});
+
+const REFERENCE_INPUT_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZ6sAAAAASUVORK5CYII=', 'base64');
+
+async function referenceInputFixture(t) {
+  const counts = { admission: 0, approvals: 0, jobs: 0 };
+  const providerCalls = [];
+  const f = await fixture(t, {
+    raw: { services: [service()] }, configured: [CREDENTIAL_SLOTS[0]],
+    // No generate replacement: exercise installMedia's production pre-read and core.
+    engineOptions: { transport: async (url, options) => {
+      providerCalls.push({ url, method: options.method, body: JSON.parse(Buffer.from(options.body).toString('utf8')) });
+      return { status: 200, headers: {}, body: Buffer.from(JSON.stringify({
+        data: [{ b64_json: REFERENCE_INPUT_PNG.toString('base64') }],
+      })) };
+    } },
+    admit(...args) { counts.admission += 1; return admitGeneration(...args); },
+    approve: async () => { counts.approvals += 1; return 'allowed-once'; },
+  });
+  f.ctx.jobs.start = () => { counts.jobs += 1; throw new Error('Unexpected image job'); };
+  await f.installed.ready;
+  const tool = f.registered.get('edit_image');
+  assert.ok(tool, 'use the real registered edit_image capability');
+  return { ...f, tool, counts, providerCalls,
+    snapshot: () => ({ ...counts, credentialResolves: f.resolveRefs.length, providerCalls: providerCalls.length }),
+  };
+}
+
+test('reference input: unreadable file reports a local diagnostic before admission or provider work', {
+  skip: process.platform !== 'linux' || process.getuid?.() === 0
+    ? 'requires non-root Linux DAC; root bypasses file read permissions' : false,
+}, async t => {
+  const f = await referenceInputFixture(t);
+  const reference = join(f.workspace, 'reference.png');
+  await writeFile(reference, REFERENCE_INPUT_PNG, { mode: 0o600 });
+  const originalMode = (await stat(reference)).mode & 0o777;
+  const originalOpen = fs.open, nativeErrors = [];
+  const observed = t.mock.method(fs, 'open', async function (path, ...args) {
+    try { return await originalOpen.call(this, path, ...args); }
+    catch (error) {
+      if (String(path) === reference) nativeErrors.push({ code: error.code, syscall: error.syscall });
+      throw error;
+    }
+  });
+  syncBuiltinESMExports();
+  const exec = { ...f.exec(), name: 'edit_image' };
+  let error;
+  try {
+    await chmod(reference, 0o000);
+    try { await f.tool.execute({ prompt: 'Use this selected image', refs: [reference] }, exec); }
+    catch (failure) { error = failure; }
+  } finally {
+    await chmod(reference, originalMode);
+    observed.mock.restore();
+    syncBuiltinESMExports();
+  }
+  assert.deepEqual(nativeErrors, [{ code: 'EACCES', syscall: 'open' }]);
+  assert.deepEqual(f.snapshot(), { admission: 0, approvals: 0, jobs: 0, credentialResolves: 0, providerCalls: 0 });
+  assert.equal(exec.signal.aborted, false);
+  assert.equal((await stat(reference)).mode & 0o777, originalMode);
+  assert.deepEqual(await readFile(reference), REFERENCE_INPUT_PNG);
+  assert.deepEqual(await readdir(f.workspace), ['reference.png']);
+  assert.ok(error instanceof MediaError);
+  assert.equal(error.cause, undefined);
+  assert.equal(String(error.message).includes('EACCES'), false);
+  assert.equal(String(error.stack).includes(reference), false);
+  t.diagnostic(JSON.stringify({ nativeErrors, observedCode: error.code, counts: f.snapshot(), signalAborted: exec.signal.aborted }));
+  assert.equal(error.code, 'reference_unavailable');
+  assert.equal(error.message, '无法读取参考图片，请检查文件路径、读取权限与主机存储。');
+});
+
+test('reference input: an existing permission rejection keeps its MediaError classification', async t => {
+  const f = await referenceInputFixture(t);
+  const reference = join(f.workspace, '..', 'outside.png');
+  await writeFile(reference, REFERENCE_INPUT_PNG);
+  let error;
+  try { await f.tool.execute({ prompt: 'Use this selected image', refs: [reference] }, { ...f.exec(), name: 'edit_image' }); }
+  catch (failure) { error = failure; }
+  assert.ok(error instanceof MediaError);
+  assert.equal(error.code, 'permission');
+  assert.deepEqual(f.snapshot(), { admission: 0, approvals: 0, jobs: 0, credentialResolves: 0, providerCalls: 0 });
+  assert.deepEqual(await readdir(f.workspace), []);
+});
+
+test('reference input: a readable image reaches the production core and controlled provider', {
+  skip: process.platform !== 'linux' ? 'requires the supported Linux directory durability backend' : false,
+}, async t => {
+  const f = await referenceInputFixture(t);
+  const reference = join(f.workspace, 'reference.png');
+  await writeFile(reference, REFERENCE_INPUT_PNG, { mode: 0o600 });
+  const result = await f.tool.execute({ prompt: 'Use this selected image', refs: [reference] }, { ...f.exec(), name: 'edit_image' });
+  assert.deepEqual(f.snapshot(), { admission: 1, approvals: 1, jobs: 0, credentialResolves: 1, providerCalls: 1 });
+  assert.equal(f.providerCalls[0].method, 'POST');
+  assert.ok(JSON.stringify(f.providerCalls[0].body).includes('data:image/png;base64,' + REFERENCE_INPUT_PNG.toString('base64')));
+  assert.equal(result.meta.status, 'done');
+  assert.equal(result.meta.request.refs, 1);
+  assert.equal(result.meta.items.length, 1);
+  assert.deepEqual(await readFile(result.meta.items[0].path), REFERENCE_INPUT_PNG);
+  assert.deepEqual(await readFile(reference), REFERENCE_INPUT_PNG);
+  const ledger = await createBudgetLedger(join(f.home, 'media', 'dsh-media', 'budget')).snapshot();
+  assert.equal(ledger.requests.length, 1);
+  assert.equal(ledger.requests[0].state, 'settled');
 });
