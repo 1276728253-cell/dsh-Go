@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('agreement sounds, alone or in a run, let her go on', () {
-    for (final said in ['嗯', '嗯嗯。', '对对对', '好的，好的', '是的', 'OK', 'ok ok', 'Got it.', '', '…']) {
+    for (final said in ['嗯', '嗯嗯。', '对对对', '好的，好的', '是的', 'OK', 'ok ok', 'Got it.', 'I see', '', '…']) {
       expect(overWords(said), OverWords.backchannel, reason: said);
     }
   });
