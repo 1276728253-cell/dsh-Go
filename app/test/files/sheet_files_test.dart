@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:dsh_app/state/sheet_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -154,6 +155,24 @@ void main() {
       expect(parseXlsx(plain).first.rows.first, ['x', '1']);
     });
 
+    test('custom number precision beyond 20 decimals keeps all cells', () {
+      final grid = parseXlsx(_decimalPrecisionWorkbook('0.000000000000000000000', 1.25)).single;
+      expect(grid.name, 'Values');
+      expect(grid.rows, [
+        ['1.25', '7'],
+      ]);
+      expect(grid.truncated, isFalse);
+    });
+
+    test('custom percent precision beyond 20 decimals keeps all cells', () {
+      final grid = parseXlsx(_decimalPrecisionWorkbook('0.000000000000000000000%', 0.125)).single;
+      expect(grid.name, 'Values');
+      expect(grid.rows, [
+        ['12.5%', '7'],
+      ]);
+      expect(grid.truncated, isFalse);
+    });
+
     test('1904 dates', () {
       final mac = buildXlsx([
         TestSheet('A', [
@@ -258,6 +277,12 @@ void main() {
     });
   });
 
+  test('decimal precision preserves the supported boundary and small nonzero values', () {
+    expect(formatSheetNumber(1.25, '0.00000000000000000000'), '1.25000000000000000000');
+    expect(formatSheetNumber(0.125, '0.00000000000000000000%'), '12.50000000000000000000%');
+    expect(formatSheetNumber(1e-21, '0.000000000000000000000'), '1.000000000e-21');
+  });
+
   test('number formats', () {
     expect(formatSheetNumber(3, null), '3');
     expect(formatSheetNumber(0.1 + 0.2, 'General'), '0.3');
@@ -269,4 +294,29 @@ void main() {
     expect(formatSheetNumber(0.5, '[h]:mm:ss'), '12:00:00');
     expect(formatSheetNumber(42, '"¥"#,##0.00'), '42.00');
   });
+}
+
+Uint8List _decimalPrecisionWorkbook(String format, double value) {
+  final source = ZipDecoder().decodeBytes(
+    buildXlsx([
+      const TestSheet('hidden fixture', [], hidden: true),
+      TestSheet('Values', [
+        [value, 7],
+      ]),
+    ]),
+  );
+  final archive = Archive();
+  for (final file in source) {
+    var xml = utf8.decode(file.content);
+    if (file.name == 'xl/styles.xml') {
+      xml = xml.replaceFirst(
+        '<numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm"/>',
+        '<numFmt numFmtId="164" formatCode="$format"/>',
+      );
+    } else if (file.name == 'xl/worksheets/sheet2.xml') {
+      xml = xml.replaceFirst('<c r="A1">', '<c r="A1" s="3">');
+    }
+    archive.add(ArchiveFile.string(file.name, xml));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
