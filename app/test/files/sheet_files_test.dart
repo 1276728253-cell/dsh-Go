@@ -174,6 +174,62 @@ void main() {
       expect(grid.truncated, isTrue);
     });
 
+    test('an exact cell budget does not truncate complete values or empty trailing cells', () {
+      const rows = [
+        ['a', 'b'],
+        ['c', 'd'],
+      ];
+      for (final emptyTail in [false, true]) {
+        final exact = buildXlsx([
+          // Keep the builder's extra A99 fixture outside the visible sheet.
+          const TestSheet('hidden fixture', [], hidden: true),
+          TestSheet('A', [
+            ...rows,
+            if (emptyTail) [null, '', const Inline('')],
+          ]),
+        ]);
+        final grid = parseXlsx(exact, maxCells: 4).single;
+        expect(grid.rows, rows);
+        expect(grid.truncated, isFalse);
+      }
+    });
+
+    test('a value beyond the cell budget does not widen a retained row', () {
+      final wide = buildXlsx([
+        const TestSheet('hidden fixture', [], hidden: true),
+        const TestSheet('A', [
+          ['a', 'b'],
+          ['c', 'd', 'extra'],
+        ]),
+      ]);
+      final grid = parseXlsx(wide, maxCells: 4).single;
+      expect(grid.rows, [
+        ['a', 'b'],
+        ['c', 'd'],
+      ]);
+      expect(grid.truncated, isTrue);
+    });
+
+    test('an exhausted workbook budget still marks unread visible sheets', () {
+      final multiple = buildXlsx([
+        const TestSheet('hidden fixture', [], hidden: true),
+        const TestSheet('first', [
+          ['a', 'b'],
+          ['c', 'd'],
+        ]),
+        const TestSheet('later', [
+          ['extra'],
+        ]),
+      ]);
+      final grid = parseXlsx(multiple, maxCells: 4).single;
+      expect(grid.name, 'first');
+      expect(grid.rows, [
+        ['a', 'b'],
+        ['c', 'd'],
+      ]);
+      expect(grid.truncated, isTrue);
+    });
+
     test('cell budget includes the sparse rectangular output', () {
       final sparse = buildXlsx([
         const TestSheet(
