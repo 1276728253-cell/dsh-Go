@@ -13,6 +13,7 @@ import json
 import lzma
 import os
 import posixpath
+import re
 import shutil
 import stat
 import struct
@@ -303,8 +304,8 @@ def cmd_patch_dynstr(args):
 def parse_unified_diff(text, created=None):
     """[(relpath, [(old_lines, new_lines)])] for a plain unified diff (a/ b/ prefixes, no fuzz)."""
     files, by_path, cur = [], {}, None
-    lines = text.split("\n")
-    lines = [line + "\n" for line in lines[:-1]] + ([lines[-1]] if lines[-1] else [])
+    # Only LF delimits diff records; other separators belong to the source text.
+    lines = re.findall(r"[^\n]*\n|[^\n]+\Z", text)
     i = 0
     while i < len(lines):
         line = lines[i]
