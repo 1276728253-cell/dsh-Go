@@ -1459,7 +1459,7 @@ class _TurnTracer {
   }
 
   static List<TraceSpan> _ordered(List<TraceSpan> spans) {
-    final sorted = [...spans]
+    final sorted = spans
       ..sort((a, b) {
         final byStart = a.start.compareTo(b.start);
         if (byStart != 0) return byStart;
