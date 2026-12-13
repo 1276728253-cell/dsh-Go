@@ -108,7 +108,7 @@ export function quoteGitPath(path, highBytes = true, spaces = false) {
 export function formatChanges(rows, { numstat = false, nul = false, nameOnly = false, quoteHighBytes = true } = {}) {
   if (nameOnly) return rows.map(row => (nul ? row.path : quoteGitPath(row.path, quoteHighBytes)) + (nul ? '\0' : '\n')).join('');
   if (numstat) return rows.map(row => {
-    const name = row.oldPath ? (nul ? `\0${row.oldPath}\0${row.path}` : `${row.oldPath} => ${row.path}`) : (nul ? row.path : quoteGitPath(row.path, quoteHighBytes));
+    const name = row.oldPath ? (nul ? `\0${row.oldPath}\0${row.path}` : `${quoteGitPath(row.oldPath, quoteHighBytes)} => ${quoteGitPath(row.path, quoteHighBytes)}`) : (nul ? row.path : quoteGitPath(row.path, quoteHighBytes));
     return `${row.added}\t${row.deleted}\t${name}${nul ? '\0' : '\n'}`;
   }).join('');
   return rows.map(row => {
@@ -118,7 +118,7 @@ export function formatChanges(rows, { numstat = false, nul = false, nameOnly = f
     if (!row.before) header += `new file mode ${row.after.mode.toString(8)}\n`;
     else if (!row.after) header += `deleted file mode ${row.before.mode.toString(8)}\n`;
     else if (row.before.mode !== row.after.mode) header += `old mode ${row.before.mode.toString(8)}\nnew mode ${row.after.mode.toString(8)}\n`;
-    if (row.oldPath) header += `rename from ${row.oldPath}\nrename to ${row.path}\n`;
+    if (row.oldPath) header += `rename from ${quoteGitPath(row.oldPath, quoteHighBytes)}\nrename to ${quoteGitPath(row.path, quoteHighBytes)}\n`;
     if (row.added === '-') return header + `Binary files ${oldName} and ${newName} differ\n`;
     if (row.oldBytes.equals(row.newBytes)) return header;
     const patch = createTwoFilesPatch(quoteGitPath(oldName, quoteHighBytes), quoteGitPath(newName, quoteHighBytes), row.oldBytes.toString('utf8'), row.newBytes.toString('utf8'), '', '', { context: 3 });
