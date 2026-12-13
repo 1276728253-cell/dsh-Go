@@ -4,7 +4,9 @@
 // switch and delete by id, the import sends each pick's id and digest, the
 // official connectors install at the Host's own version and switch here, and
 // an account signs in where it belongs (its connector's sheet, its server's
-// page), with the connector's own prompt once it is switched on.
+// page), with the connector's own prompt once it is switched on. Servers in
+// the Host's own settings are written whole through the engine settings,
+// tool loading, timeouts and reconnecting included.
 
 import 'dart:async';
 
@@ -29,6 +31,24 @@ class _Host extends FakePluginCarrier {
   /// Bundles besides the Connectors bundle itself.
   List<Object?> bundles = [];
   List<Object?> accounts = [];
+
+  /// `mcp-manager.servers` as the profile holds it; null for a Host without.
+  Map<String, Object?>? hosted;
+  int settingsRevision = 1;
+
+  Map<String, Object?> managerView() => {
+    'ns': 'mcp-manager',
+    'schema': {
+      'type': 'object',
+      'dict': {
+        'servers': {'type': 'dict', 'inner': {'type': 'any'}},
+      },
+    },
+    'value': {'servers': hosted},
+    'base': {'servers': <String, Object?>{}},
+    'user': {'servers': hosted},
+    'revision': settingsRevision,
+  };
 
   @override
   Future<DshMuxLink> openLink(MuxOptions options) async => streams..host = this;
@@ -158,6 +178,21 @@ void main() {
     host.handlers['connectors/setServerEnabled'] = (_) => null;
     host.handlers['connectors/removeServer'] = (_) => null;
     host.handlers['connectorAccounts/start'] = (_) => 'op-1';
+    host.handlers['settings/describe'] = (_) => {
+      'namespaces': [if (host.hosted != null) host.managerView()],
+    };
+    host.handlers['settings/mutate'] = (args) {
+      final servers = {...?host.hosted};
+      for (final op in (args['ops']! as List).cast<Map<String, Object?>>()) {
+        final path = (op['path']! as List).cast<String>();
+        if (path.length == 2 && op['op'] == 'set') servers[path[1]] = op['value'];
+        if (path.length == 2 && op['op'] == 'unset') servers.remove(path[1]);
+        if (path.length == 3) servers[path[1]] = {...(servers[path[1]]! as Map), path[2]: op['value']};
+      }
+      host.hosted = servers;
+      host.settingsRevision++;
+      return host.managerView();
+    };
   });
   tearDown(() => client.close());
 
@@ -483,6 +518,83 @@ void main() {
     await tester.scrollUntilVisible(find.text('连接账号'), 200);
     await tapShown(tester, find.text('连接账号'));
     expect(host.argsOf('connectorAccounts/start').single, {'key': 'mcp:docs', 'operation': 'connect'});
+    await close(tester);
+  });
+
+  testWidgets("a server in the Host's settings saves whole, with how its tools load", (tester) async {
+    host.hosted = {
+      'hosted': {'transport': 'streamable-http', 'url': 'https://mcp.example.com/v1', 'headers': <String, Object?>{}},
+    };
+    await show(tester);
+    final row = find.byKey(const ValueKey('mcp-host-hosted'));
+    expect(row, findsOneWidget);
+    await tapShown(tester, find.descendant(of: row, matching: find.text('hosted')));
+    await tapShown(tester, find.text('用到时再加载'));
+    final toolCall = find.widgetWithText(TextField, '60');
+    await tester.ensureVisible(toolCall);
+    await tester.enterText(toolCall, '90');
+    final attempts = find.widgetWithText(TextField, '10');
+    await tester.ensureVisible(attempts);
+    await tester.enterText(attempts, '3');
+    await tester.tap(find.byKey(const ValueKey('mcp-host-save')));
+    await pumpFrames(tester);
+    expect(host.argsOf('settings/mutate').single['ops'], [
+      {
+        'op': 'set',
+        'path': ['servers', 'hosted'],
+        'value': {
+          'transport': 'streamable-http',
+          'url': 'https://mcp.example.com/v1',
+          'headers': <String, Object?>{},
+          'enabled': true,
+          'toolLoading': 'on-demand',
+          'toolCallTimeoutMs': 90000,
+          'reconnect': {'enabled': true, 'maxAttempts': 3},
+        },
+      },
+    ]);
+    await close(tester);
+  });
+
+  testWidgets("one is added to the Host's settings, switched, and the Host's refusal shown", (tester) async {
+    host.hosted = {};
+    await show(tester);
+    await tapShown(tester, find.text('添加到主机设置'));
+    await tester.enterText(find.byKey(const ValueKey('mcp-host-name')), 'local-tools');
+    await tester.tap(find.text('本地命令'));
+    await pumpFrames(tester);
+    await tester.enterText(find.byKey(const ValueKey('mcp-host-command')), 'npx');
+    await tester.tap(find.byKey(const ValueKey('mcp-host-save')));
+    await pumpFrames(tester);
+    final added = host.argsOf('settings/mutate').single['ops']! as List;
+    expect((added.single as Map)['path'], ['servers', 'local-tools']);
+    expect((added.single as Map)['value'], {
+      'transport': 'stdio',
+      'enabled': true,
+      'command': 'npx',
+      'args': <Object?>[],
+      'env': <String, Object?>{},
+      'toolLoading': 'eager',
+      'reconnect': {'enabled': true},
+    });
+
+    final row = find.byKey(const ValueKey('mcp-host-local-tools'));
+    await tapShown(tester, find.descendant(of: row, matching: find.byType(Switch)));
+    expect(host.argsOf('settings/mutate').last['ops'], [
+      {
+        'op': 'set',
+        'path': ['servers', 'local-tools', 'enabled'],
+        'value': false,
+      },
+    ]);
+
+    host.handlers['settings/mutate'] = (_) =>
+        throw const DshRemoteException('settings/rejected', r'$.servers.local-tools.command expected a string');
+    await tapShown(tester, find.descendant(of: row, matching: find.text('local-tools')));
+    await tester.tap(find.byKey(const ValueKey('mcp-host-save')));
+    await pumpFrames(tester);
+    expect(find.text('值不合法'), findsOneWidget);
+    expect(find.byKey(const ValueKey('mcp-host-save')), findsOneWidget);
     await close(tester);
   });
 }
