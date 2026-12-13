@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:dsh_app/state/sheet_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -154,6 +155,29 @@ void main() {
       expect(parseXlsx(plain).first.rows.first, ['x', '1']);
     });
 
+    test('an omitted cell style selects the first cellXf', () {
+      final grid = parseXlsx(_defaultStyleWorkbook()).single;
+      expect(grid.name, 'DefaultStyle');
+      expect(grid.rows, [
+        ['25.00%', '25.00%', '0.25'],
+      ]);
+      expect(grid.columns, 3);
+      expect(grid.truncated, isFalse);
+    });
+
+    test('invalid explicit cell styles keep General formatting', () {
+      for (final style in ['', 'bad', '-1', '2']) {
+        final grid = parseXlsx(_defaultStyleWorkbook(style: style)).single;
+        expect(
+          grid.rows,
+          [
+            ['0.25', '25.00%', '0.25'],
+          ],
+          reason: 's="$style"',
+        );
+      }
+    });
+
     test('1904 dates', () {
       final mac = buildXlsx([
         TestSheet('A', [
@@ -269,4 +293,37 @@ void main() {
     expect(formatSheetNumber(0.5, '[h]:mm:ss'), '12:00:00');
     expect(formatSheetNumber(42, '"¥"#,##0.00'), '42.00');
   });
+}
+
+Uint8List _defaultStyleWorkbook({String? style}) {
+  final source = ZipDecoder().decodeBytes(
+    buildXlsx([
+      const TestSheet('hidden fixture', [], hidden: true),
+      const TestSheet('DefaultStyle', [
+        [0.25, 0.25, 0.25],
+      ]),
+    ]),
+  );
+  final archive = Archive();
+  for (final file in source) {
+    var xml = utf8.decode(file.content);
+    if (file.name == 'xl/styles.xml') {
+      xml = xml.replaceFirst(
+        RegExp(r'<cellXfs\b[^>]*>.*?</cellXfs>'),
+        '<cellXfs count="2">'
+        '<xf numFmtId="10" applyNumberFormat="1"/>'
+        '<xf numFmtId="0" applyNumberFormat="1"/>'
+        '</cellXfs>',
+      );
+    } else if (file.name == 'xl/worksheets/sheet2.xml') {
+      if (style != null) {
+        xml = xml.replaceFirst('<c r="A1">', '<c r="A1" s="$style">');
+      }
+      xml = xml
+          .replaceFirst('<c r="B1">', '<c r="B1" s="0">')
+          .replaceFirst('<c r="C1">', '<c r="C1" s="1">');
+    }
+    archive.add(ArchiveFile.string(file.name, xml));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
