@@ -38,6 +38,7 @@ class ScheduleTask {
     this.weekdays = const [],
     this.expression,
     this.lastDeliveredAt,
+    this.lastDeliveryTargetSessionId,
     this.target,
     this.involvedSessionIds = const [],
     this.status,
@@ -88,6 +89,7 @@ class ScheduleTask {
       weekdays: [for (final d in asListOrEmpty(map['weekdays'])) ?asInt(d)],
       expression: asString(map['expression']),
       lastDeliveredAt: DateTime.tryParse(asString(last?['deliveredAt']) ?? ''),
+      lastDeliveryTargetSessionId: asString(last?['targetSessionId']),
     );
   }
 
@@ -127,6 +129,9 @@ class ScheduleTask {
   /// Five-field cron expression in [timeZone].
   final String? expression;
   final DateTime? lastDeliveredAt;
+
+  /// Actual recipient of the latest inbox delivery; absent on legacy receipts.
+  final String? lastDeliveryTargetSessionId;
 
   /// The stored record as returned (for `schedule/update`'s `expected`).
   final Map<String, Object?> record;
@@ -520,10 +525,11 @@ extension FeaturesApi on DshClient {
   }
 
   /// Run through the Host's target semantics on 0.2.2; retain legacy queued prompts.
-  Future<void> runScheduledTask(ScheduleTask task, {String? timeZone}) async {
+  /// Returns the updated task and its last delivery, or null for a legacy prompt.
+  Future<ScheduleTask?> runScheduledTask(ScheduleTask task, {String? timeZone}) async {
     if (!task.usesTargetProtocol) {
       await prompt(task.sessionId!, task.prompt, mode: PromptMode.queue, timeZone: timeZone);
-      return;
+      return null;
     }
     final value = asMapOrEmpty(
       await rpc.call('schedule/run', {
@@ -532,6 +538,7 @@ extension FeaturesApi on DshClient {
     );
     final code = asString(value['code']);
     if (code != null) throw DshRemoteException(code, code);
+    return ScheduleTask.fromJson(value);
   }
 
   // ── jobs ─────────────────────────────────────────────────────────────────
