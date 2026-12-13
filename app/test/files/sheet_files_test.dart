@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:dsh_app/state/sheet_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -253,9 +254,38 @@ void main() {
       expect(grid.truncated, isTrue);
     });
 
+    test('scientific cell formats retain small values and custom overrides', () {
+      final grid = parseXlsx(_scientificWorkbook()).single;
+      expect(grid.name, 'Values');
+      expect(grid.rows, [
+        ['1.23E-04', '0.000123', '0.00'],
+      ]);
+      expect(grid.columns, 3);
+      expect(grid.truncated, isFalse);
+      expect(parseXlsx(_scientificWorkbook(custom: true)).single.rows, [
+        ['0.000123', '0.000123', '0.00'],
+      ]);
+    });
+
     test('not a workbook', () {
       expect(() => parseXlsx(Uint8List.fromList(utf8.encode('hello'))), throwsA(isA<SheetFormatException>()));
     });
+  });
+
+  test('the scientific template formats signs, exponents and rounding', () {
+    for (final (value, expected) in <(double, String)>[
+      (0.000123, '1.23E-04'),
+      (1.23, '1.23E+00'),
+      (12300, '1.23E+04'),
+      (-0.000123, '-1.23E-04'),
+      (0, '0.00E+00'),
+      (9.999, '1.00E+01'),
+      (double.nan, 'NaN'),
+      (double.infinity, 'Infinity'),
+      (double.negativeInfinity, '-Infinity'),
+    ]) {
+      expect(formatSheetNumber(value, '0.00E+00'), expected, reason: '$value');
+    }
   });
 
   test('number formats', () {
@@ -269,4 +299,40 @@ void main() {
     expect(formatSheetNumber(0.5, '[h]:mm:ss'), '12:00:00');
     expect(formatSheetNumber(42, '"¥"#,##0.00'), '42.00');
   });
+}
+
+Uint8List _scientificWorkbook({bool custom = false}) {
+  final source = ZipDecoder().decodeBytes(
+    buildXlsx([
+      const TestSheet('hidden fixture', [], hidden: true),
+      const TestSheet('Values', [
+        [0.000123, 0.000123, 0.000123],
+      ]),
+    ]),
+  );
+  final archive = Archive();
+  for (final file in source) {
+    var xml = utf8.decode(file.content);
+    if (file.name == 'xl/styles.xml') {
+      xml = xml.replaceFirst(
+        RegExp(r'<cellXfs\b[^>]*>.*?</cellXfs>'),
+        '<cellXfs count="3"><xf numFmtId="0"/>'
+        '<xf numFmtId="11" applyNumberFormat="1"/>'
+        '<xf numFmtId="2" applyNumberFormat="1"/>'
+        '</cellXfs>',
+      );
+      if (custom) {
+        xml = xml.replaceFirst(
+          '<numFmts count="1">',
+          '<numFmts count="2"><numFmt numFmtId="11" formatCode="0.000000"/>',
+        );
+      }
+    } else if (file.name == 'xl/worksheets/sheet2.xml') {
+      xml = xml
+          .replaceFirst('<c r="A1">', '<c r="A1" s="1">')
+          .replaceFirst('<c r="C1">', '<c r="C1" s="2">');
+    }
+    archive.add(ArchiveFile.string(file.name, xml));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
