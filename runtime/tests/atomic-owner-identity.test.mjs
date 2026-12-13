@@ -56,12 +56,32 @@ test('a live PID with a different recorded process birth is recovered', linux, a
   await assert.rejects(fs.stat(`${filename}.lock`), { code: 'ENOENT' });
 });
 
-test('a recorded prior boot is recovered while its PID is currently alive', linux, async t => {
+test('a recorded prior boot recovers without an accessible PID identity or signal probe', linux, async t => {
   const filename = await fixture(t), current = await identity();
   const boot = current.boot === '00000000-0000-0000-0000-000000000000'
     ? '11111111-1111-1111-1111-111111111111' : '00000000-0000-0000-0000-000000000000';
   await fs.writeFile(`${filename}.lock`, record({ ...current, boot }));
-  assert.equal(await withFileLock(filename, () => 42, { waitMs: 0 }), 42);
+  const readFile = fs.readFile, kill = process.kill;
+  let statReads = 0, probes = 0;
+  fs.readFile = async (...args) => {
+    if (String(args[0]) === `/proc/${process.pid}/stat`) {
+      statReads++;
+      throw Object.assign(new Error('synthetic procfs denial'), { code: 'EACCES' });
+    }
+    return readFile(...args);
+  };
+  t.mock.method(process, 'kill', (target, signal) => {
+    if (target === process.pid) {
+      probes++;
+      throw Object.assign(new Error('synthetic signal denial'), { code: 'EPERM' });
+    }
+    return kill.call(process, target, signal);
+  });
+  syncBuiltinESMExports();
+  try { assert.equal(await withFileLock(filename, () => 42, { waitMs: 0 }), 42); }
+  finally { fs.readFile = readFile; syncBuiltinESMExports(); }
+  assert.ok(statReads > 0, 'procfs birth reads were denied');
+  assert.equal(probes, 0, 'a changed boot proves retirement without probing the current PID');
   await assert.rejects(fs.stat(`${filename}.lock`), { code: 'ENOENT' });
 });
 
@@ -103,29 +123,46 @@ test('an unreadable process identity does not make an identified live owner stal
   finally { fs.readFile = readFile; syncBuiltinESMExports(); }
 });
 
-test('an expired legacy PID is recovered even when its probe returns EPERM', async t => {
+test('an expired legacy PID recovers without requiring a permission probe', async t => {
   const filename = await fixture(t), lock = `${filename}.lock`, pid = 2147483647;
   await fs.writeFile(lock, `${pid}\n`);
   await age(lock);
   const kill = process.kill;
+  let probes = 0;
   t.mock.method(process, 'kill', (target, signal) => {
-    if (target === pid) throw Object.assign(new Error('synthetic signal denial'), { code: 'EPERM' });
+    if (target === pid) {
+      probes++;
+      throw Object.assign(new Error('synthetic signal denial'), { code: 'EPERM' });
+    }
     return kill.call(process, target, signal);
   });
   assert.equal(await withFileLock(filename, () => 42, { waitMs: 0 }), 42);
+  assert.equal(probes, 0, 'legacy recovery uses age, not a claim that EPERM means dead');
   await assert.rejects(fs.stat(lock), { code: 'ENOENT' });
 });
 
-test('an identified old owner whose PID probe returns EPERM remains protected', linux, async t => {
+test('an identified owner with unreadable birth and an EPERM probe remains protected', linux, async t => {
   const filename = await fixture(t), lock = `${filename}.lock`, current = await identity();
   await fs.writeFile(lock, record(current));
   await age(lock);
-  const kill = process.kill;
+  const kill = process.kill, readFile = fs.readFile;
+  let probes = 0;
+  fs.readFile = async (...args) => {
+    if (String(args[0]) === `/proc/${process.pid}/stat`)
+      throw Object.assign(new Error('synthetic procfs denial'), { code: 'EACCES' });
+    return readFile(...args);
+  };
   t.mock.method(process, 'kill', (target, signal) => {
-    if (target === process.pid) throw Object.assign(new Error('synthetic signal denial'), { code: 'EPERM' });
+    if (target === process.pid) {
+      probes++;
+      throw Object.assign(new Error('synthetic signal denial'), { code: 'EPERM' });
+    }
     return kill.call(process, target, signal);
   });
-  await waits(filename);
+  syncBuiltinESMExports();
+  try { await waits(filename); }
+  finally { fs.readFile = readFile; syncBuiltinESMExports(); }
+  assert.ok(probes > 0, 'the unresolved identity reaches the EPERM boundary');
 });
 
 test('a new owner without procfs identity has no legacy age lease', async t => {
@@ -135,7 +172,7 @@ test('a new owner without procfs identity has no legacy age lease', async t => {
   await waits(filename);
 });
 
-for (const denied of [false, true]) test(`an expired legacy claim recovers with a ${denied ? 'permission-denied' : 'live'} PID`, async t => {
+for (const denied of [false, true]) test(`an expired legacy claim recovers ${denied ? 'without requiring a permission probe' : 'with a live PID'}`, async t => {
   const filename = await fixture(t), lock = `${filename}.lock`, deadPid = 2147483647;
   assert.throws(() => process.kill(deadPid, 0), { code: 'ESRCH' });
   const dead = `${deadPid}\n`;
@@ -143,13 +180,18 @@ for (const denied of [false, true]) test(`an expired legacy claim recovers with 
   const claim = `${lock}.takeover-${createHash('sha256').update(dead).digest('hex').slice(0, 16)}`;
   await fs.writeFile(claim, `${process.pid}\n`);
   await age(claim);
+  let probes = 0;
   if (denied) {
     const kill = process.kill;
     t.mock.method(process, 'kill', (target, signal) => {
-      if (target === process.pid) throw Object.assign(new Error('synthetic signal denial'), { code: 'EPERM' });
+      if (target === process.pid) {
+        probes++;
+        throw Object.assign(new Error('synthetic signal denial'), { code: 'EPERM' });
+      }
       return kill.call(process, target, signal);
     });
   }
   assert.equal(await withFileLock(filename, () => 42, { waitMs: 0 }), 42);
+  assert.equal(probes, 0);
   assert.deepEqual(await fs.readdir(resolve(filename, '..')), []);
 });
