@@ -72,12 +72,7 @@ void main() {
     expect(change.actionable, isTrue);
     expect(plan.defaultSelection, isNot(contains(_id)));
 
-    final result = await applyImport(
-      plan,
-      {_id},
-      fs: receiver,
-      now: () => DateTime.utc(2026, 10, 24, 15, 30, 12),
-    );
+    final result = await applyImport(plan, {_id}, fs: receiver, now: () => DateTime.utc(2026, 10, 24, 15, 30, 12));
 
     expect(result.statuses[_id]!.state, ImportStepState.done);
     expect(receiver.file('$_root/$_resource').readAsStringSync(), _newResource);
