@@ -28,6 +28,12 @@ def rewrite(inputs):
     change(index, '}catch{return{error:L("",`bash: ${t}: No such file or directory\n`,1)}}}}var Ip=', '}catch(ohosError){return{error:L("",`bash: ${t}: ${' + denial('ohosError') + '?"EACCES: Permission denied":"No such file or directory"}\n`,1)}}}}var Ip=')
     change(index, 'catch{return h(L("",`bash: ${v}: No such file or directory\n`,1),y)}}else if(g.operator==="<>")', 'catch(ohosError){return h(L("",`bash: ${v}: ${' + denial('ohosError') + '?"EACCES: Permission denied":"No such file or directory"}\n`,1),y)}}else if(g.operator==="<>")')
     change(cat, '$(T),h+=`cat: ${y}: No such file or directory\n`,d=1', '$(T),h+=`cat: ${y}: ${' + denial('T') + '?"EACCES: Permission denied":"No such file or directory"}\n`,d=1')
+    # Repeated dashes share the same finite input; reading an ordinary file
+    # must neither consume nor reset that input.
+    change(cat, 'v="";for(let y of g)',
+           'v="",ohosStdinRead=!1;for(let y of g)')
+    change(cat, 'y==="-"?t.stdin:await k(t.fs,t.fs.resolvePath(t.cwd,y))',
+           'y==="-"?(ohosStdinRead?"":(ohosStdinRead=!0,t.stdin)):await k(t.fs,t.fs.resolvePath(t.cwd,y))')
     # Force skips absent operands, but must report a refused mutation.
     # Native grants keep errno codes; ReadWriteFs uses errno message prefixes.
     rm = 'chunks/chunk-N6W6FM4N.js'
