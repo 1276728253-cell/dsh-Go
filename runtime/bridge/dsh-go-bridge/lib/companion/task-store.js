@@ -118,8 +118,12 @@ export class CompanionTaskStore {
       ? Buffer.from(JSON.stringify({hostStoreId: this.hostStoreId, after: page.at(-1)})).toString('base64url') : null};
   }
   runnable() {
-    return [...this.table.entries()].filter(([, r]) => r.originalCreate !== null &&
-      (!terminal.has(r.state) || r.steps.some(step => !settled(step)))).map(([id]) => id);
+    const ids = [];
+    for (const [id, r] of this.table.entries()) {
+      if (r.originalCreate !== null &&
+          (!terminal.has(r.state) || r.steps.some(step => !settled(step)))) ids.push(id);
+    }
+    return ids;
   }
   folder(id) {
     const record = this.folders.get(id);
