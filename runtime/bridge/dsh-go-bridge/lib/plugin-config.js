@@ -304,7 +304,7 @@ export function createPluginConfig(ctx,{readBody,send}){
    if(FAULTS.has(error))throw error;
    if(String(error?.message).includes('overridden by a home patch or command-line overlay'))throw fault(409,'overridden');
    if(!changed){
-    if(error?.code==='ENOSPC'||error?.code==='EFBIG')throw fault(503,'host-unavailable');
+    if(['ENOSPC','EFBIG','EACCES','EROFS'].includes(error?.code))throw fault(503,'host-unavailable');
     throw fault(409,'conflict');
    }
    let restoredBytes;
