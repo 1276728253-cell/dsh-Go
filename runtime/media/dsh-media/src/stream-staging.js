@@ -86,7 +86,7 @@ export function createStreamStager({ allowLoopback = false, lookup = dnsLookup }
     try {
       dirIdentity = await lstat(directory, { bigint: true });
       if (!dirIdentity.isDirectory() || dirIdentity.isSymbolicLink() || await realpath(directory) !== directory) fail('permission');
-      directoryHandle = await open(directory, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0));
+      directoryHandle = await storageOperation(open(directory, constants.O_RDONLY | (constants.O_DIRECTORY ?? 0)));
       if (!same(await directoryHandle.stat({ bigint: true }), dirIdentity)) fail('permission');
       // Probe/sync even an existing directory. Existence is not a durability receipt.
       await storageOperation(directoryHandle.sync());

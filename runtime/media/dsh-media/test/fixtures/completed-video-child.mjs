@@ -25,6 +25,23 @@ const home = join(root, 'host-home');
 const hostStateDir = join(home, 'media', 'dsh-media');
 const originalOpen = fs.open, originalRename = fs.rename;
 let indexWriteFailures = 0, stageRenameFailures = 0;
+let stageDirectory, stageModeBefore, stageModeDenied, stageModeRestored;
+const directoryOpenFailures = [];
+if (scenario === 'stage-directory-open-failure') {
+  assert.equal(process.platform, 'linux');
+  assert.notEqual(process.getuid?.(), 0, 'root bypasses the directory DAC probe');
+  // Observe the real open failure; do not inject an errno or replace the downloader.
+  fs.open = async function (path, ...args) {
+    try { return await originalOpen.call(this, path, ...args); }
+    catch (error) {
+      if (String(path) === stageDirectory) directoryOpenFailures.push({
+        code: error.code, syscall: error.syscall, flags: args[0],
+      });
+      throw error;
+    }
+  };
+  syncBuiltinESMExports();
+}
 if (scenario === 'index-storage-failure') {
   fs.open = async function (path, ...args) {
     const handle = await originalOpen.call(this, path, ...args);
@@ -99,13 +116,28 @@ const stageDownload = async (url, options) => {
     foreignPath = join(options.directory, 'unowned-control.txt');
     await writeFile(foreignPath, 'preserve this unrelated file');
   }
-  try {return await download(origin + '/original.mp4', {
-    ...options, ...(scenario === 'local-download-timeout' ? {timeoutMs: 20} : {}),
-  });}
+  try {
+    if (scenario === 'stage-directory-open-failure') {
+      // Only the actual empty pending directory created by prepareImageStore.
+      stageDirectory = options.directory;
+      stageModeBefore = (await fs.stat(stageDirectory)).mode & 0o777;
+      assert.equal(stageModeBefore, 0o700);
+      await fs.chmod(stageDirectory, 0o300);
+      stageModeDenied = (await fs.stat(stageDirectory)).mode & 0o777;
+    }
+    return await download(origin + '/original.mp4', {
+      ...options, ...(scenario === 'local-download-timeout' ? {timeoutMs: 20} : {}),
+    });
+  }
   catch (error) {
     stageError = {code: error.code, message: error.message};
     stageSignalAborted = options.signal.aborted;
     throw error;
+  } finally {
+    if (stageDirectory) {
+      await fs.chmod(stageDirectory, 0o700);
+      stageModeRestored = (await fs.stat(stageDirectory)).mode & 0o777;
+    }
   }
 };
 
@@ -189,7 +221,26 @@ try {
     assert.deepEqual(names, []); assert.deepEqual(indexNames, []);
   }
   if (result.meta.status === 'done') assert.equal(filesMatch, true);
+  if (scenario === 'stage-directory-open-failure') {
+    assert.equal(stageModeDenied, 0o300);
+    assert.equal(stageModeRestored, 0o700);
+    assert.deepEqual(directoryOpenFailures.map(error => [error.code, error.syscall]), [['EACCES', 'open']]);
+    assert.equal(downloadRequests, 0);
+    assert.equal(stageSignalAborted, false);
+    assert.equal(providerWires.filter(wire => wire.method === 'GET' && wire.observedState === 'succeeded').length, 1);
+    assert.equal(outcome.status, 'failed');
+    assert.equal(result.meta.status, 'failed');
+    assert.deepEqual(result.meta.items, []);
+    assert.equal(saved.state, 'submitted');
+    const publicResult = JSON.stringify({outcome, result});
+    assert.equal(publicResult.includes('EACCES'), false);
+    assert.equal(publicResult.includes(stageDirectory), false);
+  }
   record = {scenario, pid: process.pid, uid: process.getuid?.(),
+    ...(scenario === 'stage-directory-open-failure' ? {
+      directoryOpenFailures, stageModeBefore, stageModeDenied, stageModeRestored,
+      filesystemFault: 'real non-root Linux DAC; no errno injection',
+    } : {}),
     payloadBytes: payload.length, xfszSignals, providerWires, downloadRequests, indexWriteFailures, stageRenameFailures,
     progress, stageError, stageSignalAborted, wholeDeadlineAborted: wholeDeadline.signal.aborted,
     wholeDeadlineReason: wholeDeadline.signal.reason?.name, outcome, result,

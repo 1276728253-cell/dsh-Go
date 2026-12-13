@@ -14,6 +14,7 @@ const limited = [
 for (const [scenario, fileLimit, expected] of [
   ['normal', null, 'done'],
   ['local-storage-failure', 8192, 'storage'],
+  ['stage-directory-open-failure', null, 'storage'],
   ['index-storage-failure', null, 'storage'],
   ['stage-rename-storage-failure', null, 'storage'],
   ['query-outage', null, 'remote_may_continue'],
@@ -25,7 +26,9 @@ for (const [scenario, fileLimit, expected] of [
   ['cleanup-priority', 8192, 'cleanup_failed'],
 ]) {
   test(`completed video: ${scenario} preserves the public failure contract`, {
-    skip: process.platform !== 'linux' ? 'requires Linux filesystem and RLIMIT_FSIZE' : false,
+    skip: process.platform !== 'linux' ? 'requires Linux filesystem and RLIMIT_FSIZE'
+      : scenario === 'stage-directory-open-failure' && process.getuid?.() === 0
+        ? 'requires non-root Linux DAC; root bypasses directory read permissions' : false,
   }, () => {
     const args = [child, scenario, expected];
     const run = fileLimit === null
@@ -39,6 +42,17 @@ for (const [scenario, fileLimit, expected] of [
     assert.equal(value.privateRootRemoved, true);
     assert.equal(value.ledger.state, expected === 'done' || scenario === 'index-storage-failure' ? 'settled' : 'submitted');
     assert.equal(value.providerWires.filter(wire => wire.method === 'POST').length, 1);
+    if (scenario === 'stage-directory-open-failure') {
+      assert.equal(value.downloadRequests, 0);
+      assert.equal(value.stageSignalAborted, false);
+      assert.deepEqual(value.directoryOpenFailures.map(error => [error.code, error.syscall]), [['EACCES', 'open']]);
+      assert.equal(value.providerWires.filter(wire => wire.method === 'GET' && wire.observedState === 'succeeded').length, 1);
+      assert.equal(value.outcome.status, 'failed');
+      assert.equal(value.result.meta.status, 'failed');
+      assert.deepEqual(value.result.meta.items, []);
+      assert.deepEqual(value.generatedNames, []);
+      assert.deepEqual(value.indexNames, []);
+    }
     if (scenario === 'index-storage-failure') {
       assert.equal(value.indexWriteFailures, 1);
       assert.equal(value.downloadRequests, 1);
