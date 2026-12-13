@@ -225,7 +225,9 @@ void main() {
   test('Android share mapping keeps named snapshot inputs readable after early completion', () async {
     const shareChannel = MethodChannel('dev.fluttercommunity.plus/share');
     final shared = <({String path, String mime})>[];
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(shareChannel, (call) async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(shareChannel, (
+      call,
+    ) async {
       expect(call.method, 'share');
       final args = (call.arguments as Map).cast<String, Object?>();
       final paths = (args['paths'] as List).cast<String>();
@@ -320,12 +322,7 @@ void main() {
     await android.share(_session, _image(1, snapshot: false));
     await android.share(
       _session,
-      const Artifact(
-        path: '/workspace/report.pdf',
-        origin: ArtifactOrigin.linked,
-        turn: 1,
-        snapshotImage: true,
-      ),
+      const Artifact(path: '/workspace/report.pdf', origin: ArtifactOrigin.linked, turn: 1, snapshotImage: true),
     );
     expect(calls.map((call) => call.path), [source.path, source.path]);
 

@@ -355,22 +355,18 @@ class ArtifactFiles {
   }
 
   /// The system share sheet with the file.
-  Future<void> share(String sessionId, Artifact artifact, {void Function(double?)? onProgress}) => _fileAction(
-    sessionId,
-    artifact,
-    (file) async {
-      if (_operatingSystem == 'android' && artifact.snapshotImage && artifact.kind == ArtifactKind.image) {
-        file = await _namedSnapshotShare(file, artifact.name);
-      }
-      await _share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: artifact.mimeType, name: artifact.name)],
-          fileNameOverrides: [artifact.name],
-        ),
-      );
-    },
-    onProgress: onProgress,
-  );
+  Future<void> share(String sessionId, Artifact artifact, {void Function(double?)? onProgress}) =>
+      _fileAction(sessionId, artifact, (file) async {
+        if (_operatingSystem == 'android' && artifact.snapshotImage && artifact.kind == ArtifactKind.image) {
+          file = await _namedSnapshotShare(file, artifact.name);
+        }
+        await _share(
+          ShareParams(
+            files: [XFile(file.path, mimeType: artifact.mimeType, name: artifact.name)],
+            fileNameOverrides: [artifact.name],
+          ),
+        );
+      }, onProgress: onProgress);
 
   /// Copies the file into the phone's public Downloads; returns where.
   Future<String> saveToDownloads(String sessionId, Artifact artifact, {void Function(double?)? onProgress}) =>
