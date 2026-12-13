@@ -2,6 +2,7 @@
 # Reuse the located manifest within one resolution; upstream can mix two file generations; test: client-modules-manifest-read.test.mjs.
 # Read each cached chunk URL path once during rebuild; upstream rereads it per row; test: client-modules-combo-rebuild.test.mjs.
 # Stop scanning rows for combo URLs with no package-local path; test: client-modules-combo-rebuild.test.mjs.
+# Reuse the first matching row within one composition; upstream scans the table for every cached chunk; test: client-modules-chunk-rebuild.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-client-modules/lib/index.js
 @@ -631,6 +631,11 @@
@@ -29,14 +30,23 @@
 +	return comboScript(parts, sourceMapUrl);
  }
  /** Compose one indexed map from source-map files read only for this request. */
-@@ -1125,5 +1130,5 @@
+@@ -1098,5 +1103,7 @@
+ 			});
+ 		}
+-		for (const [resourceUrl, response] of this.responses) if (this.chunkRequest(new URL(resourceUrl, "http://x")) !== void 0) responses.set(resourceUrl, response);
++		// Only this composition reuses the first matching row for sibling chunk paths.
++		const chunkRecords = new Map();
++		for (const [resourceUrl, response] of this.responses) if (this.chunkRequest(new URL(resourceUrl, "http://x"), chunkRecords) !== void 0) responses.set(resourceUrl, response);
+ 		this.previousBatchResponses = this.batchResponses;
+ 		this.batchResponses = batchResponses;
+@@ -1125,5 +1132,5 @@
  		if (located === void 0) return null;
  		const { packageName, path: pkgPath } = located;
 -		const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
 +		const pkg = located.manifest ?? JSON.parse(readFileSync(pkgPath, "utf8"));
  		const dsh = pkg.dsh;
  		const decl = parseDshClient(packageName, dsh !== null && typeof dsh === "object" ? dsh.client : void 0);
-@@ -1190,11 +1195,13 @@
+@@ -1190,11 +1197,13 @@
  			const candidate = join(dir, "package.json");
  			if (existsSync(candidate)) {
 -				let name;
@@ -53,21 +63,31 @@
 +					manifest
  				};
  			}
-@@ -1353,10 +1360,12 @@
+@@ -1353,10 +1362,15 @@
  	}
  	/** Match an exact current-revision package-local chunk URL without reading its file. */
 -	chunkRequest(requestUrl) {
 -		const resourceUrl = `${requestUrl.pathname}${requestUrl.search}`;
-+	chunkRequest({ pathname, search }) {
-+		const resourceUrl = `${pathname}${search}`;
-+		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
-+		if (!path) return;
- 		for (const record of this.table.values()) {
+-		for (const record of this.table.values()) {
 -			const prefix = `/plugins/${record.entry.id}/`;
 -			if (!requestUrl.pathname.startsWith(prefix)) continue;
 -			const requested = requestUrl.pathname.slice(prefix.length);
++	chunkRequest({ pathname, search }, recordsByDirectory) {
++		const resourceUrl = `${pathname}${search}`;
++		const path = pathname.startsWith(`${PLUGIN_ROUTE}/`) ? pathname.slice(PLUGIN_ROUTE.length + 1) : "";
++		if (!path) return;
++		const directory = recordsByDirectory === void 0 ? void 0 : path.slice(0, path.lastIndexOf("/") + 1);
++		const cached = recordsByDirectory?.get(directory);
++		for (const record of cached ?? this.table.values()) {
 +			const id = `${record.entry.id}`;
 +			if (!path.startsWith(id) || path[id.length] !== "/") continue;
++			if (cached === void 0) recordsByDirectory?.set(directory, [record]);
 +			const requested = path.slice(id.length + 1);
  			const sourceMap = requested.endsWith(".map");
  			const fileName = sourceMap ? requested.slice(0, -4) : requested;
+@@ -1370,4 +1384,5 @@
+ 			};
+ 		}
++		if (cached === void 0) recordsByDirectory?.set(directory, []);
+ 	}
+ 	/** Build a package-local chunk response only when its URL is requested. */

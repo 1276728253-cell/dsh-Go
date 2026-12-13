@@ -479,7 +479,7 @@
     "dsh-client-modules.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-client-modules/lib/index.js": {
-          "after": "0d46764e9fe25c2c62b1629d3ed8c91351158c41ae4d146143d572723fa5222e",
+          "after": "4d7286135bcc7f601a78818a6a8578a8a5d44a6a5cfed1cfffc4fb631862901c",
           "before": "2ba26a5b01c6b47296669d504e92c4eb287956d54e7697e017e2a2eb8fadfd62"
         }
       }
