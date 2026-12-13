@@ -925,6 +925,9 @@ class FakeRemoteHost {
   /// Called for each non-`$events` stream a client opens.
   void Function(FakeHostStream stream)? onOpen;
 
+  /// Holds a stream's open reply after the Host has registered it.
+  Future<void> Function(FakeHostStream stream)? beforeStreamOpenResponse;
+
   /// Waterfalls replayed to every new `$events` stream.
   final List<Map<String, Object?>> pendingWaterfalls = [];
 
@@ -1258,6 +1261,8 @@ class FakeRemoteHost {
           (params['payload']! as Map).cast<String, Object?>(),
         );
         connection.streams[streamId] = stream;
+        final beforeStreamResponse = beforeStreamOpenResponse;
+        if (beforeStreamResponse != null) await beforeStreamResponse(stream);
         respond({'opened': true, 'streamId': streamId});
         if (endpoint == r'$events') {
           eventStreams[connection.connectionId] = stream;
