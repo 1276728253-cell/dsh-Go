@@ -143,6 +143,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
   /// What [_rev] stands for: a new subscription from that revision gets no data back (`sync`).
   Object? _data;
   int _reads = 0;
+  int _dataChanges = 0;
 
   /// Changes whenever a view read starts or this subscription is replaced.
   /// An invoke may use it to reject effects belonging to an older surface.
@@ -217,16 +218,21 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
     final client = ref.read(nativeBridgeProvider);
     if (client == null) return;
     final read = ++_reads;
+    final dataChanges = _dataChanges;
     try {
       final view = await client.view(key.package, key.id, scope: key.scope, caps: ref.read(nativeCapsProvider));
       if (!ref.mounted || read != _reads) return;
       _diagnostics.view(key.package, view.bytes);
       _diagnostics.report(key.package, '', [for (final i in view.issues) NativeIssue.fromBridge(i)]);
-      _rev = view.rev;
-      _data = view.data;
-      _set(NativeSurfaceState(view: view.view, data: view.data, title: view.title, loading: false));
+      // Keep data accepted while this GET was pending, but still apply its
+      // view and title. Live data has a separate order from view reads.
+      if (dataChanges == _dataChanges) {
+        _rev = view.rev;
+        _data = view.data;
+      }
+      _set(NativeSurfaceState(view: view.view, data: _data, title: view.title, loading: false));
       final stream = ref.read(nativeStreamProvider);
-      if ((view.live || key.live) && stream != null && _sub == null) _follow(stream, data: view.data);
+      if ((view.live || key.live) && stream != null && _sub == null) _follow(stream, data: _data);
     } on DshException catch (e) {
       if (!ref.mounted || read != _reads) return;
       final code = e is DshRemoteException && e.code.startsWith('dsh-go/') && !e.code.startsWith('dsh-go/http-')
@@ -258,6 +264,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
     if (!ref.mounted) return;
     switch (event) {
       case DshGoData(:final data, :final rev):
+        _dataChanges++;
         _rev = rev;
         _data = data;
         _set(
@@ -278,6 +285,7 @@ class NativeSurfaceController extends Notifier<NativeSurfaceState> {
   /// A `patch` effect: merged in now (the bridge merges it into the source
   /// too, so the next snapshot agrees).
   void patch(Object? data) {
+    _dataChanges++;
     _data = mergePatch(state.data, data);
     _set(state.copyWith(data: _data, loading: false));
   }
