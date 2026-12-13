@@ -48,7 +48,7 @@ const _actions = {
   '歪头': 'tilt',
   'tilt': 'tilt',
   '抬头': 'lookUp',
-  'lookUp': 'lookUp',
+  'lookup': 'lookUp',
   '低头': 'duck',
   'duck': 'duck',
   '挥手': 'wave',
