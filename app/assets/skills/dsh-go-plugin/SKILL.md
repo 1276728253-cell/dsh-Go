@@ -113,6 +113,7 @@ App 另有全局上限：输入框上方胶囊合计 8 个、加号面板工具�
 
 不认识的图标会画成默认图标，不报错。不要用锁、钥匙、盾牌这类图标表达安全/私密：App 不保证这些语义，容易误导。
 - `minApp`：可选，最低 App 版本（如 `"1.0.16"`）。App 版本低于它时原生部分不显示，并提示用户更新 App。
+- `assets`：可选，包内已有的图片目录，例如 `"assets": "assets"`。把图片放在包内 `assets/icons/a.png`，视图用 `src: "asset:icons/a.png"` 引用；`asset:` 后的路径相对于这个目录。
 - `capabilities`：可选能力清单。`files` 表示要用系统选择器选文件/图片（见下文「选择文件与图片」）；旧 App、旧桥不协商时普通面板仍能打开。
 
 ## 处理（`ctx.dshGo`）
@@ -161,8 +162,12 @@ export function apply(ctx) {
 | `{ link: 'https://…' }` | 用户确认后浏览器打开，只收 https |
 | `{ open: 'panel:stats' }` / `{ open: '页面 id' }` | 打开本插件面板或 App 页面 |
 | `{ command: 'compact' }` | 在当前对话执行斜杠命令 |
-| `{ refresh: true }` / `{ patch: {…} }` | 面板重取视图 / 合并数据 |
+| `{ refresh: true }` / `{ patch: { today: 0 } }` | 重取来源面板的视图 / 合并数据；需要本次调用带有默认面板来源 |
+| `{ type: 'refresh', id: 'stats' }` / `{ refresh: 'stats' }` | 重取本插件声明的 `stats` 面板视图 |
+| `{ type: 'patch', id: 'stats', data: { today: 0 } }` | 合并数据到本插件声明的 `stats` 面板 |
 | 多个键写在一个对象里 | 按顺序都执行，例如 `{ copy: md, toast: '已复制' }` |
+
+面板 `actions` 有默认面板来源，胶囊 / 菜单的 `on(id)` 没有，需显式指定目标。简写只展开顶层效果键：`{ patch: X }` 把整个 `X` 当作数据，不会把里面的 `id` 当面板目标；指定目标时用上表的完整 `type` 写法。
 
 **慢活（调模型、联网）用延后效果**：先回 `pending`，App 显示等待；结果 ≤ 60 秒到，只能是 `insert` `copy` `toast` `patch`；每插件同时最多 2 个；`signal` 在取消 / 超时 / 断开时触发，收到就停。
 
@@ -204,7 +209,7 @@ ctx.dshGo.on('translate', (scope) => ({
 | `actions` | `items: [{ label, action, icon?, style?: primary\|plain }]`（≤ 4，至多一个 primary） |
 | `options` | `id` `options: [{ label, value? }]` `multi?` `selected?` |
 | `confirm` | `id` `confirmLabel?` `cancelLabel?` |
-| `image` | `src`：`/dsh-go/v1/…` 同源路径或 ≤ 64 KiB 的 `data:image/…`；`alt?` `aspect?` |
+| `image` | `src`：`asset:icons/a.png`（清单 `assets` 目录内的 png / jpg / jpeg / webp / gif）或 `data:image/png;base64,…`（也支持 jpeg / jpg / webp / gif；完整字符串 ≤ 65536 字符）；`alt?` `aspect?` |
 
 `action` 写动作 id 字符串，或 `{ "id": "open", "args": { … } }`（args ≤ 1 KiB）。上限：面板 32 KiB / 120 个组件 / 8 层；工具卡 8 KiB / 40 个 / 6 层，第 0 期不能点。
 
