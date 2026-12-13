@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
@@ -27,13 +27,30 @@ async function publish(root, name) {
   await fs.writeFile(join(root, name + '.md'), `---\nname: ${name}\ndescription: Local fixture\n---\nOrdinary fixture body.\n`);
 }
 
+// TMPDIR can be inside a checkout; the missing-marker fixture must not inherit it.
+async function fixtureDirectory() {
+  let base = await fs.realpath(tmpdir());
+  for (let ancestor = base; ; ancestor = dirname(ancestor)) {
+    const parent = dirname(ancestor);
+    try {
+      await fs.stat(join(ancestor, '.git'));
+      assert.notEqual(parent, ancestor, 'The filesystem root must not be a Git checkout.');
+      base = parent;
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error;
+    }
+    if (parent === ancestor) break;
+  }
+  return fs.realpath(await fs.mkdtemp(join(base, 'dsh-skill-root-discovery-')));
+}
+
 async function fixture(t, gitMarker) {
   if (!prefix) {
     t.skip('Set DSH_TEST_PREFIX or DSH_PREFIX to a prepared runtime prefix.');
     return undefined;
   }
   const { Context, LocalFileSystem, SkillRegistry, filesystem } = await runtime();
-  const directory = await fs.realpath(await fs.mkdtemp(join(tmpdir(), 'dsh-skill-root-discovery-')));
+  const directory = await fixtureDirectory();
   const repo = join(directory, 'repo'), cwd = join(repo, 'nested');
   const custom = join(directory, 'custom'), dshHome = join(directory, 'home');
   await fs.mkdir(cwd, { recursive: true });
