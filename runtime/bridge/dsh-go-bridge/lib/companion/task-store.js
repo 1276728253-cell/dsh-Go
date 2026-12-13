@@ -636,7 +636,7 @@ export class CompanionTaskStore {
     }, true);
   }
   async artifact(id, artifactId, signal) {
-    const record = this.read(id), artifact = record.artifacts.find(value => value.artifactId === artifactId);
+    const record = this.stored(id), artifact = clone(record.artifacts.find(value => value.artifactId === artifactId));
     if (!artifact) throw taskError(404, 'artifact-not-found', 'Artifact is not recorded for this task');
     if (artifact.mediaType === XLSX_TYPE)
       throw taskError(400, 'invalid-request', 'Use the original task workbook content route');
