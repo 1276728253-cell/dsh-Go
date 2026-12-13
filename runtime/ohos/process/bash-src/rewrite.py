@@ -627,6 +627,20 @@ function ohosCompareLargeDecimal(left, right, negative) {
            'g+=d.length,p!==null&&e.executionScope?.consumeInput(d.length,i),B&&')
     change(head_tail, 'o.append(I(`==> ${c} <==\n`))',
            'o.append(I(`==> ${p===null?"standard input":c} <==\n`))')
+    # Keep byte origins separate from line origins. A byte '+' remains active
+    # for later byte counts, while ordinary byte requests ignore line origins.
+    change(head_tail, 'let i=10,r=null,u=!1,n=!1,l=!1,f=[];',
+           'let i=10,r=null,u=!1,n=!1,l=!1,ohosFromByte=!1,f=[];')
+    change(head_tail, 'else if(t==="-c"&&o+1<e.length)r=parseInt(e[++o],10);',
+           'else if(t==="-c"&&o+1<e.length){let a=e[++o];s==="tail"&&a.startsWith("+")&&(ohosFromByte=!0),r=parseInt(a,10)}')
+    change(head_tail, 'else if(t.startsWith("-c"))r=parseInt(t.slice(2),10);',
+           'else if(t.startsWith("-c")){let a=t.slice(2);s==="tail"&&a.startsWith("+")&&(ohosFromByte=!0),r=parseInt(a,10)}')
+    change(head_tail, 'else if(t.startsWith("--bytes="))r=parseInt(t.slice(8),10);',
+           'else if(t.startsWith("--bytes=")){let a=t.slice(8);s==="tail"&&a.startsWith("+")&&(ohosFromByte=!0),r=parseInt(a,10)}')
+    change(head_tail, 'files:f,fromLine:l',
+           'files:f,fromLine:r!==null?ohosFromByte:l')
+    change(head_tail, 'if(i!==null)return i===0?"":e.slice(-i);',
+           'if(i!==null)return r?e.slice(Math.max(0,i-1)):i===0?"":e.slice(-i);')
     # Case folding is for matching; default output keeps the source join field.
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
