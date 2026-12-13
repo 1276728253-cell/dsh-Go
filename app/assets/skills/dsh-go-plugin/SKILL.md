@@ -109,6 +109,7 @@ App 另有全局上限：输入框上方胶囊合计 8 个、加号面板工具�
 
 不认识的图标会画成默认图标，不报错。不要用锁、钥匙、盾牌这类图标表达安全/私密：App 不保证这些语义，容易误导。
 - `minApp`：可选，最低 App 版本（如 `"1.0.16"`）。App 版本低于它时原生部分不显示，并提示用户更新 App。
+- `assets`：可选，包内已有的图片目录，如 `"assets"`；该目录内的 `icons/a.png` 在视图中写成 `asset:icons/a.png`。
 - `capabilities`：可选能力清单。`files` 表示要用系统选择器选文件/图片（见下文「选择文件与图片」）；旧 App、旧桥不协商时普通面板仍能打开。
 
 ## 处理（`ctx.dshGo`）
@@ -157,8 +158,10 @@ export function apply(ctx) {
 | `{ link: 'https://…' }` | 用户确认后浏览器打开，只收 https |
 | `{ open: 'panel:stats' }` / `{ open: '页面 id' }` | 打开本插件面板或 App 页面 |
 | `{ command: 'compact' }` | 在当前对话执行斜杠命令 |
-| `{ refresh: true }` / `{ patch: {…} }` | 面板重取视图 / 合并数据 |
+| `{ refresh: true }` / `{ patch: {…} }` | 重取来源面板视图 / 合并其数据；没有来源面板时须显式指定目标（见下文） |
 | 多个键写在一个对象里 | 按顺序都执行，例如 `{ copy: md, toast: '已复制' }` |
+
+`panel(...).actions` 的点按带有来源面板，可以使用上面的省略目标写法。其他入口请显式指定本插件声明的面板：`{ type: 'refresh', id: 'stats' }` 或 `{ type: 'patch', id: 'stats', data: { today: 0 } }`；刷新也支持 `{ refresh: 'stats' }`。简写只展开顶层效果键：`{ patch: X }` 把整个 `X` 当作数据，不从中提取目标 `id`，也不保留简写对象旁边的 `id` 字段。
 
 **慢活（调模型、联网）用延后效果**：先回 `pending`，App 显示等待；结果 ≤ 60 秒到，只能是 `insert` `copy` `toast` `patch`；每插件同时最多 2 个；`signal` 在取消 / 超时 / 断开时触发，收到就停。
 
@@ -200,7 +203,9 @@ ctx.dshGo.on('translate', (scope) => ({
 | `actions` | `items: [{ label, action, icon?, style?: primary\|plain }]`（≤ 4，至多一个 primary） |
 | `options` | `id` `options: [{ label, value? }]` `multi?` `selected?` |
 | `confirm` | `id` `confirmLabel?` `cancelLabel?` |
-| `image` | `src`：`/dsh-go/v1/…` 同源路径或 ≤ 64 KiB 的 `data:image/…`；`alt?` `aspect?` |
+| `image` | `src`：`asset:<assets 目录内的相对路径>`（png、jpg、jpeg、webp、gif），或完整字符串 ≤ 64 KiB 的 `data:image/…;base64,…`；`alt?` `aspect?` |
+
+图片不要写 HTTP(S) URL 或 `/dsh-go/v1/…` 路径；检查器对此给出非致命提示，App 用占位代替该图片。整棵视图仍须满足其他校验与预算。
 
 `action` 写动作 id 字符串，或 `{ "id": "open", "args": { … } }`（args ≤ 1 KiB）。上限：面板 32 KiB / 120 个组件 / 8 层；工具卡 8 KiB / 40 个 / 6 层，第 0 期不能点。
 
