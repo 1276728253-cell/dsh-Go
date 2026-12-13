@@ -462,6 +462,9 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(codec, 'let e="";for(let o=0;o<t.length;o++)e+=String.fromCharCode(t[o]);return e',
            'return ohosBuffer.from(t).toString("latin1")')
 
+    # Honor a leading plus in tail long line counts without changing conversion.
+    change('chunks/chunk-CGI6V2HW.js', 'else if(t.startsWith("--lines="))i=parseInt(t.slice(8),10);', 'else if(t.startsWith("--lines=")){s==="tail"&&t[8]==="+"&&(l=!0);i=parseInt(t.slice(8),10)}')
+
     notice = ('/* Modified for dsh-go OHOS: permission diagnostics, typed output and statement delivery.\n'
               ' * Derived from just-bash 3.6.0; Apache-2.0. See LICENSE and PROVENANCE.json. */\n')
     return {name: (notice + text).encode('utf-8') for name, text in texts.items()}
