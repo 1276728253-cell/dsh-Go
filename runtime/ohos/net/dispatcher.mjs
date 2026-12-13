@@ -260,6 +260,7 @@ export function createHttpDispatcher({
           });
           try {
             handler.onResponseStarted?.();
+            if (done) return;
             armBodyTimer();
             if (handler.onHeaders(incoming.statusCode, incoming.rawHeaders, resume, incoming.statusMessage) === false) {
               clearTimeout(bodyTimer);
