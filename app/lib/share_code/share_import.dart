@@ -229,8 +229,7 @@ List<_SettingChange> _settingChanges(String ns, Map<String, Object?> values, Set
   }
 
   final always =
-      ns.startsWith('llm-') ||
-      const {'agent-default-model', 'permission', 'bash-sandbox', 'pwsh-sandbox'}.contains(ns);
+      ns.startsWith('llm-') || const {'agent-default-model', 'permission', 'bash-sandbox', 'pwsh-sandbox'}.contains(ns);
   for (final MapEntry(:key, :value) in values.entries) {
     visit([key], view?.value[key], value, view?.schema.fields?[key]?.effective, always);
   }

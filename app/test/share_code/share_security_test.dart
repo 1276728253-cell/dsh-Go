@@ -56,11 +56,7 @@ void main() {
   test('default model changes require a choice while ordinary settings keep their defaults', () async {
     const ns = 'agent-default-model';
     final engine = FakeEngine()
-      ..addSettings(
-        ns,
-        base: {'provider': 'provider-a', 'model': 'model-a'},
-        user: {'rememberLastSelection': false},
-      )
+      ..addSettings(ns, base: {'provider': 'provider-a', 'model': 'model-a'}, user: {'rememberLastSelection': false})
       ..addSettings('subagent', base: {'maxDepth': 1});
     final plan = await planImport(
       const ProfileShare(
