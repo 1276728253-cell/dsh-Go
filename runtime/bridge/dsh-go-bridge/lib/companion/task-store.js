@@ -84,7 +84,7 @@ export class CompanionTaskStore {
     if (this.stopping || typeof this.runner?.foreground !== 'function')
       throw taskError(503, 'unavailable', 'Notes foreground execution is unavailable');
     signal.throwIfAborted();
-    const record = this.read(id); this.current(record, body.taskRev, false);
+    const record = this.stored(id); this.current(record, body.taskRev, false);
     if (record.kind !== TASK_KIND || record.agreement.afterExit !== 'pause' ||
         record.hostExecutionId !== body.hostExecutionId || record.origin.sourceSessionId !== body.sourceSessionId ||
         terminal.has(record.state) || record.agreement.deadlineAtMs !== null && this.now() >= record.agreement.deadlineAtMs)
