@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show KeepAliveLink;
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../feel/feel.dart';
@@ -33,27 +34,44 @@ String mcpAccountKey(String server) => 'mcp:$server';
 String _text(Object? json) => LocalizedText.fromJson(json)?.resolve(AppLocale.isEnglish ? 'en' : 'zh') ?? '';
 
 /// Operations this App started, by account key. Each one's sign-in page opens
-/// once, whichever page started it.
+/// once, whichever page started it, and the watch outlives that page until
+/// the operation ends.
 final connectorAccountOpsProvider = NotifierProvider.autoDispose<ConnectorAccountOps, Map<String, String>>(
   ConnectorAccountOps.new,
 );
 
 class ConnectorAccountOps extends Notifier<Map<String, String>> {
   final _opened = <String>{};
+  final _seen = <String>{};
+  KeepAliveLink? _hold;
 
   @override
   Map<String, String> build() {
-    ref.listen(connectorAccountsProvider, (_, next) => _handOff(next.value ?? const []));
+    ref.listen(connectorAccountsProvider, (_, next) => _handOff(next.value));
+    ref.onDispose(() => _hold = null);
     return const {};
   }
 
-  void _handOff(List<ConnectorAccount> accounts) {
-    for (final account in accounts) {
-      final url = account.authorizationUrl;
-      final id = account.operationId;
-      if (url == null || id == null || state[account.key] != id || !_opened.add(id)) continue;
-      final uri = Uri.tryParse(url);
-      if (uri != null) unawaited(launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false));
+  void _handOff(List<ConnectorAccount>? accounts) {
+    if (accounts == null) return;
+    final running = {...state};
+    for (final MapEntry(:key, value: id) in state.entries) {
+      final account = accounts.where((a) => a.key == key).firstOrNull;
+      if (account != null && account.operationId == id) {
+        _seen.add(id);
+        final uri = Uri.tryParse(account.authorizationUrl ?? '');
+        if (uri != null && uri.hasScheme && _opened.add(id)) {
+          unawaited(launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false));
+        }
+      } else if (account == null || account.resultId == id || _seen.contains(id)) {
+        // Ended: reported done, or no longer reported after it was.
+        running.remove(key);
+      }
+    }
+    if (running.length != state.length) state = running;
+    if (running.isEmpty) {
+      _hold?.close();
+      _hold = null;
     }
   }
 
@@ -61,14 +79,24 @@ class ConnectorAccountOps extends Notifier<Map<String, String>> {
   Future<bool> start(ConnectorAccount account, String operation, {ScaffoldMessengerState? messenger}) async {
     final client = ref.read(activeConnectionProvider).value?.client;
     if (client == null) return false;
+    // Watching until the operation ends, whatever page closes meanwhile.
+    _hold ??= ref.keepAlive();
     try {
       final id = await client.startConnectorAccountOperation(account.key, operation);
-      if (ref.mounted) state = {...state, account.key: id};
+      if (ref.mounted) {
+        state = {...state, account.key: id};
+        // Its sign-in page may already be in the last snapshot.
+        _handOff(ref.read(connectorAccountsProvider).value);
+      }
       return true;
     } on DshRemoteException catch (e) {
       messenger?.showBriefNotice(e.message.isEmpty ? appL10n.connectorsFailed : e.message);
     } catch (_) {
       messenger?.showBriefNotice(appL10n.connectorsFailed);
+    }
+    if (ref.mounted && state.isEmpty) {
+      _hold?.close();
+      _hold = null;
     }
     return false;
   }
@@ -185,7 +213,8 @@ class ConnectorAccountTile extends ConsumerWidget {
           ],
         ),
       );
-      if (ok != true) return;
+      // The tile may be gone (its plugin switched off elsewhere).
+      if (ok != true || !context.mounted) return;
     }
     Feel.tick();
     await ops.start(account, operation, messenger: messenger);

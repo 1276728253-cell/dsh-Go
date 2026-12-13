@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:dsh_app/ui/plugins/connectors_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
@@ -436,9 +437,30 @@ void main() {
     await tapShown(tester, find.descendant(of: dingtalk, matching: find.text('安装')));
     await pumpFrames(tester, 6);
     expect(find.text('连接你的账号'), findsOneWidget);
+    final launched = <Object?>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/url_launcher'),
+      (call) async {
+        launched.add((call.arguments as Map)['url']);
+        return true;
+      },
+    );
     await tester.tap(find.text('去连接'));
     await pumpFrames(tester);
     expect(host.argsOf('connectorAccounts/start').single, {'key': 'dingtalk', 'operation': 'connect'});
+    // The sign-in page comes after the prompt is gone, with no account on
+    // screen: it still opens, once.
+    host.accounts = [
+      {
+        ..._account('dingtalk', package: '@deepseek-ai/dsh-dingtalk', title: '钉钉账号'),
+        'operation': {'id': 'op-1', 'authorizationUrl': 'https://auth.example.com/dingtalk'},
+      },
+    ];
+    host.streams.pushAccounts();
+    await pumpFrames(tester);
+    host.streams.pushAccounts();
+    await pumpFrames(tester);
+    expect(launched, ['https://auth.example.com/dingtalk']);
     await close(tester);
   });
 
