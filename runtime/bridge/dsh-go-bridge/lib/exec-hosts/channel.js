@@ -44,6 +44,10 @@ function hostsOf(raw) {
       if (value[key] != null && (typeof value[key] !== 'string' || !value[key] || /[\0\r\n]/.test(value[key]))) throw new Error('invalid host key');
       host[key] = value[key] ?? null;
     }
+    if (Object.hasOwn(value, 'statusRevision')) {
+      if (!Number.isSafeInteger(value.statusRevision) || value.statusRevision < 0) throw new Error('invalid status revision');
+      host.statusRevision = value.statusRevision;
+    }
     hosts.set(host.id, Object.freeze(host));
   }
   return hosts;
@@ -69,11 +73,13 @@ export class AppExecHostBroker extends EventEmitter {
   }
 
   status(hostId, phase, error) {
-    if (!this.#hosts.has(hostId) || this.#disposed) return;
+    const host = this.#hosts.get(hostId);
+    if (!host || this.#disposed) return;
     const state = { phase };
     if (error) state.error = { code: error.code ?? 'EXEC_HOST_SSH_CHANNEL_CLOSED', message: messages[error.code] ?? 'The execution environment could not be prepared.' };
     this.#states.set(hostId, state);
-    this.#send({ type: 'status', hostId, ...state });
+    this.#send({ type: 'status', hostId, ...state,
+      ...(host.statusRevision === undefined ? {} : { statusRevision: host.statusRevision }) });
   }
 
   attach(socket) {
@@ -113,7 +119,8 @@ export class AppExecHostBroker extends EventEmitter {
         if (!host || identity(host) !== request.identity) this.#cancel(request, execHostError('EXEC_HOST_SSH_HOST_REMOVED'));
       }
       for (const [id, host] of this.#hosts) {
-        if (!hosts.has(id) || identity(hosts.get(id)) !== identity(host)) this.#states.delete(id);
+        const next = hosts.get(id);
+        if (!next || identity(next) !== identity(host) || next.statusRevision !== host.statusRevision) this.#states.delete(id);
       }
       this.#hosts = hosts;
       this.emit('hosts', this.hosts);
@@ -154,7 +161,9 @@ export class AppExecHostBroker extends EventEmitter {
       this.#finish(request, request.cancelled, { exitCode: message.code, signal: message.signal });
     } else if (message.type === 'error') {
       const code = Object.hasOwn(messages, message.code) ? message.code : 'EXEC_HOST_SSH_CHANNEL_CLOSED';
-      if (!request.cancelled) this.status(request.hostId, 'error', execHostError(code));
+      if (!request.cancelled && this.#hosts.get(request.hostId)?.statusRevision === request.statusRevision) {
+        this.status(request.hostId, 'error', execHostError(code));
+      }
       this.#finish(request, request.cancelled ?? execHostError(code));
     } else throw new Error('invalid channel message');
   }
@@ -167,6 +176,7 @@ export class AppExecHostBroker extends EventEmitter {
     const id = randomUUID();
     const request = {
       id, hostId, identity: identity(host), open: pending(), completion: pending(),
+      statusRevision: host.statusRevision,
       opened: false, cancelled: undefined, sequences: { stdin: 0, stdout: 0, stderr: 0 },
       writing: { stdout: false, stderr: false },
     };

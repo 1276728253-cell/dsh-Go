@@ -35,7 +35,10 @@ class ExecHostBridgeController extends Notifier<Map<String, ExecHostBridgeStatus
         if (alive && owner.mounted) state = value;
       },
     );
-    void updateHosts(HostsState hosts) => bridge.updateHosts(hosts.loaded && hosts.readError == null ? hosts.ssh : null);
+    void updateHosts(HostsState hosts) => bridge.updateHosts(
+      hosts.loaded && hosts.readError == null ? hosts.ssh : null,
+      credentialRevisions: hosts.credentialRevisions,
+    );
     void follow(AppLifecycleState? lifecycle) {
       switch (lifecycle) {
         case AppLifecycleState.resumed:

@@ -40,9 +40,12 @@ class ExecHostBridge {
   final Duration openTimeout;
 
   Map<String, SshHostConfig>? _hosts;
+  Map<String, int> _credentialRevisions = const {};
   final _owners = <String, _SshOwner>{};
   final _jobs = <String, _ExecJob>{};
   final _statuses = <String, ExecHostBridgeStatus>{};
+  final _statusRevisions = <String, int>{};
+  int _nextStatusRevision = 0;
   WebSocket? _socket;
   StreamSubscription<dynamic>? _messages;
   Timer? _retry;
@@ -57,15 +60,32 @@ class ExecHostBridge {
   bool get _wanted => !_closed && _foreground && _hosts != null;
 
   /// null means the saved list could not be read, rather than an empty list.
-  void updateHosts(List<SshHostConfig>? hosts) {
+  void updateHosts(List<SshHostConfig>? hosts, {Map<String, int> credentialRevisions = const {}}) {
+    final previous = _hosts;
+    final previousCredentialRevisions = _credentialRevisions;
     _hosts = hosts == null ? null : {for (final host in hosts) host.id: host};
+    _credentialRevisions = credentialRevisions;
+    _statusRevisions.removeWhere((id, _) => !(_hosts?.containsKey(id) ?? false));
+    for (final host in _hosts?.values ?? const <SshHostConfig>[]) {
+      final old = previous?[host.id];
+      if (old == null || _connectionKey(host) != _connectionKey(old) ||
+          (previousCredentialRevisions[host.id] ?? 0) != (_credentialRevisions[host.id] ?? 0)) {
+        _statusRevisions[host.id] = ++_nextStatusRevision;
+      }
+    }
     for (final owner in _owners.values.toList()) {
       final next = _hosts?[owner.config.id];
-      if (next == null || _connectionKey(next) != _connectionKey(owner.config)) {
+      if (next == null || _connectionKey(next) != _connectionKey(owner.config) ||
+          (_credentialRevisions[next.id] ?? 0) != owner.credentialRevision) {
         _retire(owner, next == null ? _hostRemoved : _channelClosed);
       }
     }
-    _statuses.removeWhere((id, _) => !(_hosts?.containsKey(id) ?? false));
+    _statuses.removeWhere((id, _) {
+      final next = _hosts?[id];
+      final old = previous?[id];
+      return next == null || old == null || _connectionKey(next) != _connectionKey(old) ||
+          (previousCredentialRevisions[id] ?? 0) != (_credentialRevisions[id] ?? 0);
+    });
     _publishStatus();
     if (!_wanted) {
       unawaited(_disconnect(retry: false));
@@ -153,6 +173,7 @@ class ExecHostBridge {
           'user': h.user,
           'hostKeyType': h.hostKeyType,
           'hostKeyFingerprint': h.hostKeyFingerprint,
+          'statusRevision': _statusRevisions[h.id]!,
         },
     ],
   });
@@ -301,7 +322,7 @@ class ExecHostBridge {
   }
 
   _SshOwner _newOwner(SshHostConfig host) {
-    final owner = _SshOwner(host);
+    final owner = _SshOwner(host, _credentialRevisions[host.id] ?? 0);
     _owners[host.id] = owner;
     owner.ready = _authenticate(owner);
     return owner;
@@ -371,6 +392,8 @@ class ExecHostBridge {
   void _status(Map<String, dynamic> message) {
     final id = message['hostId'];
     if (id is! String || !(_hosts?.containsKey(id) ?? false)) return;
+    if (message.containsKey('statusRevision') &&
+        (message['statusRevision'] is! int || message['statusRevision'] != _statusRevisions[id])) return;
     final phase = switch (message['phase']) {
       'connecting' => ExecHostBridgePhase.connecting,
       'preparing' => ExecHostBridgePhase.preparing,
@@ -440,8 +463,9 @@ Object _connectionKey(SshHostConfig host) => (
 );
 
 class _SshOwner {
-  _SshOwner(this.config);
+  _SshOwner(this.config, this.credentialRevision);
   final SshHostConfig config;
+  final int credentialRevision;
   late final Future<SshTransport> ready;
   SshTransport? transport;
   final cancelled = Completer<void>();

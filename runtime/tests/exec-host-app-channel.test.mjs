@@ -42,6 +42,59 @@ test('app roster exposes only metadata and rejects duplicate ids', t => {
   assert.deepEqual(broker.hosts, []);
 });
 
+test('status revisions are retained, echoed, and clear only superseded state', t => {
+  const { broker, app } = fixture(t);
+  broker.status(host.id, 'connecting');
+  assert.equal(Object.hasOwn(app.sent.at(-1), 'statusRevision'), false);
+  const current = { ...host, statusRevision: 0 };
+  app.receive({ v: 1, type: 'hosts', hosts: [current] });
+  assert.equal(broker.snapshot().hosts[0].phase, undefined);
+  assert.deepEqual(broker.hosts, [current]);
+  broker.status(host.id, 'ready');
+  assert.equal(app.sent.at(-1).statusRevision, 0);
+  app.receive({ v: 1, type: 'hosts', hosts: [{ ...current, name: 'Renamed' }] });
+  assert.equal(broker.snapshot().hosts[0].phase, 'ready');
+  app.receive({ v: 1, type: 'hosts', hosts: [{ ...current, statusRevision: Number.MAX_SAFE_INTEGER }] });
+  assert.equal(broker.snapshot().hosts[0].phase, undefined);
+  broker.status(host.id, 'preparing');
+  assert.equal(app.sent.at(-1).statusRevision, Number.MAX_SAFE_INTEGER);
+});
+
+test('status revisions reject non-integer, negative, and unsafe metadata', t => {
+  for (const statusRevision of [-1, 0.5, Number.MAX_SAFE_INTEGER + 1, '1', null]) {
+    const { broker, app } = fixture(t);
+    app.receive({ v: 1, type: 'hosts', hosts: [{ ...host, statusRevision }] });
+    assert.equal(app.code, 1002);
+    assert.deepEqual(broker.hosts, []);
+  }
+});
+
+test('status revision changes do not gate an unchanged byte channel', async t => {
+  const { broker, app } = fixture(t), { id, channel } = await open(broker, app);
+  app.receive({ v: 1, type: 'hosts', hosts: [{ ...host, statusRevision: 1 }] });
+  assert.equal(app.sent.some(message => message.type === 'cancel'), false);
+  app.receive({ type: 'exit', id, code: 0, signal: null });
+  assert.deepEqual(await channel.done, { exitCode: 0, signal: null });
+});
+
+test('status revisions keep a late request error with its original host', async t => {
+  const { broker, app } = fixture(t);
+  app.receive({ v: 1, type: 'hosts', hosts: [{ ...host, statusRevision: 1 }] });
+  const { id, channel } = await open(broker, app);
+  app.receive({ v: 1, type: 'hosts', hosts: [{ ...host, statusRevision: 2 }] });
+  broker.status(host.id, 'ready');
+  assert.equal(app.sent.some(message => message.type === 'cancel'), false);
+  app.receive({ type: 'error', id, code: 'EXEC_HOST_SSH_AUTH_FAILED' });
+  await assert.rejects(channel.done, { code: 'EXEC_HOST_SSH_AUTH_FAILED' });
+  assert.equal(broker.snapshot().hosts[0].phase, 'ready');
+  assert.equal(app.sent.at(-1).phase, 'ready');
+  const next = await open(broker, app);
+  app.receive({ type: 'error', id: next.id, code: 'EXEC_HOST_SSH_AUTH_FAILED' });
+  await assert.rejects(next.channel.done, { code: 'EXEC_HOST_SSH_AUTH_FAILED' });
+  assert.equal(broker.snapshot().hosts[0].phase, 'error');
+  assert.equal(app.sent.at(-1).statusRevision, 2);
+});
+
 test('byte channels preserve stdout stderr stdin and wait for each input acknowledgement', async t => {
   const { broker, app } = fixture(t), { id, channel } = await open(broker, app);
   const out = [], err = [];
