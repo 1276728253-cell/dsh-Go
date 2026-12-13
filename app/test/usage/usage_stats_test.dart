@@ -599,12 +599,7 @@ void main() {
       RuntimePhase.error,
       [1, 0, 1, 0, 0],
     ),
-    (
-      'ordinary startup cancellation counts once as cancelled',
-      null,
-      RuntimePhase.installed,
-      [1, 0, 0, 1, 0],
-    ),
+    ('ordinary startup cancellation counts once as cancelled', null, RuntimePhase.installed, [1, 0, 0, 1, 0]),
   ]) {
     test(name, () async {
       now = DateTime.utc(2026, 10, 28, 9);
@@ -624,10 +619,7 @@ void main() {
           operatingSystemProvider.overrideWithValue('android'),
           localRuntimeProvider.overrideWith(() {
             return runtime = _MutableRuntime(
-              const LocalRuntimeState(
-                loaded: true,
-                status: RuntimeStatus(phase: RuntimePhase.installed),
-              ),
+              const LocalRuntimeState(loaded: true, status: RuntimeStatus(phase: RuntimePhase.installed)),
             );
           }),
         ],
@@ -646,18 +638,10 @@ void main() {
 
       now = DateTime.utc(2026, 10, 29, 9);
       await c.comeBack();
-      final report = http.requests.singleWhere(
-        (body) => body['v'] == 4 && body['day'] == '2026-10-28',
-      );
+      final report = http.requests.singleWhere((body) => body['v'] == 4 && body['day'] == '2026-10-28');
       final extra = report['extra']! as Map<String, Object?>;
-      expect(
-        extra.keys.where((key) => key.startsWith('runtime_')),
-        ['runtime_proot'],
-      );
-      expect(
-        (extra['runtime_proot']! as List).take(5).toList(),
-        expected,
-      );
+      expect(extra.keys.where((key) => key.startsWith('runtime_')), ['runtime_proot']);
+      expect((extra['runtime_proot']! as List).take(5).toList(), expected);
     });
   }
 
