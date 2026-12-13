@@ -39,10 +39,7 @@ void main() {
     expect(result, isNull);
     expect(client.closes, isEmpty);
     await tester.pump(const Duration(seconds: 1));
-    expect(
-      result,
-      isA<GistException>().having((error) => error.message, 'message', appL10n.pluginsGitHubTimeout),
-    );
+    expect(result, isA<GistException>().having((error) => error.message, 'message', appL10n.pluginsGitHubTimeout));
     expect(client.closes, [true]);
     await pending;
   });
@@ -86,19 +83,18 @@ void main() {
     final client = _Client(response);
     addTearDown(response.dispose);
     Object? result;
-    final pending = HttpShareNet(client: () => client).fetchGist('aa5a315d61ae9438b18d').then<void>(
-      (value) {
-        result = value;
-      },
-      onError: (Object error) {
-        result = error;
-      },
-    );
+    final pending = HttpShareNet(client: () => client)
+        .fetchGist('aa5a315d61ae9438b18d')
+        .then<void>(
+          (value) {
+            result = value;
+          },
+          onError: (Object error) {
+            result = error;
+          },
+        );
     await tester.pump();
-    expect(
-      result,
-      isA<GistException>().having((error) => error.message, 'message', appL10n.pluginsGistNotFound),
-    );
+    expect(result, isA<GistException>().having((error) => error.message, 'message', appL10n.pluginsGistNotFound));
     expect(client.method, 'GET');
     expect(client.url, Uri.parse('https://api.github.com/gists/aa5a315d61ae9438b18d'));
     expect(response.listens, 0);
