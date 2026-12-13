@@ -37,7 +37,7 @@ class TestSheet {
 
   final String name;
 
-  /// Cell values: String, num, bool, DateTime, [Pct], [Inline], [InlineRuns], [Formula],
+  /// Cell values: String, num, bool, DateTime, Duration, [Pct], [Inline], [InlineRuns], [Formula],
   /// null (no cell).
   final List<List<Object?>> rows;
   final bool hidden;
@@ -83,6 +83,9 @@ Uint8List buildXlsx(List<TestSheet> sheets, {bool date1904 = false, bool stored 
         final serial = DateTime.utc(d.year, d.month, d.day, d.hour, d.minute).difference(epoch).inMinutes / 1440;
         final style = d.hour == 0 && d.minute == 0 ? 1 : 3;
         return '<c r="$ref" s="$style"><v>$serial</v></c>';
+      case Duration d:
+        final serial = d.inMilliseconds / Duration.millisecondsPerDay;
+        return '<c r="$ref" s="4"><v>$serial</v></c>';
       case Pct p:
         return '<c r="$ref" s="2"><v>${p.value}</v></c>';
       case Inline i:
@@ -148,8 +151,9 @@ Uint8List buildXlsx(List<TestSheet> sheets, {bool date1904 = false, bool stored 
       '<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
       '<numFmts count="1"><numFmt numFmtId="164" formatCode="yyyy-mm-dd hh:mm"/></numFmts>'
       '<cellStyleXfs count="1"><xf numFmtId="0"/></cellStyleXfs>'
-      '<cellXfs count="4"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/>'
-      '<xf numFmtId="10" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1"/></cellXfs>'
+      '<cellXfs count="5"><xf numFmtId="0"/><xf numFmtId="14" applyNumberFormat="1"/>'
+      '<xf numFmtId="10" applyNumberFormat="1"/><xf numFmtId="164" applyNumberFormat="1"/>'
+      '<xf numFmtId="46" applyNumberFormat="1"/></cellXfs>'
       '</styleSheet>';
   for (final (i, xml) in sheetXml.indexed) {
     files['xl/worksheets/sheet${i + 1}.xml'] = xml;
