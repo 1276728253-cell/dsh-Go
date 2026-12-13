@@ -408,3 +408,70 @@ test('Node option terminator preserves hyphen-prefixed script filenames', { time
   report.phase='complete';report.status='ASSERTIONS_PASSED';
  }catch(error){primaryFailure=error;report.status='FAILED';report.failure={phase:report.phase,...errorInfo(error)};throw error;}
 });
+
+for (const example of [
+  {
+    "name": "eval reads predefined fs and path",
+    "args": [
+      "-e",
+      "console.log(JSON.stringify({name:path.basename('dir/entry.txt'),text:fs.readFileSync('entry.txt','utf8'),same:fs===require('node:fs')}));"
+    ],
+    "expected": "{\"name\":\"entry.txt\",\"text\":\"fixture-value\\n\",\"same\":true}\n"
+  },
+  {
+    "name": "print reads predefined fs and path",
+    "args": [
+      "-p",
+      "fs.readFileSync(path.join('.', 'entry.txt'),'utf8').trim()"
+    ],
+    "expected": "fixture-value\n"
+  },
+  {
+    "name": "ESM eval retains predefined modules",
+    "args": [
+      "-e",
+      "import assert from 'node:assert/strict';assert.equal(path.basename('dir/entry.txt'),'entry.txt');console.log(fs.readFileSync('entry.txt','utf8').trim());"
+    ],
+    "expected": "fixture-value\n"
+  },
+  {
+    "name": "explicit require remains available",
+    "args": [
+      "-e",
+      "const fs=require('node:fs'),path=require('node:path');console.log(fs.readFileSync(path.join('.', 'entry.txt'),'utf8').trim());"
+    ],
+    "expected": "fixture-value\n"
+  },
+  {
+    "name": "caller can assign a predefined name",
+    "args": [
+      "-e",
+      "path={basename:()=> 'assigned'};console.log(path.basename('ignored'));"
+    ],
+    "expected": "assigned\n"
+  },
+  {
+    "name": "stdin source keeps ordinary globals",
+    "args": [
+      "-"
+    ],
+    "stdin": "console.log(typeof path+':'+typeof fs);",
+    "expected": "undefined:undefined\n"
+  }
+]) {
+  test('Node inline predefined modules: ' + example.name, { timeout: 10000 }, async t => {
+    const f = await fixture(t);
+    const contents = 'fixture-value\n';
+    await writeFile(join(f.work, 'entry.txt'), contents);
+    t.diagnostic(JSON.stringify({ kind: 'inline-predefined-modules', fixture: f.base }));
+    const result = await f.run(['node', ...example.args], {
+      stdio: { stdin: example.stdin === undefined ? 'ignore' : { data: example.stdin }, stdout: 'pipe', stderr: 'pipe' },
+    });
+    assert.equal(f.runtime.live.size, 0);
+    assert.equal(f.runtime.prepared.size, 0);
+    assert.equal(await readFile(join(f.work, 'entry.txt'), 'utf8'), contents);
+    assert.deepEqual({ exitCode: result.exitCode, signal: result.signal,
+      stdout: result.stdout.toString('utf8'), stderr: result.stderr.toString('utf8') },
+    { exitCode: 0, signal: null, stdout: example.expected, stderr: '' });
+  });
+}
