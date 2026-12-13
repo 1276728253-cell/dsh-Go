@@ -519,6 +519,7 @@ class SpeakerOut implements SpeechOut {
   final _chunker = SpeechChunker(first: 8, target: 60, max: 200);
   final _events = StreamController<SpeechOutEvent>.broadcast();
   late final StreamSubscription<CompanionVoiceEvent> _sub;
+  StreamSubscription<void>? _stopSub;
   final _open = <String>{};
   final _lineText = <String, String>{};
   final _saidLines = <String>[];
@@ -543,6 +544,7 @@ class SpeakerOut implements SpeechOut {
   @override
   void add(String text) {
     if (_finished || _ended) return;
+    _stopSub ??= _speaker.stops.listen((_) => _stopped());
     _chunker.add(text);
     _say(_chunker.take());
   }
@@ -633,6 +635,11 @@ class SpeakerOut implements SpeechOut {
   void stop() {
     if (_ended) return;
     if (_open.isNotEmpty) _speaker.stop();
+    _stopped();
+  }
+
+  void _stopped() {
+    if (_ended) return;
     _open.clear();
     _held.clear();
     onPlaying?.call(false);
@@ -649,6 +656,7 @@ class SpeakerOut implements SpeechOut {
       unawaited(_events.close());
     }
     unawaited(_sub.cancel());
+    unawaited(_stopSub?.cancel());
   }
 }
 
