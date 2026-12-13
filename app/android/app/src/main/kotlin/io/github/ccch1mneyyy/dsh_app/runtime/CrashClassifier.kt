@@ -99,9 +99,10 @@ object CrashClassifier {
     )
     // The fixed guest env command could not execute its shell before DSH started.
     private const val ENV_SHELL_EXEC_FAILED = "/usr/bin/env: '/bin/sh': No such file or directory"
-    // This exact early assertion comes from the pinned PRoot, not an Android kill.
-    private const val PROOT_ASSERT_FAILED =
-        "./tracee/event.c:704: int handle_tracee_event(Tracee *, int): assertion \"IS_IN_SYSENTER(tracee)\" failed"
+    // PRoot source line numbers change; keep the rest of the early assertion exact.
+    private val PROOT_ASSERT_FAILED = Regex(
+        "^\\./tracee/event\\.c:[0-9]+: int handle_tracee_event\\(Tracee \\*, int\\): assertion \"IS_IN_SYSENTER\\(tracee\\)\" failed$",
+    )
     private val DIRECT_FAILED = listOf(
         Regex("^\\[dsh-app-direct] launch failed: .+"),
         Regex("^/.*/opt/node/bin/node: (?:error while loading shared libraries: .+|.+: version [`'].+['`] not found.*)$"),
@@ -166,7 +167,7 @@ object CrashClassifier {
         val early = exitCode != 0 && (readyAt == null || now - readyAt <= EARLY_WINDOW_MS)
         val fatal = tail.firstOrNull(::isFatal) ?: tail.firstOrNull { HEAP_OOM.matches(it) }?.takeIf { early }
         val launch = if (readyAt == null && exitCode != 0) tail.firstOrNull {
-            EXEC_FAILED.matches(it) || (!directEngine && (PROOT_EXEC_FAILED.matches(it) || it == PROOT_ASSERT_FAILED ||
+            EXEC_FAILED.matches(it) || (!directEngine && (PROOT_EXEC_FAILED.matches(it) || PROOT_ASSERT_FAILED.matches(it) ||
                 (exitCode == 127 && it == ENV_SHELL_EXEC_FAILED))) ||
                 (directEngine && DIRECT_FAILED.any { pattern -> pattern.matches(it) })
         } ?: (if (directEngine && exitCode == SIGSYS_EXIT) SECCOMP_KILLED else null) else null
