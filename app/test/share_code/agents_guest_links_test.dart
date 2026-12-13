@@ -103,12 +103,7 @@ void main() {
     expect(backups(), isEmpty);
     expect(Link(fs.file(_slot).path).targetSync(), 'tawcroot:link:1');
 
-    final result = await applyImport(
-      changes,
-      {'agents-md'},
-      fs: fs,
-      now: () => DateTime.utc(2026, 12, 12, 9),
-    );
+    final result = await applyImport(changes, {'agents-md'}, fs: fs, now: () => DateTime.utc(2026, 12, 12, 9));
     expect(result.statuses['agents-md']!.state, ImportStepState.done);
     expect(fs.file(_slot).readAsStringSync(), _incoming);
     expect(backups().single.readAsBytesSync(), bytes['1']);
