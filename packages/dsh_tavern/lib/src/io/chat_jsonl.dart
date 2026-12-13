@@ -655,12 +655,15 @@ final class _ExportTree {
     }
     own.remove('speakerCharacterId');
     final state = _state(node);
+    final rawSwipe = _rawSwipe(node);
     own.addAll({
       'version': 1,
       'nodeId': node.message.nodeId,
       'selectedChildId': node.selectedChildId,
       'message': _messageFields(node),
       'text': node.message.text,
+      // Null preserves an equal baseline without copying the entire message.
+      'rawSwipe': rawSwipe == node.message.text ? null : rawSwipe,
       'role': node.message.role.name,
       'speakerCharacterId': ?node.message.speakerCharacterId,
       'hidden': node.message.hidden,
@@ -931,9 +934,14 @@ final class _Variant {
         }
       }
     }
+    // Old files lack a baseline for distinguishing edits from pristine macros.
+    final usePortableText =
+        own['version'] == 1 &&
+        own['text'] is String &&
+        (!own.containsKey('rawSwipe') || rawSwipe == (own['rawSwipe'] ?? own['text']));
     text = isSelected
         ? _text(raw['mes'])
-        : own['version'] == 1 && own['text'] is String
+        : usePortableText
         ? own['text'] as String
         : rawSwipe;
     original['mes'] = text;
@@ -1321,6 +1329,7 @@ Map<String, Object?> _checkedEnvelope(Object? value, StChatDocument document, in
     'selectedChildId',
     'speakerCharacterId',
     'text',
+    'rawSwipe',
     'at',
     'sourceFileName',
     'runtimeContext',
@@ -1419,6 +1428,7 @@ Map<String, Object?> _extraIdentity(Map<String, Object?> extra) {
     'selectedChildId',
     'message',
     'text',
+    'rawSwipe',
     'role',
     'hidden',
     'usage',
