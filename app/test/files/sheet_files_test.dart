@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:dsh_app/state/sheet_files.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -154,6 +155,21 @@ void main() {
       expect(parseXlsx(plain).first.rows.first, ['x', '1']);
     });
 
+    test('early date serials use the workbook date system', () {
+      final windows = parseXlsx(_earlyDatesWorkbook()).single;
+      expect(windows.name, 'EarlyDates');
+      expect(windows.columns, 4);
+      expect(windows.truncated, isFalse);
+      expect(windows.rows, [
+        ['1900-01-01', '1900-02-28', '1900-03-01', '1900-02-28 12:00'],
+      ]);
+
+      final mac = parseXlsx(_earlyDatesWorkbook(date1904: true)).single;
+      expect(mac.rows, [
+        ['1904-01-02', '1904-02-29', '1904-03-02', '1904-02-29 12:00'],
+      ]);
+    });
+
     test('1904 dates', () {
       final mac = buildXlsx([
         TestSheet('A', [
@@ -258,6 +274,17 @@ void main() {
     });
   });
 
+  test('early dates preserve clock values and existing exceptional serials', () {
+    expect(formatSheetNumber(1.5, 'yyyy-mm-dd h:mm'), '1900-01-01 12:00');
+    expect(formatSheetNumber(1.5, 'h:mm'), '12:00');
+    expect(formatSheetNumber(0.5, 'h:mm:ss'), '12:00:00');
+    // Serial 0 and the fictitious leap day keep their existing fallback.
+    expect(formatSheetNumber(0, 'yyyy-mm-dd'), '1899-12-30');
+    expect(formatSheetNumber(0.5, 'yyyy-mm-dd h:mm'), '1899-12-30 12:00');
+    expect(formatSheetNumber(60, 'yyyy-mm-dd'), '1900-02-28');
+    expect(formatSheetNumber(60.5, 'yyyy-mm-dd h:mm'), '1900-02-28 12:00');
+  });
+
   test('number formats', () {
     expect(formatSheetNumber(3, null), '3');
     expect(formatSheetNumber(0.1 + 0.2, 'General'), '0.3');
@@ -269,4 +296,32 @@ void main() {
     expect(formatSheetNumber(0.5, '[h]:mm:ss'), '12:00:00');
     expect(formatSheetNumber(42, '"¥"#,##0.00'), '42.00');
   });
+}
+
+Uint8List _earlyDatesWorkbook({bool date1904 = false}) {
+  final source = ZipDecoder().decodeBytes(
+    buildXlsx(
+      const [
+        TestSheet('hidden fixture', [], hidden: true),
+        TestSheet('EarlyDates', [
+          [1, 59, 61, 59.5],
+        ]),
+      ],
+      date1904: date1904,
+    ),
+  );
+  final archive = Archive();
+  for (final entry in source) {
+    var xml = utf8.decode(entry.content);
+    if (entry.name == 'xl/worksheets/sheet2.xml') {
+      xml = xml
+          .replaceAllMapped(
+            RegExp(r'<c r="([A-C])1">'),
+            (match) => '<c r="${match[1]}1" s="1">',
+          )
+          .replaceFirst('<c r="D1">', '<c r="D1" s="3">');
+    }
+    archive.addFile(ArchiveFile.string(entry.name, xml));
+  }
+  return Uint8List.fromList(ZipEncoder().encode(archive));
 }
