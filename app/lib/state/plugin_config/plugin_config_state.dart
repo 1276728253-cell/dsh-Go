@@ -8,7 +8,7 @@
 // order, each against the revision the previous one returned; held edits sit
 // on top of what the Host confirmed until they are saved or dropped. What the
 // Host confirmed (the form and its revision) is kept apart from the writes in
-// flight: a re-read always replaces it. A live write refused because the
+// flight: a current re-read replaces it. A live write refused because the
 // entry changed re-reads it and goes again against the new revision only when
 // its fields still hold what the person saw.
 //
@@ -424,6 +424,7 @@ List<SettingsOp> _undoOf(SettingsNamespaceView confirmed, List<SettingsOp> ops) 
 class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
   PluginConfigApi? _api;
   Object _origin = Object();
+  int _confirmedEpoch = 0;
   final Map<String, Future<void>> _queues = {};
   final Set<String> _loading = {};
   Timer? _refreshTimer;
@@ -540,6 +541,7 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
       await future;
       if (!_accepts(origin)) return;
     }
+    final confirmedEpoch = _confirmedEpoch;
     final catalog = await api.describe();
     if (!_accepts(origin) || catalog == null) return;
     var forms = catalog.forms;
@@ -556,6 +558,12 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
     final credentials = await _credentials(api, forms);
     final current = _current;
     if (!_accepts(origin) || current == null) return;
+    // A write or conflict read confirmed newer values while this read waited.
+    // Keep them, then refresh the remaining entries through the existing timer.
+    if (confirmedEpoch != _confirmedEpoch) {
+      _scheduleRefresh();
+      return;
+    }
     state = AsyncData(
       current.copyWith(
         // What the Host confirmed, revision included. Live writes in flight
@@ -581,6 +589,7 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
   void _confirm(String ns, PluginConfigForm form) {
     final current = _current;
     if (current == null) return;
+    _confirmedEpoch++;
     final held = _effective(form.view, current.draftOf(ns));
     _set(
       current.copyWith(
@@ -724,6 +733,7 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
     for (final op in ops) {
       rest.remove(op);
     }
+    if (applied != null) _confirmedEpoch++;
     _set(
       current.copyWith(
         forms: applied != null ? {...current.forms, ns: applied} : null,
@@ -895,6 +905,7 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
     void publish({PluginConfigForm? applied, bool clearDrafts = false, Map<String, String>? errors}) {
       final latest = _current;
       if (latest == null || !_accepts(origin)) return;
+      if (applied != null) _confirmedEpoch++;
       _set(
         latest.copyWith(
           forms: applied != null ? {...latest.forms, ns: applied} : null,
