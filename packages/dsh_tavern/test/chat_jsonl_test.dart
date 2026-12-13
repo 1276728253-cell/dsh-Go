@@ -116,7 +116,7 @@ void main() {
         ]),
       ]);
       store.selectNode(original, store.children(original, null).last.message.nodeId);
-      final exported = _jsonlRoundTrip(codec.exportChat(store, original).single);
+      final exported = _jsonlRoundTrip(codec.exportChat(store, original).first);
       final row = exported.messages.single;
       final own = _jsonlEnvelope(_map((row['swipe_info'] as List<Object?>).first)['extra']);
       expect(row['swipe_id'], 1);
