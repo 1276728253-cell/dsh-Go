@@ -163,6 +163,17 @@ void main() {
       expect(parseXlsx(mac).first.rows.first, ['2020-05-01']);
     });
 
+    for (final date1904 in [false, true]) {
+      test('elapsed hours retain whole days with date1904=$date1904', () {
+        final book = buildXlsx([
+          const TestSheet('工时', [
+            [Duration.zero, Duration(hours: 12), Duration(hours: 24), Duration(hours: 49, minutes: 30, seconds: 15)],
+          ]),
+        ], date1904: date1904);
+        expect(parseXlsx(book).single.rows.first, ['0:00:00', '12:00:00', '24:00:00', '49:30:15']);
+      });
+    }
+
     test('limits', () {
       final big = buildXlsx([
         TestSheet('A', [
@@ -256,6 +267,15 @@ void main() {
     test('not a workbook', () {
       expect(() => parseXlsx(Uint8List.fromList(utf8.encode('hello'))), throwsA(isA<SheetFormatException>()));
     });
+  });
+
+  test('elapsed hour formats are distinct from clock time', () {
+    expect(formatSheetNumber(2.0625, '[h]:mm:ss'), '49:30:00');
+    expect(formatSheetNumber(2.0625, '[h]:mm;@'), '49:30');
+    expect(formatSheetNumber(2.0625, '[H]:MM:SS'), '49:30:00');
+    expect(formatSheetNumber(0.25, '[h]:mm'), '6:00');
+    expect(formatSheetNumber(2.0625, 'h:mm:ss'), '01:30:00');
+    expect(formatSheetNumber(2.0625, 'h:mm'), '01:30');
   });
 
   test('number formats', () {
