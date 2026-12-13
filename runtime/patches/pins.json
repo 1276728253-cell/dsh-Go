@@ -627,7 +627,7 @@
     "dsh-fs-patch.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-fs-patch/lib/index.js": {
-          "after": "e92639f30b2afde10e83a2d359ae6268527f455c33ee8d8bb6472291d71ee0a3",
+          "after": "2f114ee0e31ef3f0df34f0fedd0f89a530beed123269f160c51ffeeca988047c",
           "before": "c70df243ca6524ef1f2209736a4c1b4609b683f35ff6f031d35c22397379ca8a"
         }
       }

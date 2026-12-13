@@ -89,3 +89,46 @@ test('many equal-width hunks do not copy untouched file lines', options, async t
   t.diagnostic(JSON.stringify({ lines: lines.length, hunks: hunks.length, copied }));
   assert.equal(copied, 0);
 });
+
+for (const mode of ['insert', 'delete', 'mixed']) {
+  test(`many ${mode} hunks avoid temporary copies of file lines`, options, async t => {
+    const { parsePatch, applyHunks } = await api();
+    const lines = Array.from({ length: 2048 }, (_, index) => `line-${index}`);
+    const starts = new Map();
+    const chunks = Array.from({ length: 128 }, (_, index) => {
+      const start = 1 + index * 8;
+      const grows = mode === 'insert' || (mode === 'mixed' && index % 2 === 0);
+      starts.set(start, { index, grows });
+      return grows
+        ? `-${lines[start]}\n+edited-${index}\n+extra-${index}`
+        : `-${lines[start]}\n-${lines[start + 1]}\n+edited-${index}`;
+    });
+    const expected = [];
+    for (let index = 0; index < lines.length; index++) {
+      const edit = starts.get(index);
+      if (!edit) {
+        expected.push(lines[index]);
+      } else {
+        expected.push(`edited-${edit.index}`);
+        if (edit.grows) expected.push(`extra-${edit.index}`);
+        else index++;
+      }
+    }
+    const [operation] = parsePatch(`*** Begin Patch\n*** Update File: own.txt\n${chunks.join('\n@@\n')}\n*** End Patch`);
+    const saved = structuredClone(operation.hunks);
+    const slice = Array.prototype.slice;
+    let copied = 0;
+    Array.prototype.slice = function(...args) {
+      const result = Reflect.apply(slice, this, args);
+      if (this[0] === 'line-0') copied += result.length;
+      return result;
+    };
+    let result;
+    try { result = applyHunks(lines.join('\n') + '\n', operation.hunks); }
+    finally { Array.prototype.slice = slice; }
+    assert.deepEqual(result, { ok: true, after: expected.join('\n') + '\n' });
+    assert.deepEqual(operation.hunks, saved);
+    t.diagnostic(JSON.stringify({ lines: lines.length, hunks: operation.hunks.length, copied }));
+    assert.equal(copied, 0);
+  });
+}

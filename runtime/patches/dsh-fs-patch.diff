@@ -1,7 +1,7 @@
-# Replace equal-width hunks without copying untouched rows; 0.3.0 rebuilds the full line array per hunk; fs-patch-equal-width.test.mjs.
+# Apply equal-width edits in place and rebuild disjoint size changes once: 0.3 copies untouched rows per hunk; fs-patch-equal-width.test.mjs covers EOF order and copy counts.
 --- a/node_modules/@deepseek-ai/dsh-fs-patch/lib/index.js
 +++ b/node_modules/@deepseek-ai/dsh-fs-patch/lib/index.js
-@@ -260,11 +260,15 @@
+@@ -260,11 +260,28 @@
  	}
  	replacements.sort((left, right) => left.start - right.start);
  	let lines = original;
@@ -10,14 +10,27 @@
 -		...replacement.newLines,
 -		...lines.slice(replacement.start + replacement.oldLength)
 -	];
-+	for (const replacement of replacements.reverse()) {
-+		if (replacement.oldLength === replacement.newLines.length) {
-+			for (let index = 0; index < replacement.newLines.length; index++) lines[replacement.start + index] = replacement.newLines[index];
-+		} else lines = [
-+			...lines.slice(0, replacement.start),
-+			...replacement.newLines,
-+			...lines.slice(replacement.start + replacement.oldLength)
-+		];
++	const changesLength = replacements.some((replacement) => replacement.oldLength !== replacement.newLines.length);
++	if (changesLength && replacements.every((replacement, index) => index === 0 || replacements[index - 1].start + replacements[index - 1].oldLength <= replacement.start)) {
++		lines = [];
++		let from = 0;
++		for (const replacement of replacements) {
++			for (; from < replacement.start; from++) lines.push(original[from]);
++			for (const line of replacement.newLines) lines.push(line);
++			from = replacement.start + replacement.oldLength;
++		}
++		for (; from < original.length; from++) lines.push(original[from]);
++	} else {
++		// EOF hunks may overlap; retain their ordered reverse application.
++		for (const replacement of replacements.reverse()) {
++			if (replacement.oldLength === replacement.newLines.length) {
++				for (let index = 0; index < replacement.newLines.length; index++) lines[replacement.start + index] = replacement.newLines[index];
++			} else lines = [
++				...lines.slice(0, replacement.start),
++				...replacement.newLines,
++				...lines.slice(replacement.start + replacement.oldLength)
++			];
++		}
 +	}
  	if (lines.at(-1) !== "") lines.push("");
  	return {
