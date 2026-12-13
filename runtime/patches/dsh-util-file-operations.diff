@@ -1,3 +1,4 @@
+# Restore CRLF without a whole-file line array; 0.3.0 splits and joins the text; fs-line-style.test.mjs.
 # Preserve guarded creation when hard links are denied and keep sandbox refusals typed; 0.3.0 lacks this fallback; fs-create-exclusive.test.mjs and fs-exec-host-format.test.mjs.
 # Preserve UTF-8 BOM across edit/load/store/move; 0.3.0 drops the decoded marker; fs-text-bom.test.mjs and fs-exec-host-format.test.mjs.
 # Detect CRLF beyond a newline-free 4096-unit sample; 0.3.0 changes long-first-line files to LF; fs-line-style.test.mjs.
@@ -17,7 +18,7 @@
  		return crlf > sample.split("\n").length - 1 - crlf;
  	};
 -	const restore = (content, crlf) => crlf ? normalize(content).split("\n").join("\r\n") : content;
-+	const restore = (content, crlf, bom) => (bom ? "\uFEFF" : "") + (crlf ? normalize(content).split("\n").join("\r\n") : content);
++	const restore = (content, crlf, bom) => (bom ? "\uFEFF" : "") + (crlf ? normalize(content).replaceAll("\n", "\r\n") : content);
  	/** A NUL byte makes content binary rather than text. */
  	const assertBytes = (bytes, verb, display) => {
  		if (bytes.includes(0)) throw fail("FS_NOT_TEXT", `cannot ${verb} "${display}": binary file`);

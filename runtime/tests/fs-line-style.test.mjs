@@ -87,3 +87,30 @@ for (const [name, before, expected] of [
     assert.equal(result.after, normalized(expected));
   });
 }
+
+test('CRLF edit restores text without a whole-file line array', options, async t => {
+  const before = 'original\r\n' + '中文🙂 row\r\n'.repeat(1024) + 'tail\r\n';
+  const after = before.replace('original', 'edited');
+  const logical = normalized(after);
+  const f = await fixture(t, before);
+  const originalSplit = String.prototype.split;
+  let restoredElements = 0;
+  let result;
+  try {
+    String.prototype.split = function (separator, limit) {
+      const parts = Reflect.apply(originalSplit, this, [separator, limit]);
+      if (separator === '\n' && String(this) === logical) restoredElements += parts.length;
+      return parts;
+    };
+    result = await f.fs.editText(f.target, {
+      oldString: 'original', newString: 'edited', replaceAll: false,
+    }, f.expected);
+  } finally {
+    String.prototype.split = originalSplit;
+  }
+  bytesEqual(await readFile(f.target.targetKey), after);
+  assert.equal(result.before, normalized(before));
+  assert.equal(result.after, logical);
+  assert.equal(result.version, (await f.fs.stat(f.target)).version);
+  assert.equal(restoredElements, 0, 'CRLF restoration must not allocate a whole-file line array');
+});

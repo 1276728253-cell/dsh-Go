@@ -1175,7 +1175,7 @@
     "dsh-util-file-operations.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js": {
-          "after": "821179c034a07444abb1354b2ea26f28f74b65da0a7439211bdd87933f92df90",
+          "after": "be27e3a3a60b9dbd675fb3c25b28b9095cf6436fb4f21ac3f9e4e2512d5832af",
           "before": "faa698d1e659bbd2cd48b2a1a823d832dedd35000ba4f61dbdc9b87b401ea1aa"
         },
         "node_modules/@deepseek-ai/dsh-util-file-operations/lib/types/index.d.ts": {
