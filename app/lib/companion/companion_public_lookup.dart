@@ -763,12 +763,13 @@ class _LookupWork {
     if (searches.isNotEmpty && _mayRetry(searches.last)) {
       await _call('search', {'query': query}, {'query': query});
     }
-    if (attempts.any((row) => row['finished_at_ms'] == null)) {
+    final searched = attempts;
+    if (searched.any((row) => row['finished_at_ms'] == null)) {
       return current;
     }
     final candidates = <MemoryRow>[];
     final seen = <String>{};
-    for (final search in attempts.where((row) => row['kind'] == 'search' && row['valid_result'] == 1)) {
+    for (final search in searched.where((row) => row['kind'] == 'search' && row['valid_result'] == 1)) {
       final raw = search['toolResponse'];
       if (raw is! Map || raw['results'] is! List) {
         continue;
@@ -801,18 +802,19 @@ class _LookupWork {
         await _call('fetch', {'url': hit['url']}, {'url': hit['url']});
       }
     }
-    if (attempts.any((row) => row['finished_at_ms'] == null)) {
+    final fetched = attempts;
+    if (fetched.any((row) => row['finished_at_ms'] == null)) {
       return current;
     }
-    final pages = _pages;
+    final pages = _pagesOf(fetched);
     if (pages.isEmpty || !canSend) {
-      final unknown = attempts.any(
+      final unknown = fetched.any(
         (row) =>
             row['finished_at_ms'] == null ||
             row['dispatched'] == null ||
             (row['dispatched'] == 1 && row['http_status'] == null),
       );
-      final found = attempts.any((row) => (row['sourceMetadata'] as List).isNotEmpty);
+      final found = fetched.any((row) => (row['sourceMetadata'] as List).isNotEmpty);
       return _finish(
         unknown
             ? 'unknown'
@@ -834,7 +836,7 @@ class _LookupWork {
     if (full && !capability!.answer) {
       return _finish('partial', 'lookup_unavailable');
     }
-    var answers = attempts.where((row) => row['kind'] == 'answer').toList();
+    var answers = fetched.where((row) => row['kind'] == 'answer').toList();
     if (answers.isEmpty) {
       await _call(
         'answer',
@@ -858,8 +860,8 @@ class _LookupWork {
     return _settleAnswer() ?? _finish('partial', 'lookup_answer_incomplete');
   }
 
-  List<MemoryRow> get _pages => [
-    for (final row in attempts.where((row) => row['kind'] == 'fetch' && row['valid_result'] == 1))
+  List<MemoryRow> _pagesOf(List<MemoryRow> read) => [
+    for (final row in read.where((row) => row['kind'] == 'fetch' && row['valid_result'] == 1))
       if (row['toolResponse'] case final Map raw)
         if (raw['content'] is String && (raw['content'] as String).trim().isNotEmpty)
           {
@@ -872,11 +874,12 @@ class _LookupWork {
   ];
 
   MemoryRow? _settleAnswer() {
-    final answers = attempts.where((row) => row['kind'] == 'answer' && row['valid_result'] == 1).toList();
+    final settled = attempts;
+    final answers = settled.where((row) => row['kind'] == 'answer' && row['valid_result'] == 1).toList();
     if (answers.length != 1) {
       return null;
     }
-    final pages = _pages;
+    final pages = _pagesOf(settled);
     if (pages.isEmpty) {
       return _finish('partial', 'lookup_summary_only');
     }
