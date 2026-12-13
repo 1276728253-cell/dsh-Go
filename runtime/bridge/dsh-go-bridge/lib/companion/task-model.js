@@ -95,7 +95,7 @@ export async function runTaskModel({store, claim, owner, signal, guard: current,
     const usage = usageReceipt(receipt);
     await store.observeStep(claim, {type: 'model-finish', dispatched: receipt.dispatched,
       httpStatus: receipt.httpStatus, usage, inputBudget,
-      reason: caught ? errorCode(caught) : null});
+      reason: caught ? errorCode(caught) : finish?.kind === 'error' ? errorCode(finish.failure) : null});
   }
   if (caught) throw caught;
   check();
