@@ -1,8 +1,9 @@
 // A server in the Host's own MCP settings (`mcp-manager.servers`): what it
 // reaches, plus what only these entries can set: how its tools load, its
-// timeouts, how it reconnects, its OAuth options. Values are kept as written
-// in the Host's settings (no credential store), which validates the entry and
-// names the field it refuses. Fields the page does not edit stay as they were.
+// timeouts, how it reconnects, and an OAuth server's options. Values are kept
+// as written in the Host's settings (no credential store), which validates the
+// entry. Fields and values the page did not change stay exactly as they were,
+// and a save goes only to the Host the page opened on, over the entry it read.
 
 import 'dart:async';
 import 'dart:convert';
@@ -17,6 +18,7 @@ import '../../../feel/feel.dart';
 import '../../../l10n/l10n.dart';
 import '../../../state/connection_state.dart' show activeConnectionProvider;
 import '../../../state/custom_mcp_state.dart';
+import '../../../state/engine_settings_state.dart' show SettingsEditSession;
 import '../../../state/mcp_host_servers_state.dart';
 import '../../common/app_dialog.dart';
 import '../../common/discard_guard.dart';
@@ -59,16 +61,17 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
 
   late final _name = TextEditingController(text: widget.existing?.name ?? '');
   late final _url = TextEditingController(text: _string(_entry['url']));
-  late final _headers = TextEditingController(
-    text: [for (final MapEntry(:key, :value) in _map(_entry['headers']).entries) '$key: $value'].join('\n'),
-  );
+  late final _headers = TextEditingController(text: _headersText);
+  late final String _headersText = [
+    for (final MapEntry(:key, :value) in _map(_entry['headers']).entries) '$key: $value',
+  ].join('\n');
   late final _command = TextEditingController(text: _string(_entry['command']));
-  late final _args = TextEditingController(
-    text: [for (final arg in _entry['args'] is List ? _entry['args'] as List : const []) '$arg'].join('\n'),
-  );
-  late final _env = TextEditingController(
-    text: [for (final MapEntry(:key, :value) in _map(_entry['env']).entries) '$key=$value'].join('\n'),
-  );
+  late final _args = TextEditingController(text: _argsText);
+  late final String _argsText = [
+    for (final arg in _entry['args'] is List ? _entry['args'] as List : const []) '$arg',
+  ].join('\n');
+  late final _env = TextEditingController(text: _envText);
+  late final String _envText = [for (final MapEntry(:key, :value) in _map(_entry['env']).entries) '$key=$value'].join('\n');
   late final _cwd = TextEditingController(text: _string(_entry['cwd']));
   late final _toolCall = _seconds(_entry['toolCallTimeoutMs']);
   late final _startup = _seconds(_entry['startupTimeoutMs']);
@@ -86,6 +89,9 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
   late bool _onDemand = _entry['toolLoading'] == 'on-demand';
   late bool _reconnects = _reconnect['enabled'] != false;
   late bool _useOAuth = _entry['oauth'] is Map;
+
+  /// Writes go only to the Host this page opened on.
+  late final SettingsEditSession? _session = ref.read(mcpHostActionsProvider).session();
 
   /// Bumped by every choice that is not a text field, so [DiscardGuard] hears it.
   final _choices = ValueNotifier(0);
@@ -137,6 +143,12 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    _session;
+  }
+
+  @override
   void dispose() {
     for (final t in _texts) {
       t.dispose();
@@ -145,26 +157,34 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
     super.dispose();
   }
 
-  /// `Name: value` / `NAME=value` lines; null when a line has no name.
-  static Map<String, String>? _pairs(String text, String separator) {
+  /// `Name: value` / `NAME=value` lines; null when a line has no name. A
+  /// header's value loses the spaces around it; an environment value is kept
+  /// as typed.
+  static Map<String, String>? _pairs(String text, String separator, {bool trim = false}) {
     final pairs = <String, String>{};
     for (final line in const LineSplitter().convert(text)) {
       if (line.trim().isEmpty) continue;
       final at = line.indexOf(separator);
       final key = at < 0 ? '' : line.substring(0, at).trim();
       if (key.isEmpty) return null;
-      pairs[key] = line.substring(at + 1).trim();
+      final value = line.substring(at + 1);
+      pairs[key] = trim ? value.trim() : value;
     }
     return pairs;
   }
 
+  /// The longest timer the Host takes, in milliseconds.
+  static const _maxMs = 2147483647;
+
   /// Seconds as milliseconds: null when empty (the Host's default), -1 when
-  /// not a positive number.
+  /// not a positive number, -2 when longer than the Host takes.
   static int? _ms(TextEditingController field) {
     final text = field.text.trim();
     if (text.isEmpty) return null;
     final value = double.tryParse(text);
-    return value == null || value <= 0 ? -1 : (value * 1000).round();
+    if (value == null || value <= 0) return -1;
+    final ms = value * 1000;
+    return !ms.isFinite || ms > _maxMs ? -2 : ms.round();
   }
 
   String _fold(String name) => name.toLowerCase().replaceAll('_', '-');
@@ -195,18 +215,23 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
     entry['transport'] = _http ? 'streamable-http' : 'stdio';
     entry['enabled'] = _enabled;
     if (_http) {
-      final url = Uri.tryParse(_url.text.trim());
-      if (url == null || !(url.isScheme('http') || url.isScheme('https')) || url.host.isEmpty) {
-        errors[_F.url] = _url.text.trim().isEmpty ? l10n.mcpUrlRequired : l10n.mcpProblemUrlInvalid;
+      final text = _url.text.trim();
+      final url = Uri.tryParse(text);
+      // A value the Host expands (`${...}`) is its to check, as is one left as it was.
+      final checked = text != _string(_entry['url']) && !text.contains(r'${');
+      if (text.isEmpty) {
+        errors[_F.url] = l10n.mcpUrlRequired;
+      } else if (checked && (url == null || !(url.isScheme('http') || url.isScheme('https')) || url.host.isEmpty)) {
+        errors[_F.url] = l10n.mcpProblemUrlInvalid;
       }
-      entry['url'] = _url.text.trim();
-      final headers = _pairs(_headers.text, ':');
+      entry['url'] = text;
+      final headers = _headers.text == _headersText ? _map(_entry['headers']) : _pairs(_headers.text, ':', trim: true);
       if (headers == null) {
         errors[_F.headers] = l10n.mcpProblemRowKeyMissing;
       } else if (_useOAuth && headers.keys.any((k) => k.toLowerCase() == 'authorization')) {
         errors[_F.headers] = l10n.mcpProblemAuthorizationHeader;
       }
-      entry['headers'] = headers ?? const <String, String>{};
+      entry['headers'] = headers ?? const <String, Object?>{};
       if (_useOAuth) {
         final oauth = {..._oauth, 'credentialKey': _oauth['credentialKey'] ?? 'mcp-client/$name'}
           ..remove('clientId')
@@ -222,13 +247,16 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
     } else {
       if (_command.text.trim().isEmpty) errors[_F.command] = l10n.mcpCommandRequired;
       entry['command'] = _command.text.trim();
-      entry['args'] = [
-        for (final arg in const LineSplitter().convert(_args.text))
-          if (arg.trim().isNotEmpty) arg.trim(),
-      ];
-      final env = _pairs(_env.text, '=');
+      // Untouched, the arguments stay exactly as they were (spaces, empty ones).
+      entry['args'] = _args.text == _argsText
+          ? (_entry['args'] is List ? _entry['args'] as List : const <Object?>[])
+          : [
+              for (final arg in const LineSplitter().convert(_args.text))
+                if (arg.isNotEmpty) arg,
+            ];
+      final env = _env.text == _envText ? _map(_entry['env']) : _pairs(_env.text, '=');
       if (env == null) errors[_F.env] = l10n.mcpProblemRowKeyMissing;
-      entry['env'] = env ?? const <String, String>{};
+      entry['env'] = env ?? const <String, Object?>{};
       if (_cwd.text.trim().isEmpty) {
         entry.remove('cwd');
       } else {
@@ -261,6 +289,8 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
         into.remove(key);
       case -1:
         errors[_F.number] = context.l10n.mcpPositiveSeconds;
+      case -2:
+        errors[_F.number] = context.l10n.mcpSecondsTooLong;
       case final int ms:
         into[key] = ms;
     }
@@ -272,8 +302,10 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
     final entry = _build();
     if (entry == null) return;
     final name = widget.existing?.name ?? _name.text.trim();
+    final session = _session;
+    if (session == null) return;
     setState(() => _saving = true);
-    final refused = await ref.read(mcpHostActionsProvider).save(name, entry);
+    final refused = await ref.read(mcpHostActionsProvider).save(session, name, entry, base: widget.existing?.entry);
     if (!mounted) return;
     setState(() {
       _saving = false;
@@ -311,7 +343,10 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
       _deleting = true;
       _formError = null;
     });
-    final refused = await ref.read(mcpHostActionsProvider).remove(existing.name);
+    final session = _session;
+    final refused = session == null
+        ? l10n.commonEngineUnreachable
+        : await ref.read(mcpHostActionsProvider).remove(session, existing.name, base: existing.entry);
     if (!mounted) return;
     setState(() {
       _deleting = false;
@@ -517,10 +552,12 @@ class _McpHostServerFormPageState extends ConsumerState<McpHostServerFormPage> {
                   ),
               ],
             ),
-            if (_http)
+            // Signing in to a new OAuth server takes a custom server's account,
+            // so only an entry that has OAuth shows its options here.
+            if (_http && _entry['oauth'] is Map)
               SettingsSection(
                 title: 'OAuth',
-                footer: _useOAuth ? Text(l10n.mcpHostOAuthHelp) : null,
+                footer: Text(l10n.mcpHostOAuthHelp),
                 children: [
                   SettingsSwitchTile(
                     title: l10n.mcpUseOAuth,

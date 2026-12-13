@@ -13832,7 +13832,7 @@ class L10nZh extends L10n {
   String get mcpHostAdd => '添加到主机设置';
 
   @override
-  String get mcpHostAddHint => '能设工具怎么加载、超时、断线重连和 OAuth';
+  String get mcpHostAddHint => '能设工具怎么加载、超时和断线重连';
 
   @override
   String get mcpHostHint => '写在主机设置里的 MCP 服务器，改动立刻生效。';
@@ -13898,7 +13898,7 @@ class L10nZh extends L10n {
   String get mcpUseOAuth => '用 OAuth 登录';
 
   @override
-  String get mcpHostOAuthHelp => '保存后服务器要求授权时，在这一页打开授权页';
+  String get mcpHostOAuthHelp => '这里只改 OAuth 选项。要在 App 里登录，请用「添加 MCP 服务器」添加这个服务器';
 
   @override
   String get mcpOAuthRequestTimeout => '请求超时（秒）';
@@ -13920,6 +13920,9 @@ class L10nZh extends L10n {
 
   @override
   String get mcpPositiveSeconds => '时间要填大于 0 的秒数';
+
+  @override
+  String get mcpSecondsTooLong => '时间太长了，最多约 24 天';
 
   @override
   String get mediaGenerateTile => '生成';

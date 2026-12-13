@@ -14577,7 +14577,7 @@ class L10nEn extends L10n {
   String get mcpHostAdd => 'Add to host settings';
 
   @override
-  String get mcpHostAddHint => 'Set how tools load, timeouts, reconnecting and OAuth';
+  String get mcpHostAddHint => 'Set how tools load, timeouts and reconnecting';
 
   @override
   String get mcpHostHint => 'An MCP server written in the host\'s settings. Changes apply at once.';
@@ -14645,7 +14645,8 @@ class L10nEn extends L10n {
   String get mcpUseOAuth => 'Sign in with OAuth';
 
   @override
-  String get mcpHostOAuthHelp => 'Once saved, open the authorization page here when the server asks for it';
+  String get mcpHostOAuthHelp =>
+      'Only the OAuth options are set here. To sign in from the app, add the server with Add MCP server';
 
   @override
   String get mcpOAuthRequestTimeout => 'Request timeout (seconds)';
@@ -14668,6 +14669,9 @@ class L10nEn extends L10n {
 
   @override
   String get mcpPositiveSeconds => 'Times must be seconds above 0';
+
+  @override
+  String get mcpSecondsTooLong => 'That is too long: about 24 days at most';
 
   @override
   String get mediaGenerateTile => 'Create';

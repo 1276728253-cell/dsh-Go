@@ -10,10 +10,12 @@
 
 import 'dart:async';
 
+import 'package:dsh_app/state/engine_settings_state.dart';
 import 'package:dsh_app/ui/plugins/connectors_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
@@ -597,4 +599,44 @@ void main() {
     expect(find.byKey(const ValueKey('mcp-host-save')), findsOneWidget);
     await close(tester);
   });
+
+  testWidgets('an edit keeps untouched arguments exactly and stops on a server changed elsewhere', (tester) async {
+    final original = {
+      'transport': 'stdio',
+      'command': 'tool',
+      'args': ['--sep', ' ', ''],
+      'env': {'PAD': '  padded  '},
+      'expandTemplates': true,
+    };
+    host.hosted = {'tool': original};
+    await show(tester);
+    final row = find.byKey(const ValueKey('mcp-host-tool'));
+    await tapShown(tester, find.descendant(of: row, matching: find.text('tool')));
+    final toolCall = find.widgetWithText(TextField, '60');
+    await tester.ensureVisible(toolCall);
+    await tester.enterText(toolCall, '45');
+    await tester.tap(find.byKey(const ValueKey('mcp-host-save')));
+    await pumpFrames(tester);
+    final value = (host.argsOf('settings/mutate').single['ops']! as List).single['value'] as Map;
+    expect(value['args'], ['--sep', ' ', '']);
+    expect(value['env'], {'PAD': '  padded  '});
+    expect(value['expandTemplates'], isTrue);
+    expect(value['toolCallTimeoutMs'], 45000);
+
+    // Another client changes it while the page is open: no write over it.
+    await tapShown(tester, find.descendant(of: row, matching: find.text('tool')));
+    host.hosted = {
+      'tool': {...original, 'command': 'other'},
+    };
+    host.settingsRevision++;
+    final container = ProviderScope.containerOf(tester.element(find.byType(Scaffold).last));
+    await container.read(engineSettingsProvider.notifier).refresh();
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('mcp-host-save')));
+    await pumpFrames(tester);
+    expect(find.text('这个服务器刚在别处改过，关掉重新打开再改'), findsOneWidget);
+    expect(host.argsOf('settings/mutate'), hasLength(1));
+    await close(tester);
+  });
 }
+
