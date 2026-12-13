@@ -95,11 +95,13 @@ final secretStoreProvider = Provider<SecretStore>((ref) => SecureSecretStore());
 // ── Saved SSH hosts ──────────────────────────────────────────────────────────
 
 class HostsState {
-  const HostsState({this.ssh = const [], this.loaded = false, this.readError});
+  const HostsState({this.ssh = const [], this.loaded = false, this.readError, this.credentialRevisions = const {}});
 
   final List<SshHostConfig> ssh;
   final bool loaded;
   final AsyncError<Never>? readError;
+  // SSH owners have the same process lifetime; no secret-derived value is persisted.
+  final Map<String, int> credentialRevisions;
 
   SshHostConfig? sshById(String id) {
     for (final h in ssh) {
@@ -158,7 +160,14 @@ class HostsController extends Notifier<HostsState> {
   }
 
   Future<bool> _persist(List<SshHostConfig> hosts) async {
-    state = HostsState(ssh: List.unmodifiable(hosts), loaded: true);
+    state = HostsState(
+      ssh: List.unmodifiable(hosts),
+      loaded: true,
+      credentialRevisions: {
+        for (final host in hosts)
+          if (state.credentialRevisions[host.id] case final revision?) host.id: revision,
+      },
+    );
     try {
       final prefs = await SharedPreferences.getInstance();
       return await prefs.setString(prefsKey, jsonEncode([for (final h in hosts) h.toJson()]));
@@ -191,7 +200,22 @@ class HostsController extends Notifier<HostsState> {
   }
 
   Future<void> _writeSecrets(SshHostConfig config, SshSecrets secrets) async {
+    final owner = ref;
     final id = config.id;
+    final credentials = config.auth == SshAuthMethod.password
+        ? {SshSecrets.passwordKey(id): secrets.password}
+        : {SshSecrets.privateKeyKey(id): secrets.privateKey?.trim(), SshSecrets.passphraseKey(id): secrets.passphrase};
+    final previousHost = state.sshById(id);
+    var changed = previousHost != null && previousHost.auth != config.auth;
+    for (final entry in credentials.entries) {
+      try {
+        final previous = await _secrets.read(entry.key);
+        if ((previous ?? '') != (entry.value ?? '')) changed = true;
+      } catch (_) {
+        // A failed comparison must not prevent the existing overwrite path.
+        changed = true;
+      }
+    }
     Future<void> put(String key, String? value) async {
       if (value == null || value.isEmpty) {
         await _secrets.delete(key);
@@ -200,14 +224,25 @@ class HostsController extends Notifier<HostsState> {
       }
     }
 
-    if (config.auth == SshAuthMethod.password) {
-      await put(SshSecrets.passwordKey(id), secrets.password);
-      await _secrets.delete(SshSecrets.privateKeyKey(id));
-      await _secrets.delete(SshSecrets.passphraseKey(id));
-    } else {
-      await put(SshSecrets.privateKeyKey(id), secrets.privateKey?.trim());
-      await put(SshSecrets.passphraseKey(id), secrets.passphrase);
-      await _secrets.delete(SshSecrets.passwordKey(id));
+    try {
+      if (config.auth == SshAuthMethod.password) {
+        await put(SshSecrets.passwordKey(id), secrets.password);
+        await _secrets.delete(SshSecrets.privateKeyKey(id));
+        await _secrets.delete(SshSecrets.passphraseKey(id));
+      } else {
+        await put(SshSecrets.privateKeyKey(id), secrets.privateKey?.trim());
+        await put(SshSecrets.passphraseKey(id), secrets.passphrase);
+        await _secrets.delete(SshSecrets.passwordKey(id));
+      }
+    } finally {
+      if (changed && owner.mounted) {
+        state = HostsState(
+          ssh: state.ssh,
+          loaded: state.loaded,
+          readError: state.readError,
+          credentialRevisions: {...state.credentialRevisions, id: (state.credentialRevisions[id] ?? 0) + 1},
+        );
+      }
     }
     // A failure writing the credential the person just entered must be
     // reported as that failure, not hidden behind unrelated token cleanup.
