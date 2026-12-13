@@ -427,15 +427,16 @@ class VoiceCallController extends ChangeNotifier {
       return;
     }
     final mine = ++_recognizing;
+    final backend = cloud.backend;
     _error = null;
     if (!_over) _set(CallPhase.thinking);
     String text;
     try {
-      unawaited(const DiagnosticsChannel().recordVoiceStage('recognizing', backend: 'cloud'));
+      unawaited(const DiagnosticsChannel().recordVoiceStage('recognizing', backend: backend));
       text = await cloud.transcribe(wav);
-      unawaited(const DiagnosticsChannel().recordVoiceStage('recognized', backend: 'cloud'));
+      unawaited(const DiagnosticsChannel().recordVoiceStage('recognized', backend: backend));
     } catch (error) {
-      unawaited(const DiagnosticsChannel().recordVoiceStage('failed', backend: 'cloud'));
+      unawaited(const DiagnosticsChannel().recordVoiceStage('failed', backend: backend));
       if (_phase == CallPhase.ended || mine != _recognizing) return;
       if (_over) {
         // Could not make it out: she carries on.

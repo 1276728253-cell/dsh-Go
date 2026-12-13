@@ -8,7 +8,7 @@ const KINDS: string[] = ['appErrors', 'voiceStages', 'processExits'];
 const STAGES: string[] = ['preparing', 'listening', 'stopping', 'transcribing', 'completed', 'cancelled', 'error',
   'call_started', 'capture_started', 'utterance_ready', 'recognizing', 'recognized', 'reply_received',
   'synthesis_requested', 'playback_opening', 'playback_started', 'interrupted', 'call_ended', 'failed'];
-const BACKENDS: string[] = ['deepseek', 'cloud', 'system', 'local', 'unknown'];
+const BACKENDS: string[] = ['deepseek', 'cloud', 'engine', 'system', 'local', 'unknown'];
 const ERROR_TYPES: string[] = ['StateError', 'ArgumentError', 'RangeError', 'TypeError', 'FormatException',
   'TimeoutException', 'PlatformException', 'MissingPluginException', 'FlutterError', 'AssertionError',
   'SocketException', 'HttpException', 'FileSystemException', 'UnsupportedError', 'OtherError'];

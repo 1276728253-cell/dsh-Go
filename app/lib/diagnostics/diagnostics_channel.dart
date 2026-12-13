@@ -69,7 +69,7 @@ const diagnosticVoiceStages = {
   'call_ended',
   'failed',
 };
-const diagnosticVoiceBackends = {'deepseek', 'cloud', 'system', 'local', 'unknown'};
+const diagnosticVoiceBackends = {'deepseek', 'cloud', 'engine', 'system', 'local', 'unknown'};
 const diagnosticErrorTypes = {
   'StateError',
   'ArgumentError',

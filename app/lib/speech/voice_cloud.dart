@@ -19,6 +19,9 @@ import 'deepseek_speech.dart';
 import 'speech_settings.dart';
 
 abstract class VoiceCloud {
+  /// Stable diagnostic family, not the location where recognition runs.
+  String get backend;
+
   /// The longest recording it takes, in seconds.
   int get maxSeconds;
 
@@ -37,6 +40,9 @@ class DeepSeekVoiceCloud implements VoiceCloud {
   final DeepSeekSpeechFailure Function() _gap;
 
   static DeepSeekSpeechFailure _noCredential() => DeepSeekSpeechFailure.noCredential;
+
+  @override
+  String get backend => 'deepseek';
 
   @override
   int get maxSeconds => deepSeekAsrMaxSeconds;
@@ -68,6 +74,9 @@ class OpenAiVoiceCloud implements VoiceCloud {
   OpenAiVoiceCloud(this.settings, this._client);
   final CloudAsrSettings settings;
   final http.Client Function() _client;
+
+  @override
+  String get backend => 'cloud';
 
   @override
   int get maxSeconds => 300;
@@ -164,6 +173,9 @@ class EngineVoiceCloud implements VoiceCloud {
   EngineVoiceCloud(this._client, this._catalog);
   final DshClient _client;
   final SpeechCatalog _catalog;
+
+  @override
+  String get backend => 'engine';
 
   @override
   int get maxSeconds => _catalog.maxSeconds;

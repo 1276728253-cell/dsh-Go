@@ -58,7 +58,7 @@ internal class EvidenceStore(private val directory: File) {
             "call_started", "capture_started", "utterance_ready", "recognizing", "recognized",
             "reply_received", "synthesis_requested", "playback_opening", "playback_started", "interrupted", "call_ended", "failed",
         )
-        val BACKENDS = setOf("deepseek", "cloud", "system", "local", "unknown")
+        val BACKENDS = setOf("deepseek", "cloud", "engine", "system", "local", "unknown")
         val ERROR_TYPES = setOf(
             "StateError", "ArgumentError", "RangeError", "TypeError", "FormatException", "TimeoutException",
             "PlatformException", "MissingPluginException", "FlutterError", "AssertionError", "SocketException",
