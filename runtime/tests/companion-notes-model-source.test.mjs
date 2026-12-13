@@ -9,12 +9,12 @@ import {fixture, proposal, harness} from './fixtures/companion-notes-runner-fixt
 import {notesSystem, notesModelInput, notesInputEstimate, NOTES_LIMITS} from '../bridge/dsh-go-bridge/lib/companion/notes-content.js';
 
 const finalUsage = {output_tokens: 13, cache_read_input_tokens: 7, vendor_field: 'actual-cumulative-final'};
-async function source(t, contextWindow = 64000) {
+async function source(t, contextWindow = 64000, responseEvents) {
   const requests = [];
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
-    requests.push({url: req.url, headers: req.headers, body: JSON.parse(Buffer.concat(chunks))});
-    const events = [
+    requests.push({method: req.method, url: req.url, headers: req.headers, body: JSON.parse(Buffer.concat(chunks))});
+    const events = responseEvents ?? [
       {type: 'message_start', message: {usage: {input_tokens: 17, cache_read_input_tokens: 3}}},
       {type: 'content_block_start', index: 0, content_block: {type: 'text', text: ''}},
       {type: 'content_block_delta', index: 0, delta: {type: 'text_delta', text: JSON.stringify(proposal)}},
@@ -31,7 +31,7 @@ async function source(t, contextWindow = 64000) {
   t.after(() => model.dispose());
   model.connection.models[0].contextWindow = contextWindow;
   const f = await fixture(t, {selected: model.config, llm: model.llm});
-  const run = async () => {const runner = f.start(); await f.store.create(f.body); await runner.wake(f.body.taskId);};
+  const run = async () => {const runner = f.start(); await f.store.create(f.body); await runner.wake(f.body.taskId); return runner;};
   return {...f, model, requests, run};
 }
 
@@ -56,6 +56,37 @@ test('SOURCE_HTTP_IO fixed notes reach the real selected adapter final body and 
   assert.equal(completion.usage.output_tokens, 13);
   assert.equal((await f.store.artifact(f.body.taskId, snapshot.artifacts[0].artifactId)).status, 'available');
 });
+
+for (const complete of [true, false]) {
+  test(`SOURCE_HTTP_IO notes retain the ${complete ? 'complete' : 'open-block'} refusal receipt without publishing or retrying`, async t => {
+    const startUsage = {input_tokens: 17, cache_read_input_tokens: 3};
+    const f = await source(t, 64000, [
+      {type: 'message_start', message: {usage: startUsage}},
+      ...complete ? [] : [{type: 'content_block_start', index: 0, content_block: {type: 'text', text: ''}}],
+      {type: 'message_delta', delta: {stop_reason: 'refusal', stop_details: {explanation: 'synthetic refused request'}}, usage: finalUsage},
+      {type: 'message_stop'},
+    ]);
+    const runner = await f.run();
+    const snapshot = f.store.snapshot(f.body.taskId);
+    const step = snapshot.steps.find(step => step.stepKey === 'model');
+    const finish = step.result.observations.findLast(event => event.type === 'model-finish');
+    assert.equal(snapshot.state, 'unknown'); assert.equal(snapshot.waitReason, 'model_unconfirmed');
+    assert.equal(step.state, 'unknown'); assert.equal(finish.reason, 'CONTENT_REFUSED');
+    assert.equal(finish.dispatched, true); assert.equal(finish.httpStatus, 200);
+    assert.equal(f.requests.length, 1); assert.equal(f.requests[0].method, 'POST');
+    assert.equal(f.requests[0].url, '/anthropic/v1/messages');
+    assert.equal(f.counters.links, 0); assert.deepEqual(snapshot.artifacts, []);
+    await runner.wake(f.body.taskId);
+    assert.equal(f.requests.length, 1); assert.equal(f.counters.links, 0);
+    assert.deepEqual(f.store.snapshot(f.body.taskId), snapshot);
+    assert.deepEqual(finish.usage, {
+      provider: 'chosen-provider', model: 'chosen-model',
+      start_usage: startUsage, final_usage: finalUsage, start_event: 'message_start', final_event: 'message_delta',
+      usage_semantics: 'cumulative', input_uncached: null, input_cache_read: 7, input_cache_write: null, output_tokens: 13,
+      stop_reason: 'refusal', terminal: complete ? 'refusal' : 'unconfirmed', complete, http_status: 200,
+    });
+  });
+}
 
 test('SOURCE_HTTP_IO final serialized request enforces the same prepared window before any loopback dispatch', async t => {
   const input = notesModelInput({scope: {localDate: '2026-11-20', timeZone: 'UTC'},
