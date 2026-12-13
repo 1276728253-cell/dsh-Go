@@ -147,28 +147,29 @@ class SpeechChunker {
   /// The pieces ready now; with [final_], everything left.
   List<String> take({bool final_ = false}) {
     final out = <String>[];
-    var rest = _buffer.toString();
-    while (rest.isNotEmpty) {
-      final want = _given == 0 ? first : target;
+    final text = _buffer.toString();
+    var offset = 0;
+    while (offset < text.length) {
+      final want = offset + (_given == 0 ? first : target);
       // The first sentence end once there is enough to say.
-      int? cut = _sentenceEnd.allMatches(rest).where((m) => m.end >= want).firstOrNull?.end;
+      int? cut = _sentenceEnd.allMatches(text, offset).where((m) => m.end >= want).firstOrNull?.end;
       // The very first piece goes at a comma already: her voice starts sooner.
       if (_given == 0) {
-        final pause = _firstPause.allMatches(rest).where((m) => m.end >= want).firstOrNull?.end;
+        final pause = _firstPause.allMatches(text, offset).where((m) => m.end >= want).firstOrNull?.end;
         if (pause != null && (cut == null || pause < cut)) cut = pause;
       }
-      if (cut != null && cut > max) cut = null;
-      if (cut == null && rest.length >= max) {
+      if (cut != null && cut - offset > max) cut = null;
+      if (cut == null && text.length - offset >= max) {
         // Too long without an end: the last sentence end or pause before max, else max.
-        final head = rest.substring(0, max);
-        cut = _sentenceEnd.allMatches(head).lastOrNull?.end ?? _pause.allMatches(head).lastOrNull?.end ?? max;
+        final head = text.substring(offset, offset + max);
+        cut = offset + (_sentenceEnd.allMatches(head).lastOrNull?.end ?? _pause.allMatches(head).lastOrNull?.end ?? max);
       }
       if (cut == null) {
         if (!final_) break;
-        cut = rest.length;
+        cut = text.length;
       }
-      final piece = rest.substring(0, cut).trim();
-      rest = rest.substring(cut);
+      final piece = text.substring(offset, cut).trim();
+      offset = cut;
       if (piece.isNotEmpty && RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(piece)) {
         out.add(piece);
         _given++;
@@ -176,7 +177,7 @@ class SpeechChunker {
     }
     _buffer
       ..clear()
-      ..write(rest);
+      ..write(text.substring(offset));
     return out;
   }
 }
