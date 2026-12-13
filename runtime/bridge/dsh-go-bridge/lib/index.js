@@ -21,6 +21,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { STATUS_CODES, get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
+import { injectUrlCanParse } from "./web-url.js";
 import { injectPromiseWithResolvers } from "./web-promise.js";
 import { requestAdmission } from "./companion/request-admission.js";
 import { createUsage } from "./usage.js";
@@ -413,6 +414,8 @@ export function apply(ctx, config) {
   });
 
   ctx.inject(["webServer"], (webCtx) => {
+    webCtx.effect(() => webCtx.webServer.tapIndex(injectUrlCanParse),
+      "dsh-go-bridge: browser URL.canParse");
     webCtx.effect(() => webCtx.webServer.tapIndex(injectPromiseWithResolvers),
       "dsh-go-bridge: browser Promise.withResolvers");
     const routeGuardMode = options.guardRoutes === false ? () => "off" : installFallbackGuard(webCtx, open);
