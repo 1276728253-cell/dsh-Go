@@ -483,7 +483,7 @@ class VoiceCallController extends ChangeNotifier {
       _set(CallPhase.thinking);
     }
     final sent = await conversation.send(verbatimInput?.call() == true ? _heard : message);
-    if (_phase == CallPhase.ended) return;
+    if (_phase == CallPhase.ended || mine != _recognizing) return;
     if (!sent) {
       _replyDone = true;
       _error = const CallSendFailed();
