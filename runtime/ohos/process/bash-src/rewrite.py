@@ -430,6 +430,10 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(wc, 'function x(a,f,s,o,n,l){', 'function x(a,f,s,o,n,l,ohosBytes,ohosChars){')
     change(wc, 'o&&e.push(String(a.third).padStart(l))', 'o&&ohosChars&&e.push(String(a.third).padStart(l)),o&&ohosBytes&&e.push(String(a.bytes).padStart(l))')
 
+    # VT and FF end words without increasing the newline count.
+    change(wc, 'i===" "||i==="\t"||i==="\\r"?',
+           'i===" "||i==="\t"||i==="\\r"||i==="\\v"||i==="\\f"?')
+
     # MountableFs routes the link location and target in the same virtual
     # namespace. ReadWriteFs confines a link to one root; another mounted
     # filesystem is not a path alias into that root.
