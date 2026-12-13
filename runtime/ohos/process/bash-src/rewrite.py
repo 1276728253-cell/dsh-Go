@@ -661,6 +661,10 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(index, 'return a!==null&&(o===null||o.mtime<a.mtime)',
            'return a!==null&&(o===null||(o.mtimeMs??o.mtime)<(a.mtimeMs??a.mtime))')
 
+    # Keep internal/leading separators; trim only the extracted parent's tail.
+    change('chunks/chunk-FX4RBUYU.js', 'e.push(a.slice(0,s))',
+           'e.push(a.slice(0,s).replace(/([^/])\\/+$/,"$1"))')
+
     notice = ('/* Modified for dsh-go OHOS: permission diagnostics, typed output and statement delivery.\n'
               ' * Derived from just-bash 3.6.0; Apache-2.0. See LICENSE and PROVENANCE.json. */\n')
     return {name: (notice + text).encode('utf-8') for name, text in texts.items()}
