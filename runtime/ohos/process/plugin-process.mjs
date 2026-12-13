@@ -127,7 +127,9 @@ export function createChildProcessFacade(spawnJob) {
     child.once('close', (code, signal) => {
       const decode = label => { const bytes = Buffer.concat(buffers[label]); return encoding === 'buffer' ? bytes : bytes.toString(encoding); };
       const stdout = decode('stdout'), stderr = decode('stderr');
-      if (!failure && (code !== 0 || signal)) failure = Object.assign(new Error(`Command failed: ${file}`), { code, signal, killed: child.killed, cmd: [file, ...args].join(' ') });
+      const cmd = [file, ...args].join(' ');
+      if (!failure && (code !== 0 || signal)) failure = Object.assign(new Error(`Command failed: ${cmd}\n${stderr}`), { code, signal, killed: child.killed });
+      if (failure) failure.cmd = cmd;
       callback?.(failure ?? null, stdout, stderr);
     });
     child.stdin?.end();
