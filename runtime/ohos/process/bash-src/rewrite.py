@@ -462,6 +462,9 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(codec, 'let e="";for(let o=0;o<t.length;o++)e+=String.fromCharCode(t[o]);return e',
            'return ohosBuffer.from(t).toString("latin1")')
 
+    # Preserve a basename when the suffix equals the entire name.
+    change('chunks/chunk-ZDPFA4L3.js', 's&&i.endsWith(s)&&(i=i.slice(0,-s.length))', 's&&i!==s&&i.endsWith(s)&&(i=i.slice(0,-s.length))')
+
     notice = ('/* Modified for dsh-go OHOS: permission diagnostics, typed output and statement delivery.\n'
               ' * Derived from just-bash 3.6.0; Apache-2.0. See LICENSE and PROVENANCE.json. */\n')
     return {name: (notice + text).encode('utf-8') for name, text in texts.items()}
