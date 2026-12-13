@@ -3,7 +3,7 @@
     "brotli.diff": {
       "0.3.0-rc.1": {
         "node_modules/brotli/dec/dictionary.js": {
-          "after": "43b58b5daf3ad6c9fb94f89276cd190c0ebbae6f8f49cf62f8a06f2cde2ece68",
+          "after": "c766e1468c92da2364d19ef31fa344cba4a6e836da5b241003ab21b0091e394a",
           "before": "f7bd7462acad204047edc609009dfeb28239f14fe6f06ca42661f1d751382946"
         }
       }
