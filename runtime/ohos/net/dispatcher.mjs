@@ -267,10 +267,10 @@ export function createHttpDispatcher({
             }
           } catch (error) { fail(error); }
         });
-        request.once('upgrade', (incoming, socket, head) => {
+        const handoff = (incoming, socket, head) => {
           if (done) { socket.destroy(); return; }
           try {
-            if (!options.upgrade || !handler.onUpgrade) throw new TypeError('Unexpected HTTP upgrade');
+            if ((!options.upgrade && options.method !== 'CONNECT') || !handler.onUpgrade) throw new TypeError('Unexpected HTTP upgrade');
             // Bytes after the HTTP headers already belong to the upgraded stream.
             if (head.length) socket.unshift(head);
             if (handler.onUpgrade(incoming.statusCode, incoming.rawHeaders, socket) === false) {
@@ -279,7 +279,9 @@ export function createHttpDispatcher({
             done = true;
             retire();
           } catch (error) { socket.destroy(); fail(error); }
-        });
+        };
+        request.once('upgrade', handoff);
+        request.once('connect', handoff);
         let written = 0;
         // Match Undici's byte view normalization, including offset and length.
         const source = body instanceof Blob ? body.stream() : ArrayBuffer.isView(body)
