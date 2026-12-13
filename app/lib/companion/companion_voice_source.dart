@@ -644,7 +644,7 @@ Future<http.Response> _custom(CompanionVoiceSettings settings, String text, http
   for (final line in const LineSplitter().convert(settings.customHeaders)) {
     final colon = line.indexOf(':');
     if (colon <= 0) continue;
-    headers[line.substring(0, colon).trim()] = line.substring(colon + 1).trim();
+    headers[line.substring(0, colon).trim().toLowerCase()] = line.substring(colon + 1).trim();
   }
   if (!settings.customPost) return client.get(url, headers: headers);
   // Inside the template's quotes: the text escaped as a JSON string's content.
