@@ -17,13 +17,15 @@ const [{ executeRg }, { createFilesystem }, { VirtualSubprocessRuntime }] = awai
 ].map(name => import(new URL(name, processRoot))));
 const flags = ['--no-config', '--no-ignore', '--files', '--null', '--sort=modified'];
 
+async function cleanupFixture(root, cleanups, t) {
+  for (const cleanup of cleanups.reverse()) await cleanup();
+  await fs.rm(root, { recursive: true, force: true });
+}
+
 async function fixture(t) {
   const root = await fs.mkdtemp(join(tmpdir(), 'ohos-rg-modified-'));
   const work = join(root, 'work'), temporaryRoot = join(root, 'temporary'), cleanups = [];
-  t.after(async () => {
-    for (const cleanup of cleanups.reverse()) await cleanup();
-    await fs.rm(root, { recursive: true, force: true });
-  });
+  t.after(() => cleanupFixture(root, cleanups, t));
   await fs.mkdir(work); await fs.mkdir(temporaryRoot);
   for (const [name, time] of [['z.txt', 1700000000.0001], ['a.txt', 1700000000.0003]]) {
     await fs.writeFile(join(work, name), 'entry\n');
@@ -116,3 +118,28 @@ test('modified sort keeps the native directory lease timestamp precision', async
   assert.equal(result.exitCode, 0, result.stderr);
   assert.equal(result.stdout, 'z.txt\0a.txt\0'); assert.equal(result.stderr, '');
 });
+
+for (const failureAt of ['dispose', 'assertion']) {
+  test(`rg fixture cleanup continues after a ${failureAt} error`, async t => {
+    const root = await fs.mkdtemp(join(tmpdir(), 'ohos-rg-cleanup-'));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    const first = failureAt === 'dispose' ? new Error('injected dispose failure')
+      : new assert.AssertionError({ message: 'injected nonzero lease assertion' });
+    const later = new Error('injected authority close failure');
+    const calls = [];
+    const cleanups = [
+      () => { calls.push('authority'); throw later; },
+      () => { calls.push('grant'); },
+      () => { calls.push('leases'); if (failureAt === 'assertion') throw first; },
+      () => { calls.push('job'); },
+      () => { calls.push('filesystem'); if (failureAt === 'dispose') throw first; },
+    ];
+    await assert.rejects(cleanupFixture(root, cleanups, t), error => error === first);
+    const rootExists = await fs.lstat(root).then(() => true, error => {
+      assert.equal(error.code, 'ENOENT'); return false;
+    });
+    assert.deepEqual({ calls, rootExists }, {
+      calls: ['filesystem', 'job', 'leases', 'grant', 'authority'], rootExists: false,
+    });
+  });
+}
