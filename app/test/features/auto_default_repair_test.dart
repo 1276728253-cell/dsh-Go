@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dsh_app/runtime/runtime_bridge.dart';
@@ -8,6 +9,7 @@ import 'package:dsh_app/state/features_state.dart';
 import 'package:dsh_app/state/permission_default_repair.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -167,6 +169,218 @@ void main() {
     expect(engine.calls, isEmpty);
     expect(connects, 1);
     expect(patch.readAsStringSync(), ordinary);
+  });
+
+  group('guest patch sources', () {
+    const channel = MethodChannel('dsh/files');
+    const target = 'tawcroot:link:41';
+    const repaired = '''
+# Your patch layer for this dsh profile, applied after every bundle layer:
+- id: model
+  config:
+    model: deepseek-chat
+- id: permission
+  name: "@deepseek-ai/dsh-permission-presets"
+''';
+    const newPatch = '''
+- id: model
+  config:
+    model: newer-model
+- id: permission
+  config:
+    defaultPreset: read-only
+''';
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late Directory directory;
+    late File original;
+    late File source;
+    late File count;
+    late Link backup;
+    late List<int> sourceBytes;
+    late List<int> countBytes;
+    late _Engine runtime;
+    late ProviderContainer container;
+    late List<MethodCall> requests;
+
+    setUp(() {
+      directory = Directory.systemTemp.createTempSync('auto-default-guest-');
+      final fs = GuestFs(Directory('${directory.path}/rootfs')..createSync());
+      original = fs.file(mainProfilePatch);
+      original.parent.createSync(recursive: true);
+      source = File('${directory.path}/tawcroot/link/41')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(_poisoned);
+      count = File('${source.path}.cnt')..writeAsStringSync('0000000002\n');
+      sourceBytes = source.readAsBytesSync();
+      countBytes = count.readAsBytesSync();
+      Link(original.path).createSync(target);
+      backup = Link(fs.file('/root/patch-backup').path)..createSync(target);
+      runtime = _Engine(original);
+      container = ProviderContainer(
+        overrides: [
+          guestFsProvider.overrideWith((_) async => fs),
+          localRuntimeProvider.overrideWith(() => runtime),
+        ],
+      );
+      requests = [];
+    });
+
+    tearDown(() {
+      messenger.setMockMethodCallHandler(channel, null);
+      container.dispose();
+      directory.deleteSync(recursive: true);
+    });
+
+    void expectSourcesUnchanged() {
+      expect(source.readAsBytesSync(), sourceBytes);
+      expect(count.readAsBytesSync(), countBytes);
+      expect(backup.targetSync(), target);
+      expect(
+        FileSystemEntity.typeSync('${original.path}.dsh-go-tmp', followLinks: false),
+        FileSystemEntityType.notFound,
+      );
+    }
+
+    void expectResolution(int expectedCalls) {
+      expect(requests, hasLength(expectedCalls));
+      for (final request in requests) {
+        expect(request.method, 'resolveGuest');
+        expect(request.arguments, {'path': original.path});
+      }
+    }
+
+    // The native boundary supplies a read source; no guest parser runs in this
+    // fixture. The engine stays unbuilt until the original name is repaired.
+    test('repairs a guest-linked patch at its original name only once', () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        requests.add(call);
+        return source.path;
+      });
+      expect(original.existsSync(), isFalse);
+
+      await clearAutoDefaultPreset(container);
+
+      expectResolution(1);
+      expect(FileSystemEntity.typeSync(original.path, followLinks: false), FileSystemEntityType.file);
+      expect(original.readAsStringSync(), repaired);
+      expect(runtime.calls, ['stop', 'start']);
+      expectSourcesUnchanged();
+
+      await clearAutoDefaultPreset(container);
+
+      expectResolution(1);
+      expect(original.readAsStringSync(), repaired);
+      expect(runtime.calls, ['stop', 'start']);
+      expectSourcesUnchanged();
+    });
+
+    for (final fails in [false, true]) {
+      test('an unresolved guest patch is left alone: error=$fails', () async {
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          requests.add(call);
+          if (fails) throw PlatformException(code: 'unavailable');
+          return null;
+        });
+
+        await clearAutoDefaultPreset(container);
+
+        expectResolution(1);
+        expect(Link(original.path).targetSync(), target);
+        expect(original.existsSync(), isFalse);
+        expect(runtime.calls, isEmpty);
+        expectSourcesUnchanged();
+      });
+    }
+
+    for (final replacement in ['file', 'link', 'missing']) {
+      test('a delayed guest result respects the current original name: $replacement', () async {
+        final entered = Completer<void>();
+        final reply = Completer<String?>();
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          requests.add(call);
+          if (!entered.isCompleted) entered.complete();
+          return reply.future;
+        });
+        final pending = clearAutoDefaultPreset(container);
+        try {
+          final resolving = await Future.any<bool>([
+            entered.future.then((_) => true),
+            pending.then((_) => false),
+          ]);
+          expect(resolving, isTrue, reason: 'the repair must reach the resolver before changing the original');
+          expectResolution(1);
+          Link(original.path).deleteSync();
+          File? other;
+          if (replacement == 'file') {
+            original.writeAsStringSync(newPatch);
+          } else if (replacement == 'link') {
+            other = File('${source.parent.path}/42')..writeAsStringSync(newPatch);
+            Link(original.path).createSync('tawcroot:link:42');
+          }
+          reply.complete(source.path);
+          await pending;
+
+          if (replacement == 'file') {
+            expect(FileSystemEntity.typeSync(original.path, followLinks: false), FileSystemEntityType.file);
+            expect(original.readAsStringSync(), newPatch);
+          } else if (replacement == 'link') {
+            expect(Link(original.path).targetSync(), 'tawcroot:link:42');
+            expect(other!.readAsStringSync(), newPatch);
+          } else {
+            expect(FileSystemEntity.typeSync(original.path, followLinks: false), FileSystemEntityType.notFound);
+          }
+          expectResolution(1);
+          expect(runtime.calls, isEmpty);
+          expectSourcesUnchanged();
+        } finally {
+          if (!reply.isCompleted) reply.complete(null);
+          await pending;
+        }
+      });
+    }
+
+    test('a second pending guest result observes the first repair without restarting again', () async {
+      final entered = [Completer<void>(), Completer<void>()];
+      final replies = [Completer<String?>(), Completer<String?>()];
+      final pending = <Future<void>>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        final index = requests.length;
+        requests.add(call);
+        if (index >= replies.length) return null;
+        entered[index].complete();
+        return replies[index].future;
+      });
+      try {
+        for (var i = 0; i < 2; i++) {
+          final operation = clearAutoDefaultPreset(container);
+          pending.add(operation);
+          final resolving = await Future.any<bool>([
+            entered[i].future.then((_) => true),
+            operation.then((_) => false),
+          ]);
+          expect(resolving, isTrue, reason: 'both repairs must wait for their own source');
+        }
+        expectResolution(2);
+        replies[0].complete(source.path);
+        await pending[0];
+        expect(original.readAsStringSync(), repaired);
+        expect(runtime.calls, ['stop', 'start']);
+
+        replies[1].complete(source.path);
+        await pending[1];
+
+        expectResolution(2);
+        expect(FileSystemEntity.typeSync(original.path, followLinks: false), FileSystemEntityType.file);
+        expect(original.readAsStringSync(), repaired);
+        expect(runtime.calls, ['stop', 'start']);
+        expectSourcesUnchanged();
+      } finally {
+        for (final reply in replies) {
+          if (!reply.isCompleted) reply.complete(null);
+        }
+        await Future.wait(pending);
+      }
+    });
   });
 
   group('withoutAutoDefaultPreset', () {
