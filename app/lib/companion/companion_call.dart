@@ -18,6 +18,7 @@ class CompanionCallConversation implements CallConversation {
   final Future<bool> Function(String text) _send;
   final Future<void> Function() _stop;
   final _replies = StreamController<CallReply>.broadcast();
+  int _turn = 0;
   bool _tracking = false;
   String _last = '';
   Timer? _idle;
@@ -30,15 +31,18 @@ class CompanionCallConversation implements CallConversation {
 
   @override
   Future<bool> send(String text) async {
+    final turn = ++_turn;
+    _idle?.cancel();
     _tracking = true;
     _last = '';
     final ok = await _send(text);
+    // The room can finish or retire this turn before its send future settles.
+    if (turn != _turn) return ok;
     if (!ok) {
       _tracking = false;
       return false;
     }
     // A line that never gets an answer (it failed in the room): stop waiting.
-    _idle?.cancel();
     _idle = Timer(const Duration(seconds: 90), () {
       if (_tracking && _last.isEmpty) done();
     });
@@ -58,6 +62,7 @@ class CompanionCallConversation implements CallConversation {
   /// The turn is over (finished or failed).
   void done() {
     if (!_tracking) return;
+    _turn++;
     _tracking = false;
     _idle?.cancel();
     if (!_replies.isClosed) _replies.add(CallReply(_last, done: true));
@@ -65,6 +70,7 @@ class CompanionCallConversation implements CallConversation {
 
   @override
   Future<void> interrupt() async {
+    _turn++;
     _tracking = false;
     _idle?.cancel();
     await _stop();
@@ -72,6 +78,7 @@ class CompanionCallConversation implements CallConversation {
 
   @override
   void dispose() {
+    _turn++;
     _tracking = false;
     _idle?.cancel();
     unawaited(_replies.close());
