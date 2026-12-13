@@ -715,3 +715,66 @@ test('Git ls-tree preserves default depth and explicit nested lookup', async t =
   assert.deepEqual(Buffer.from(target.result.stdout, 'utf8'), queries[0].expected,
     'default listing contains only direct entries in Git tree order');
 });
+
+test('Git ls-tree respects literal directory selection', { timeout: 10000 }, async t => {
+  const { createHash } = await import('node:crypto');
+  const { mkdir, chmod, lstat } = await import('node:fs/promises');
+  const { executeGit } = await import('./git-owned-fixture.mjs');
+  const inputs = [['a.txt', 'root\n'], ['a/child.txt', 'child\n'], ['ab/other.txt', 'neighbor\n']];
+  // Encode the fixture objects independently of the production tree walker.
+  const oid = (type, bytes) => createHash('sha1').update(type + ' ' + bytes.length + '\0').update(bytes).digest('hex');
+  const blobs = inputs.map(([, content]) => oid('blob', Buffer.from(content)));
+  const entry = (mode, name, id) => Buffer.concat([Buffer.from(mode + ' ' + name + '\0'), Buffer.from(id, 'hex')]);
+  const a = oid('tree', entry('100644', 'child.txt', blobs[1]));
+  const ab = oid('tree', entry('100644', 'other.txt', blobs[2]));
+  const tree = oid('tree', Buffer.concat([entry('100644', 'a.txt', blobs[0]), entry('40000', 'a', a), entry('40000', 'ab', ab)]));
+  const line = (mode, type, id, size, name) => mode + ' ' + type + ' ' + id + ' ' + String(size).padStart(7, ' ') + '\t' + name + '\0';
+  const root = line('100644', 'blob', blobs[0], 5, 'a.txt');
+  const child = line('100644', 'blob', blobs[1], 6, 'a/child.txt');
+  const neighbor = line('100644', 'blob', blobs[2], 9, 'ab/other.txt');
+  const directory = line('040000', 'tree', a, '-', 'a');
+  const otherDirectory = line('040000', 'tree', ab, '-', 'ab');
+  const queries = [
+    { name: 'literal directory', args: ['ls-tree', '-z', '-l', tree, '--', 'a'], expected: directory },
+    { name: 'recursive directory excludes prefix neighbor', args: ['ls-tree', '-r', '-z', '-l', tree, '--', 'a'], expected: child },
+    { name: 'exact nested file', args: ['ls-tree', '-z', '-l', tree, '--', 'a/child.txt'], expected: child },
+    { name: 'unfiltered recursive', args: ['ls-tree', '-r', '-z', '-l', tree], expected: root + child + neighbor },
+    { name: 'unfiltered shallow', args: ['ls-tree', '-z', '-l', tree], expected: root + directory + otherDirectory },
+    { name: 'missing literal', args: ['ls-tree', '-z', '-l', tree, '--', 'missing'], expected: '' },
+  ];
+  const f = await fixture(t);
+  const setups = [];
+  const setup = async args => setups.push({ args, result: await f.run(args) });
+  await setup(['init']);
+  await mkdir(join(f.dir, 'a')); await mkdir(join(f.dir, 'ab'));
+  for (const [name, content] of inputs) {
+    await writeFile(join(f.dir, name), content, { mode: 0o644 });
+    await chmod(join(f.dir, name), 0o644);
+  }
+  await setup(['add', '--all']); await setup(['commit', '-m', 'base']);
+  const snapshot = async () => {
+    const files = {};
+    for (const name of [...inputs.map(([name]) => name), 'a', 'ab']) {
+      const stat = await lstat(join(f.dir, name));
+      files[name] = { mode: stat.mode, size: stat.size, dev: stat.dev, ino: stat.ino,
+        nlink: stat.nlink, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs,
+        content: stat.isFile() ? (await readFile(join(f.dir, name))).toString('hex') : null };
+    }
+    return { files, index: (await readFile(join(f.dir, '.git/index'))).toString('hex'),
+      records: await f.records(), resources: f.owner.resourceCount };
+  };
+  const initial = await snapshot(), observations = [];
+  for (const query of queries) {
+    const result = await executeGit(query.args, { ...f.ctx, env: { ...f.ctx.env, GIT_LITERAL_PATHSPECS: '1' } });
+    observations.push({ name: query.name, args: query.args, result, after: await snapshot() });
+  }
+  t.diagnostic(JSON.stringify({ kind: 'ls-tree-literal-directory', fixtureRoot: f.root,
+    inputs, objects: { blobs, a, ab, tree }, setups, queries, initial, observations }));
+  assert.deepEqual(initial.records, []);
+  assert.equal(initial.resources, 0);
+  for (const observation of observations) assert.deepEqual(observation.after, initial, observation.name + ': unchanged files/index/ownership');
+  const expected = query => ({ stdout: query.expected, stderr: '', exitCode: 0 });
+  for (let index = 2; index < queries.length; index++)
+    assert.deepEqual(observations[index].result, expected(queries[index]), queries[index].name);
+  assert.deepEqual(observations.slice(0, 2).map(value => value.result), queries.slice(0, 2).map(expected));
+});
