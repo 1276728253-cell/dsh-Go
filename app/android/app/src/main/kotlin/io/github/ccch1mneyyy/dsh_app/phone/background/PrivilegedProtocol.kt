@@ -346,7 +346,7 @@ object Reasons {
         // l10n:keep agent target identity
         "foregroundChanged" -> "后台屏上的应用已经换了，这次没有执行。请先重新读后台屏，按新界面再操作"
         // l10n:keep agent target identity
-        "targetLeftDisplay" -> "应用离开了后台屏，现在在主屏上（它可能已在主屏运行，或不支持在后台屏运行）。可以改在主屏操作，或请用户先在主屏关掉这个应用后再打开"
+        "targetLeftDisplay" -> "目标应用未在本次后台屏上，系统任务列表在其他显示屏上仍能找到它；请先核对所在屏幕再操作"
         // l10n:keep privileged protocol
         "secureWindow" -> "此页面受保护（支付或密码），请交还用户在主屏完成"
         // l10n:keep privileged protocol
