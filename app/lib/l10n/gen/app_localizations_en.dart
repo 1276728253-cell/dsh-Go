@@ -14674,6 +14674,19 @@ class L10nEn extends L10n {
   String get mcpSecondsTooLong => 'That is too long: about 24 days at most';
 
   @override
+  String get mcpAdvanced => 'Advanced';
+
+  @override
+  String get mcpAdvancedHint => 'How tools load, timeouts and reconnecting';
+
+  @override
+  String get mcpAdvancedUnavailable =>
+      'These can\'t be changed now: the server isn\'t running, or this host doesn\'t support it yet.';
+
+  @override
+  String get mcpAdvancedReadOnly => 'On this host these can only be viewed, not changed from the app.';
+
+  @override
   String get mediaGenerateTile => 'Create';
 
   @override

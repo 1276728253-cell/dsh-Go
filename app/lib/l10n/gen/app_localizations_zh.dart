@@ -13925,6 +13925,18 @@ class L10nZh extends L10n {
   String get mcpSecondsTooLong => '时间太长了，最多约 24 天';
 
   @override
+  String get mcpAdvanced => '高级';
+
+  @override
+  String get mcpAdvancedHint => '工具加载、超时和断线重连';
+
+  @override
+  String get mcpAdvancedUnavailable => '现在改不了这些：服务器没有在运行，或者这台主机还不支持。';
+
+  @override
+  String get mcpAdvancedReadOnly => '这台主机上，这些设置只能看，不能在 App 里改。';
+
+  @override
   String get mediaGenerateTile => '生成';
 
   @override
