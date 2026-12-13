@@ -335,12 +335,21 @@
   }
 
   // A tab of that list: the page gives each tab the id `<list id>-<tab id>`,
-  // else its label.
+  // else its label. The list id is what every tab's id starts with (the list
+  // always has 已安装 and at least one more), so `connectors` never matches
+  // `extra-connectors`.
   function pluginsTabIn(list, id) {
     var tabs = list.querySelectorAll('[role="tab"]');
-    for (var i = 0; i < tabs.length; i++) {
-      var tabId = tabs[i].id || '';
-      if (tabId.slice(-(id.length + 1)) === '-' + id) return tabs[i];
+    var prefix = tabs.length > 1 ? tabs[0].id || '' : '';
+    for (var i = 1; i < tabs.length && prefix; i++) {
+      var other = tabs[i].id || '';
+      var n = 0;
+      while (n < prefix.length && prefix.charAt(n) === other.charAt(n)) n++;
+      prefix = prefix.slice(0, n);
+    }
+    prefix = prefix.slice(0, prefix.lastIndexOf('-') + 1);
+    for (var j = 0; prefix && j < tabs.length; j++) {
+      if (tabs[j].id === prefix + id) return tabs[j];
     }
     return byName(list, '[role="tab"]', LABELS.pluginsTab[id] || []);
   }

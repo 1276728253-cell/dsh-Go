@@ -6,9 +6,9 @@
   "mcpNotEditable": "这个服务器由连接器提供，不能在这里改",
   "mcpEnableFailed": "没能打开连接器插件",
   "mcpUnsupported": "这台主机的 DSH 不能在这里管理 MCP 服务器",
+  "mcpChangedElsewhere": "这个服务器刚在别处改过，关掉重新打开再改",
   "mcpConflict": "服务器列表刚变过，请再试一次",
   "mcpOfficialWeb": "在网页版管理官方连接器",
-  "mcpOfficialWebHint": "飞书、企业微信、钉钉、腾讯会议、Notion、腾讯文档、Linear 的安装和开关",
   "mcpNameHint": "字母、数字、- 或 _，最多 32 个字符",
   "mcpNameFixed": "名称保存后不能改",
   "mcpNameRequired": "请填写名称",
@@ -156,5 +156,18 @@
       }
     }
   },
-  "mcpBlockedDraft": "DSH 不接受这项配置："
+  "mcpBlockedDraft": "DSH 不接受这项配置：",
+  "connectorsOfficial": "官方连接器",
+  "connectorFeishu": "飞书",
+  "connectorWecom": "企业微信",
+  "connectorDingtalk": "钉钉",
+  "connectorTencentMeeting": "腾讯会议",
+  "connectorTencentDocs": "腾讯文档",
+  "connectorFeishuHint": "在对话中使用飞书文档、消息及其他已授权的功能",
+  "connectorWecomHint": "在对话中使用企业微信的文档、日程、会议、待办和消息",
+  "connectorDingtalkHint": "在对话中使用钉钉的日程、待办、文档、AI 表格、群聊和通讯录",
+  "connectorTencentMeetingHint": "在对话中使用腾讯会议的会议、录制、纪要和会议报告",
+  "connectorNotionHint": "在对话中使用 Notion 页面、数据库及其他已授权的内容",
+  "connectorTencentDocsHint": "在对话中使用有权限的腾讯文档内容",
+  "connectorLinearHint": "在对话中使用 Linear 的问题、项目和评论"
 }

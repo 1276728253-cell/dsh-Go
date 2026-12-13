@@ -14288,14 +14288,13 @@ class L10nEn extends L10n {
   String get mcpUnsupported => 'This host’s DSH can’t manage MCP servers here';
 
   @override
+  String get mcpChangedElsewhere => 'This server was just changed elsewhere. Close it and open it again';
+
+  @override
   String get mcpConflict => 'The server list just changed. Try again';
 
   @override
   String get mcpOfficialWeb => 'Manage official connectors on the web';
-
-  @override
-  String get mcpOfficialWebHint =>
-      'Install or switch Feishu, WeCom, DingTalk, Tencent Meeting, Notion, Tencent Docs and Linear';
 
   @override
   String get mcpNameHint => 'Letters, digits, - or _, up to 32 characters';
@@ -14527,6 +14526,47 @@ class L10nEn extends L10n {
 
   @override
   String get mcpBlockedDraft => 'DSH doesn’t accept this configuration:';
+
+  @override
+  String get connectorsOfficial => 'Official connectors';
+
+  @override
+  String get connectorFeishu => 'Feishu';
+
+  @override
+  String get connectorWecom => 'WeCom';
+
+  @override
+  String get connectorDingtalk => 'DingTalk';
+
+  @override
+  String get connectorTencentMeeting => 'Tencent Meeting';
+
+  @override
+  String get connectorTencentDocs => 'Tencent Docs';
+
+  @override
+  String get connectorFeishuHint => 'Use Feishu documents, messages and other authorized features in conversations';
+
+  @override
+  String get connectorWecomHint => 'Use WeCom docs, calendar, meetings, to-dos and messages in conversations';
+
+  @override
+  String get connectorDingtalkHint =>
+      'Use DingTalk calendar, to-dos, docs, AI tables, group chats and contacts in conversations';
+
+  @override
+  String get connectorTencentMeetingHint =>
+      'Use Tencent Meeting meetings, recordings, minutes and reports in conversations';
+
+  @override
+  String get connectorNotionHint => 'Use Notion pages, databases and other authorized content in conversations';
+
+  @override
+  String get connectorTencentDocsHint => 'Use the Tencent Docs content you can access in conversations';
+
+  @override
+  String get connectorLinearHint => 'Use Linear issues, projects and comments in conversations';
 
   @override
   String get mediaGenerateTile => 'Create';
@@ -19697,7 +19737,7 @@ class L10nEn extends L10n {
 
   @override
   String get connectorsHint =>
-      'Accounts official connectors sign in to, and the MCP servers the host runs. Connectors are switched on in DSH Official plugins.';
+      'Official connectors such as Feishu and DingTalk, and the MCP servers the host runs. Once a connector is on, sign in under Accounts.';
 
   @override
   String get connectorsAccounts => 'Accounts';

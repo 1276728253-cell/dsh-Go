@@ -6,9 +6,9 @@
   "mcpNotEditable": "A connector provides this server, so it can’t be edited here",
   "mcpEnableFailed": "Couldn’t switch on the Connectors plugin",
   "mcpUnsupported": "This host’s DSH can’t manage MCP servers here",
+  "mcpChangedElsewhere": "This server was just changed elsewhere. Close it and open it again",
   "mcpConflict": "The server list just changed. Try again",
   "mcpOfficialWeb": "Manage official connectors on the web",
-  "mcpOfficialWebHint": "Install or switch Feishu, WeCom, DingTalk, Tencent Meeting, Notion, Tencent Docs and Linear",
   "mcpNameHint": "Letters, digits, - or _, up to 32 characters",
   "mcpNameFixed": "The name can’t change after saving",
   "mcpNameRequired": "Enter a name",
@@ -156,5 +156,18 @@
       }
     }
   },
-  "mcpBlockedDraft": "DSH doesn’t accept this configuration:"
+  "mcpBlockedDraft": "DSH doesn’t accept this configuration:",
+  "connectorsOfficial": "Official connectors",
+  "connectorFeishu": "Feishu",
+  "connectorWecom": "WeCom",
+  "connectorDingtalk": "DingTalk",
+  "connectorTencentMeeting": "Tencent Meeting",
+  "connectorTencentDocs": "Tencent Docs",
+  "connectorFeishuHint": "Use Feishu documents, messages and other authorized features in conversations",
+  "connectorWecomHint": "Use WeCom docs, calendar, meetings, to-dos and messages in conversations",
+  "connectorDingtalkHint": "Use DingTalk calendar, to-dos, docs, AI tables, group chats and contacts in conversations",
+  "connectorTencentMeetingHint": "Use Tencent Meeting meetings, recordings, minutes and reports in conversations",
+  "connectorNotionHint": "Use Notion pages, databases and other authorized content in conversations",
+  "connectorTencentDocsHint": "Use the Tencent Docs content you can access in conversations",
+  "connectorLinearHint": "Use Linear issues, projects and comments in conversations"
 }

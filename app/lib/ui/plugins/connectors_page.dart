@@ -1,9 +1,9 @@
-// 连接器与 MCP (DSH 0.3): the accounts official connectors sign in to, and
-// the MCP servers the Host runs with how each is doing. Everything a
-// connector says (status, buttons, confirmations) comes from the Host in its
-// own words; this only lays it out. Custom servers (the profile's own rows)
-// are added, edited, switched, removed and imported here; the official
-// connectors' catalog stays on DSH Web's Connectors tab.
+// 连接器与 MCP (DSH 0.3): the official connectors (installed and switched
+// here, official_connectors.dart), the accounts they sign in to, and the MCP
+// servers the Host runs with how each is doing. Everything an account says
+// (status, buttons, confirmations) comes from the Host in its own words; this
+// only lays it out. Custom servers (the profile's own rows) are added,
+// edited, switched, removed and imported here.
 
 import 'dart:async';
 
@@ -16,7 +16,6 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/connection_state.dart' show activeConnectionProvider;
 import '../../state/custom_mcp_state.dart';
-import '../../state/web_target.dart';
 import '../common/app_dialog.dart';
 import '../common/brief_notice.dart';
 import '../common/empty_view.dart';
@@ -26,11 +25,11 @@ import '../common/status_chip.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
-import '../web/dsh_web_launcher.dart';
 import 'mcp/custom_mcp_errors.dart';
 import 'mcp/mcp_import_sheet.dart';
 import 'mcp/mcp_probe.dart';
 import 'mcp/mcp_server_form_page.dart';
+import 'official_connectors.dart';
 
 /// Connector accounts, live; null when the Host has none to offer.
 final connectorAccountsProvider = StreamProvider.autoDispose<List<ConnectorAccount>?>((ref) {
@@ -214,16 +213,6 @@ class _ConnectorsPageState extends ConsumerState<ConnectorsPage> {
     }
   }
 
-  /// DSH Web's Plugins page on its Connectors tab, which only exists while
-  /// the bundle is on: switched on first, but a refusal still lands there.
-  Future<void> _openOfficial() async {
-    try {
-      await ref.read(customMcpActionsProvider).ensure();
-    } on Object catch (_) {}
-    if (!mounted) return;
-    openDshWeb(context, ref, target: const DshWebTarget(panel: DshWebPanel.plugins, pluginsTab: 'connectors'));
-  }
-
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
@@ -321,20 +310,8 @@ class _ConnectorsPageState extends ConsumerState<ConnectorsPage> {
             ),
             const SizedBox(height: 24),
           ],
-          if (official)
-            ListPageCard(
-              children: [
-                ListPageRow(
-                  icon: AppIcons.web,
-                  title: l10n.mcpOfficialWeb,
-                  subtitle: l10n.mcpOfficialWebHint,
-                  subtitleMaxLines: 2,
-                  trailing: const Icon(AppIcons.openExternal, size: 16),
-                  onTap: _openOfficial,
-                ),
-              ],
-            ),
-          const SizedBox(height: 32),
+          const OfficialConnectorsCard(),
+          const SizedBox(height: 8),
         ],
       ],
     );

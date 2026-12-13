@@ -1,16 +1,15 @@
-// Custom MCP servers on 连接器与 MCP: the Connectors bundle is switched on by
-// the first change, the form sends the whole draft with the revision it was
-// made on, a stored secret stays a reference, rows switch and delete by id,
-// and the import sends each pick's id and digest.
+// 连接器与 MCP: the Connectors bundle is switched on by the first change, the
+// form sends the whole draft with the revision it was made on (and stops when
+// its server changed elsewhere), a stored secret stays a reference, rows
+// switch and delete by id, the import sends each pick's id and digest, and the
+// official connectors install at the Host's own version and switch here.
 
 import 'dart:async';
 
-import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/web_target.dart';
 import 'package:dsh_app/ui/plugins/connectors_page.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../chat/support/harness.dart';
@@ -25,6 +24,9 @@ class _Host extends FakePluginCarrier {
   List<Object?> rows = [];
   List<Object?> running = [];
 
+  /// Bundles besides the Connectors bundle itself.
+  List<Object?> bundles = [];
+
   @override
   Future<DshMuxLink> openLink(MuxOptions options) async => streams..host = this;
 }
@@ -32,6 +34,11 @@ class _Host extends FakePluginCarrier {
 class _Streams extends FakeMuxLink {
   late _Host host;
   late DshMuxFrameHandler _frame;
+  String? _servers;
+
+  /// The list as another client left it.
+  void pushServers() =>
+      _item(_servers!, {'available': true, 'revision': host.revision, 'servers': host.rows});
 
   @override
   void start({required DshMuxFrameHandler onFrame, required DshMuxLossHandler onLost}) {
@@ -55,6 +62,7 @@ class _Streams extends FakeMuxLink {
             },
           });
         case 'connectors/watchServers':
+          _servers = streamId;
           _item(streamId, {'available': true, 'revision': host.revision, 'servers': host.rows});
         case 'mcpManager/watch':
           _item(streamId, host.running);
@@ -88,11 +96,22 @@ void main() {
   setUp(() {
     host = _Host();
     client = DshClient.withCarrier(host);
+    // As rc.1 lists it: carried by the installation, not a profile dependency.
     host.handlers['pluginManager/listBundles'] = (_) => [
-      {'name': connectorsBundle, 'installed': true, 'enabled': host.enabled},
+      bundleJson(
+        connectorsBundle,
+        version: '0.3.0-rc.1',
+        installed: false,
+        enabled: host.enabled,
+        official: true,
+        optional: true,
+        removable: false,
+        availability: 'installation',
+      ),
+      ...host.bundles,
     ];
     host.handlers['pluginManager/setBundleEnabled'] = (args) {
-      host.enabled = args['enabled'] == true;
+      if (args['name'] == connectorsBundle) host.enabled = args['enabled'] == true;
       return {'application': 'applied', 'changed': true};
     };
     host.handlers['connectors/saveServer'] = (_) => null;
@@ -105,10 +124,7 @@ void main() {
     usePhoneView(tester);
     await client.mux.ready();
     await tester.pumpWidget(
-      testApp(
-        const ConnectorsPage(),
-        overrides: [activeConnectionProvider.overrideWithValue(AsyncData(fakeHost(client)))],
-      ),
+      testApp(const ConnectorsPage(), overrides: pluginOverrides(fakeHost(client))),
     );
     await pumpFrames(tester);
   }
@@ -128,9 +144,7 @@ void main() {
   testWidgets('adding a local command switches the bundle on, then saves the whole draft', (tester) async {
     host.enabled = false;
     await show(tester);
-    expect(find.text('在网页版管理官方连接器'), findsOneWidget);
-    await tester.tap(find.text('添加 MCP 服务器'));
-    await pumpFrames(tester);
+    await tapShown(tester, find.text('添加 MCP 服务器'));
     expect(host.argsOf('pluginManager/setBundleEnabled').single, {'name': connectorsBundle, 'enabled': true});
     expect(find.text('名称保存后不能改'), findsNothing);
 
@@ -298,6 +312,48 @@ void main() {
     });
     expect(find.text('导入了 2 个服务器'), findsOneWidget);
     expect(find.text('导入 MCP 服务器'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a form open while its server changed elsewhere does not put the old values back', (tester) async {
+    host.rows = [_docs];
+    host.handlers['connectors/saveServer'] = (_) => null;
+    await show(tester);
+    await tapShown(tester, find.text('docs'));
+    host
+      ..revision = 'r2'
+      ..rows = [
+        {
+          ..._docs,
+          'raw': {...(_docs['raw']! as Map<String, Object?>), 'url': 'https://mcp.example.com/v2'},
+        },
+      ];
+    host.streams.pushServers();
+    await pumpFrames(tester);
+    await tester.tap(find.text('保存'));
+    await pumpFrames(tester);
+    expect(find.text('这个服务器刚在别处改过，关掉重新打开再改'), findsOneWidget);
+    expect(host.argsOf('connectors/saveServer'), isEmpty);
+    await close(tester);
+  });
+
+  testWidgets('official connectors install at the Host version and switch as bundles', (tester) async {
+    host.bundles = [
+      bundleJson('@deepseek-ai/dsh-feishu', version: '0.3.0-rc.1', official: true, title: {'zh': '飞书'}),
+    ];
+    host.handlers['pluginManager/installBundle'] = (_) => installResult(target: '@deepseek-ai/dsh-dingtalk');
+    await show(tester);
+    await tester.scrollUntilVisible(find.text('官方连接器'), 200);
+    await pumpFrames(tester);
+    final feishu = find.byKey(const ValueKey('connector-feishu'));
+    final dingtalk = find.byKey(const ValueKey('connector-dingtalk'));
+    expect(find.descendant(of: feishu, matching: find.byType(Switch)), findsOneWidget);
+    await tapShown(tester, find.descendant(of: feishu, matching: find.byType(Switch)));
+    expect(host.argsOf('pluginManager/setBundleEnabled').last, {'name': '@deepseek-ai/dsh-feishu', 'enabled': false});
+
+    await tapShown(tester, find.descendant(of: dingtalk, matching: find.text('安装')));
+    await pumpFrames(tester, 4);
+    expect(host.argsOf('pluginManager/installBundle').single['spec'], '@deepseek-ai/dsh-dingtalk@0.3.0-rc.1');
     await close(tester);
   });
 

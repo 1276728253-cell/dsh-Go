@@ -125,7 +125,8 @@ class _McpImportSheetState extends ConsumerState<McpImportSheet> {
       children: [
         SheetTitleBar(
           l10n.mcpImportTitle,
-          onClose: _importing ? null : () => Navigator.of(context).pop(results?.values.any((r) => r.imported) ?? false),
+          // Null would be the bar's own close: an import that runs on keeps the sheet.
+          onClose: _importing ? () {} : () => Navigator.of(context).pop(results?.values.any((r) => r.imported) ?? false),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
@@ -183,7 +184,10 @@ class _McpImportSheetState extends ConsumerState<McpImportSheet> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
             child: results != null
-                ? FilledButton.tonal(onPressed: () => Navigator.of(context).pop(true), child: Text(l10n.commonDone))
+                ? FilledButton.tonal(
+                    onPressed: () => Navigator.of(context).pop(results.values.any((r) => r.imported)),
+                    child: Text(l10n.commonDone),
+                  )
                 : FilledButton(
                     onPressed: _importing || _picked.isEmpty ? null : _import,
                     child: _importing

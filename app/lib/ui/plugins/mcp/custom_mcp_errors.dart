@@ -34,6 +34,7 @@ String customMcpErrorText(L10n l10n, Object error) => switch (error) {
   CustomMcpUnavailableException(reason: CustomMcpUnavailable.refused, :final message) =>
     message == null || message.isEmpty ? l10n.mcpEnableFailed : '${l10n.mcpEnableFailed}: $message',
   CustomMcpUnavailableException() => l10n.mcpUnsupported,
+  CustomMcpChangedException() => l10n.mcpChangedElsewhere,
   DshRemoteException(code: 'connectors/conflict') => l10n.mcpConflict,
   DshRemoteException(:final message) when message.startsWith(_draftRefusal) => _problems(
     l10n,

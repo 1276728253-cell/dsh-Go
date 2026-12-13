@@ -80,15 +80,12 @@ void main() {
     );
 
     final sources = await client.scanMcpImports();
-    final echo = sources.expand((s) => s.servers).where((s) => s.name == 'echo' && s.blocked == null).firstOrNull;
-    if (echo != null) {
-      final results = await client.importMcpServers([echo]);
-      expect(results.single.status, isIn(['imported', 'failed']));
-      if (results.single.imported) {
-        final imported = (await list()).servers.singleWhere((s) => s.name == 'echo');
-        await client.removeCustomMcpServer(imported.id, revision: (await list()).revision!);
-      }
-    }
+    final echo = sources.expand((s) => s.servers).singleWhere((s) => s.name == 'echo');
+    expect(echo.blocked, isNull);
+    final results = await client.importMcpServers([echo]);
+    expect(results.single.imported, isTrue, reason: results.single.message);
+    final imported = (await list()).servers.singleWhere((s) => s.name == 'echo');
+    await client.removeCustomMcpServer(imported.id, revision: (await list()).revision!);
 
     await client.removeCustomMcpServer(row.id, revision: (await list()).revision!);
     expect((await list()).servers.where((s) => s.name == 'live-docs'), isEmpty);

@@ -65,6 +65,7 @@ class El {
   getAttribute(n) { return n in this.attrs ? String(this.attrs[n]) : null; }
   hasAttribute(n) { return n in this.attrs; }
   get className() { return this.attrs.class || ''; }
+  get id() { return this.attrs.id || ''; }
   getClientRects() { return [{}]; }
   click() {
     out.presses.push({ at: now - t0, name: this.name });

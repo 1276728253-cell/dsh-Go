@@ -25224,6 +25224,12 @@ abstract class L10n {
   /// **'这台主机的 DSH 不能在这里管理 MCP 服务器'**
   String get mcpUnsupported;
 
+  /// No description provided for @mcpChangedElsewhere.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个服务器刚在别处改过，关掉重新打开再改'**
+  String get mcpChangedElsewhere;
+
   /// No description provided for @mcpConflict.
   ///
   /// In zh, this message translates to:
@@ -25235,12 +25241,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'在网页版管理官方连接器'**
   String get mcpOfficialWeb;
-
-  /// No description provided for @mcpOfficialWebHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'飞书、企业微信、钉钉、腾讯会议、Notion、腾讯文档、Linear 的安装和开关'**
-  String get mcpOfficialWebHint;
 
   /// No description provided for @mcpNameHint.
   ///
@@ -25625,6 +25625,84 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'DSH 不接受这项配置：'**
   String get mcpBlockedDraft;
+
+  /// No description provided for @connectorsOfficial.
+  ///
+  /// In zh, this message translates to:
+  /// **'官方连接器'**
+  String get connectorsOfficial;
+
+  /// No description provided for @connectorFeishu.
+  ///
+  /// In zh, this message translates to:
+  /// **'飞书'**
+  String get connectorFeishu;
+
+  /// No description provided for @connectorWecom.
+  ///
+  /// In zh, this message translates to:
+  /// **'企业微信'**
+  String get connectorWecom;
+
+  /// No description provided for @connectorDingtalk.
+  ///
+  /// In zh, this message translates to:
+  /// **'钉钉'**
+  String get connectorDingtalk;
+
+  /// No description provided for @connectorTencentMeeting.
+  ///
+  /// In zh, this message translates to:
+  /// **'腾讯会议'**
+  String get connectorTencentMeeting;
+
+  /// No description provided for @connectorTencentDocs.
+  ///
+  /// In zh, this message translates to:
+  /// **'腾讯文档'**
+  String get connectorTencentDocs;
+
+  /// No description provided for @connectorFeishuHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在对话中使用飞书文档、消息及其他已授权的功能'**
+  String get connectorFeishuHint;
+
+  /// No description provided for @connectorWecomHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在对话中使用企业微信的文档、日程、会议、待办和消息'**
+  String get connectorWecomHint;
+
+  /// No description provided for @connectorDingtalkHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在对话中使用钉钉的日程、待办、文档、AI 表格、群聊和通讯录'**
+  String get connectorDingtalkHint;
+
+  /// No description provided for @connectorTencentMeetingHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在对话中使用腾讯会议的会议、录制、纪要和会议报告'**
+  String get connectorTencentMeetingHint;
+
+  /// No description provided for @connectorNotionHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在对话中使用 Notion 页面、数据库及其他已授权的内容'**
+  String get connectorNotionHint;
+
+  /// No description provided for @connectorTencentDocsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在对话中使用有权限的腾讯文档内容'**
+  String get connectorTencentDocsHint;
+
+  /// No description provided for @connectorLinearHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在对话中使用 Linear 的问题、项目和评论'**
+  String get connectorLinearHint;
 
   /// No description provided for @mediaGenerateTile.
   ///
@@ -34581,7 +34659,7 @@ abstract class L10n {
   /// No description provided for @connectorsHint.
   ///
   /// In zh, this message translates to:
-  /// **'官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。'**
+  /// **'飞书、钉钉这些官方连接器，和主机上运行的 MCP 服务器。连接器开启后，在「账号」里登录。'**
   String get connectorsHint;
 
   /// No description provided for @connectorsAccounts.

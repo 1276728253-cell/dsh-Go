@@ -79,6 +79,29 @@ void main() {
       expect(landed(run), isTrue);
     }, skip: skip);
 
+    test('by its whole registration id, whatever its label', () async {
+      final run = await page({
+        'open': {'panel': 'plugins', 'pluginsTab': 'connectors'},
+        'tabs': [
+          {'id': 'extra-connectors', 'label': '更多连接'},
+          connectors,
+        ],
+      });
+      expect(pressed(run), ['插件', '连接器']);
+      expect(run.view, 'tab:connectors');
+
+      final other = await page({
+        'open': {'panel': 'plugins', 'pluginsTab': 'extra'},
+        'tabs': [
+          connectors,
+          {'id': 'extra', 'label': 'Acme 工具'},
+        ],
+      });
+      expect(pressed(other), ['插件', 'Acme 工具']);
+      expect(other.view, 'tab:extra');
+      expect(landed(other), isTrue);
+    }, skip: skip);
+
     test('a tab already chosen is not pressed again', () async {
       final run = await page({
         'open': {'panel': 'plugins', 'pluginsTab': 'connectors'},

@@ -171,7 +171,7 @@ class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
     if (errors.isNotEmpty) return;
     setState(() => _saving = true);
     try {
-      await ref.read(customMcpActionsProvider).save(draft, id: widget.existing?.id);
+      await ref.read(customMcpActionsProvider).save(draft, base: widget.existing);
       if (!mounted) return;
       Feel.tick();
       _clean = _signature();
@@ -210,7 +210,7 @@ class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
       _formError = null;
     });
     try {
-      await ref.read(customMcpActionsProvider).remove(existing.id);
+      await ref.read(customMcpActionsProvider).remove(existing);
       if (!mounted) return;
       Feel.thud();
       _clean = _signature();
@@ -688,6 +688,13 @@ class _SecretField extends StatefulWidget {
 
 class _SecretFieldState extends State<_SecretField> {
   bool _obscure = true;
+
+  @override
+  void didUpdateWidget(_SecretField old) {
+    super.didUpdateWidget(old);
+    // A value made secret again starts hidden, whatever it showed before.
+    if (widget.secret && !old.secret) _obscure = true;
+  }
 
   @override
   Widget build(BuildContext context) {

@@ -13560,13 +13560,13 @@ class L10nZh extends L10n {
   String get mcpUnsupported => '这台主机的 DSH 不能在这里管理 MCP 服务器';
 
   @override
+  String get mcpChangedElsewhere => '这个服务器刚在别处改过，关掉重新打开再改';
+
+  @override
   String get mcpConflict => '服务器列表刚变过，请再试一次';
 
   @override
   String get mcpOfficialWeb => '在网页版管理官方连接器';
-
-  @override
-  String get mcpOfficialWebHint => '飞书、企业微信、钉钉、腾讯会议、Notion、腾讯文档、Linear 的安装和开关';
 
   @override
   String get mcpNameHint => '字母、数字、- 或 _，最多 32 个字符';
@@ -13783,6 +13783,45 @@ class L10nZh extends L10n {
 
   @override
   String get mcpBlockedDraft => 'DSH 不接受这项配置：';
+
+  @override
+  String get connectorsOfficial => '官方连接器';
+
+  @override
+  String get connectorFeishu => '飞书';
+
+  @override
+  String get connectorWecom => '企业微信';
+
+  @override
+  String get connectorDingtalk => '钉钉';
+
+  @override
+  String get connectorTencentMeeting => '腾讯会议';
+
+  @override
+  String get connectorTencentDocs => '腾讯文档';
+
+  @override
+  String get connectorFeishuHint => '在对话中使用飞书文档、消息及其他已授权的功能';
+
+  @override
+  String get connectorWecomHint => '在对话中使用企业微信的文档、日程、会议、待办和消息';
+
+  @override
+  String get connectorDingtalkHint => '在对话中使用钉钉的日程、待办、文档、AI 表格、群聊和通讯录';
+
+  @override
+  String get connectorTencentMeetingHint => '在对话中使用腾讯会议的会议、录制、纪要和会议报告';
+
+  @override
+  String get connectorNotionHint => '在对话中使用 Notion 页面、数据库及其他已授权的内容';
+
+  @override
+  String get connectorTencentDocsHint => '在对话中使用有权限的腾讯文档内容';
+
+  @override
+  String get connectorLinearHint => '在对话中使用 Linear 的问题、项目和评论';
 
   @override
   String get mediaGenerateTile => '生成';
@@ -18728,7 +18767,7 @@ class L10nZh extends L10n {
   String get connectorsEntrySubtitle => '官方连接器的账号，和主机上的 MCP 服务器';
 
   @override
-  String get connectorsHint => '官方连接器登录的账号，和主机上运行的 MCP 服务器。连接器的开关在「DSH 官方」插件里。';
+  String get connectorsHint => '飞书、钉钉这些官方连接器，和主机上运行的 MCP 服务器。连接器开启后，在「账号」里登录。';
 
   @override
   String get connectorsAccounts => '账号';
