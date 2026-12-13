@@ -88,6 +88,13 @@ const cases = [
     "title": "tail positive byte count retains the suffix",
     "command": "tail -c2 input.bin",
     "stdoutHex": "ff0a"
+  },
+  {
+    "title": "head rejects a whitespace-prefixed negative byte token with junk",
+    "command": "head -c ' -2junk' input.bin",
+    "stdoutHex": "",
+    "exitCode": 1,
+    "stderr": "head: invalid number of bytes\n"
   }
 ];
 
@@ -106,9 +113,9 @@ for (const query of cases) test(query.title, async t => {
   assert.equal(runtime.live.size, 0);
   assert.equal(runtime.prepared.size, 0);
   await assertCommand(runtime, ['bash', '-c', query.command], {
-    exitCode: 0,
+    exitCode: query.exitCode ?? 0,
     stdout: Buffer.from(query.stdoutHex, 'hex'),
-    stderr: Buffer.alloc(0),
+    stderr: Buffer.from(query.stderr ?? '', 'utf8'),
   }, {
     cwd: work,
     env: { LC_ALL: 'C.UTF-8', LANG: 'C.UTF-8' },
