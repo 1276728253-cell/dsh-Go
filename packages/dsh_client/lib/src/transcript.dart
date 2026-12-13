@@ -1356,12 +1356,11 @@ class _TurnTracer {
       case ToolResultEvent(:final callId):
         final tool = tools.remove(callId);
         if (tool == null) break;
-        for (final entry in approvals.entries.toList()) {
-          if (entry.value.event.callId == callId) {
-            spans.add(_approvalSpan(entry.value, event.time, cutShort: true));
-            approvals.remove(entry.key);
-          }
-        }
+        approvals.removeWhere((_, asked) {
+          if (asked.event.callId != callId) return false;
+          spans.add(_approvalSpan(asked, event.time, cutShort: true));
+          return true;
+        });
         spans.add(_toolSpan(tool, end: event.time, failed: event.isError));
         boundary = event.time;
       case StepEndedEvent() || UserMessageEvent():
