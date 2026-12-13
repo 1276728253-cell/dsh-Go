@@ -143,6 +143,7 @@ export function createChildProcessFacade(spawnJob) {
   function exec(command, options = {}, callback) {
     if (typeof options === 'function') { callback = options; options = {}; }
     validText(command, 'command');
+    options ??= {};
     return execFile(typeof options.shell === 'string' ? options.shell : 'sh', ['-c', command], { ...options, shell: false }, callback);
   }
   exec[promisify.custom] = (command, options) => {
