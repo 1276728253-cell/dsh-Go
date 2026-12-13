@@ -640,12 +640,7 @@ void main() {
         endedGeneration: 3,
         completion: 'completed',
       ),
-      PhoneTaskStatus(
-        id: 1,
-        runId: 'epoch:1',
-        endedRunId: 'epoch:1',
-        completion: 'completed',
-      ),
+      PhoneTaskStatus(id: 1, runId: 'epoch:1', endedRunId: 'epoch:1', completion: 'completed'),
       PhoneTaskStatus(id: 3, runId: 'epoch:3', generation: 1, active: true),
     ]) {
       phone.pushes.add(PhoneStatus(task: task));
