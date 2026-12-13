@@ -120,7 +120,7 @@ export function createChildProcessFacade(spawnJob) {
       if (bytes.length > remaining) {
         if (remaining) buffers[label].push(bytes.subarray(0, remaining));
         failure = Object.assign(new RangeError(`${label} maxBuffer length exceeded`), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' });
-        child.kill();
+        child.kill(options.killSignal ?? 'SIGTERM');
       } else buffers[label].push(bytes);
       sizes[label] += bytes.length;
     });
