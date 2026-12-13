@@ -276,6 +276,7 @@ export function createHttpDispatcher({
             if (handler.onUpgrade(incoming.statusCode, incoming.rawHeaders, socket) === false) {
               throw new TypeError('HTTP upgrade was refused');
             }
+            if (done) { socket.destroy(); return; }
             done = true;
             retire();
           } catch (error) { socket.destroy(); fail(error); }
