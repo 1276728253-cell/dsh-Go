@@ -9,12 +9,12 @@ import {fixture, proposal, harness} from './fixtures/companion-notes-runner-fixt
 import {notesSystem, notesModelInput, notesInputEstimate, NOTES_LIMITS} from '../bridge/dsh-go-bridge/lib/companion/notes-content.js';
 
 const finalUsage = {output_tokens: 13, cache_read_input_tokens: 7, vendor_field: 'actual-cumulative-final'};
-async function source(t, contextWindow = 64000, responseEvents) {
+async function source(t, contextWindow = 64000, wire) {
   const requests = [];
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
     requests.push({method: req.method, url: req.url, headers: req.headers, body: JSON.parse(Buffer.concat(chunks))});
-    const events = responseEvents ?? [
+    const events = [
       {type: 'message_start', message: {usage: {input_tokens: 17, cache_read_input_tokens: 3}}},
       {type: 'content_block_start', index: 0, content_block: {type: 'text', text: ''}},
       {type: 'content_block_delta', index: 0, delta: {type: 'text_delta', text: JSON.stringify(proposal)}},
@@ -23,7 +23,7 @@ async function source(t, contextWindow = 64000, responseEvents) {
       {type: 'message_stop'},
     ];
     res.writeHead(200, {'content-type': 'text/event-stream'});
-    res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+    res.end(wire ?? events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {server.closeAllConnections(); await new Promise(resolve => server.close(resolve));});
@@ -65,7 +65,7 @@ for (const complete of [true, false]) {
       ...complete ? [] : [{type: 'content_block_start', index: 0, content_block: {type: 'text', text: ''}}],
       {type: 'message_delta', delta: {stop_reason: 'refusal', stop_details: {explanation: 'synthetic refused request'}}, usage: finalUsage},
       {type: 'message_stop'},
-    ]);
+    ].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
     const runner = await f.run();
     const snapshot = f.store.snapshot(f.body.taskId);
     const step = snapshot.steps.find(step => step.stepKey === 'model');
