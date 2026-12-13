@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -154,4 +155,188 @@ void main() {
     );
     h.expectNoGeneration();
   });
+
+  for (final scenario in [
+    (name: 'closed book context removes a completed temporary write', close: true, failDelete: false, replace: false),
+    (name: 'open book context adopts a completed temporary write', close: false, failDelete: false, replace: false),
+    (name: 'temporary deletion failure preserves the book rejection', close: true, failDelete: true, replace: false),
+    (name: 'rejected book replacement removes overwritten staging only', close: true, failDelete: false, replace: true),
+  ]) {
+    test(scenario.name, () async {
+      final h = await ScriptFixture.open();
+      final character = await h.card('Book write');
+      final chat = await h.engine.createChat(character);
+      final context = await h.context(chat, characterId: character);
+      final previous = scenario.replace
+          ? await h.bridge.createBook(context.id, 'Before', {'name': 'Before', 'entries': <String, Object?>{}})
+          : null;
+      final previousRef = previous?.ref as TavernScriptStandaloneBookRef?;
+      final previousFile = previousRef == null
+          ? null
+          : File('${h.root.path}/lorebooks/${previousRef.bookId}.json');
+      final original = previousFile == null ? null : await previousFile.readAsBytes();
+      if (previousFile != null) {
+        await File('${previousFile.path}.writing').writeAsString(
+          jsonEncode({'name': 'Abandoned', 'entries': <String, Object?>{}}),
+          flush: true,
+        );
+      }
+      final candidate = {'name': 'After', 'entries': <String, Object?>{}};
+      final writes = <({String path, String text})>[];
+      var closedAfterWrite = false;
+      var deleteCalls = 0;
+      TavernScriptBookSnapshot? result;
+      Object? failure;
+      try {
+        result = await _withBookWrite(
+          h.root,
+          () => previous == null
+              ? h.bridge.createBook(context.id, 'Written book', candidate)
+              : h.bridge.replaceBook(context.id, previous.ref, candidate, expectedVersion: previous.version),
+          (file) async {
+            writes.add((path: file.path, text: await file.readAsString()));
+            if (scenario.close) {
+              await h.bridge.closeContext(context.id);
+              closedAfterWrite = true;
+            }
+          },
+          deleteFile: (file, recursive) async {
+            deleteCalls++;
+            if (scenario.failDelete) {
+              throw FileSystemException('Temporary deletion failed.', file.path);
+            }
+            return file.delete(recursive: recursive);
+          },
+        );
+      } catch (error) {
+        failure = error;
+      }
+
+      // Assert outside the write hook: the writer also wraps hook failures.
+      expect(writes, hasLength(1));
+      expect(closedAfterWrite, scenario.close);
+      final written = writes.single;
+      final temporary = File(written.path);
+      final physical = File(written.path.substring(0, written.path.length - '.writing'.length));
+      final leaf = physical.uri.pathSegments.last;
+      final bookId = leaf.substring(0, leaf.length - '.json'.length);
+      final resourceId = 'lorebook:$bookId';
+      final envelope = scriptMap(jsonDecode(written.text));
+      expect(scriptMap(envelope['book'])['name'], 'After');
+      expect(scriptMap(envelope['book'])['entries'], isEmpty);
+      if (previousFile != null) expect(physical.path, previousFile.path);
+
+      if (scenario.close) {
+        expect(result, isNull);
+        final operation = await _closedBookWriteOperation(h, failure, resourceId);
+        expect(operation.before['present'], scenario.replace);
+        expect(operation.after['rawText'], written.text);
+        if (original == null) {
+          expect(await physical.exists(), isFalse);
+        } else {
+          expect(await physical.readAsBytes(), original);
+          expect(operation.before['rawText'], utf8.decode(original));
+        }
+        expect(await temporary.exists(), scenario.failDelete);
+        expect(deleteCalls, 1);
+        if (scenario.failDelete) expect(await temporary.readAsString(), written.text);
+        expect(await h.engine.listAuthoringRevisions(resourceId), hasLength(scenario.replace ? 1 : 0));
+      } else {
+        expect(failure, isNull);
+        expect(result, isNotNull);
+        final created = result!;
+        expect((created.ref as TavernScriptStandaloneBookRef).bookId, bookId);
+        expect(scriptMap(jsonDecode(await physical.readAsString()))['book'], created.book);
+        expect(await temporary.exists(), isFalse);
+        expect(deleteCalls, 0);
+        final revisions = await h.engine.listAuthoringRevisions(resourceId);
+        expect(revisions, hasLength(1));
+        final revision = revisions.single;
+        final operation = await h.engine.readAuthoringOperation(revision.operationId, domainId: revision.domainId);
+        expect(operation, isNotNull);
+        final recorded = operation!;
+        expect(recorded.state, TavernAuthoringOperationState.published);
+        expect(recorded.committed, isTrue);
+        expect(recorded.historyPending, isFalse);
+      }
+      h.expectNoGeneration();
+    });
+  }
+}
+
+Future<TavernAuthoringOperation> _closedBookWriteOperation(
+  ScriptFixture h,
+  Object? failure,
+  String resourceId,
+) async {
+  expect(failure, scriptError(TavernScriptErrorCode.storage));
+  final error = failure! as TavernScriptException;
+  expect(error.committed, isFalse);
+  final issue = error.issues.singleWhere((issue) => issue.code == 'resource_write_failed');
+  expect(issue.committed, isFalse);
+  final details = issue.details;
+  expect(details['physicalResourceId'], resourceId);
+  expect(details['state'], 'notAdopted');
+  expect(details['committed'], isFalse);
+  expect(details['historyPending'], isFalse);
+  final operation = await h.engine.readAuthoringOperation(
+    details['operationId']! as String,
+    domainId: details['domainId']! as String,
+  );
+  expect(operation, isNotNull);
+  final recorded = operation!;
+  expect(recorded.physicalResourceId, resourceId);
+  expect(recorded.state, TavernAuthoringOperationState.notAdopted);
+  expect(recorded.committed, isFalse);
+  expect(recorded.historyPending, isFalse);
+  expect(recorded.issue?.type, 'TavernScriptException');
+  expect(recorded.issue?.message, startsWith('TavernScriptException(closedContext, context):'));
+  return recorded;
+}
+
+Future<T> _withBookWrite<T>(
+  Directory root,
+  Future<T> Function() action,
+  Future<void> Function(File) afterWrite, {
+  required Future<FileSystemEntity> Function(File, bool) deleteFile,
+}) {
+  final parent = Zone.current;
+  final folder = Directory('${root.path}/lorebooks').absolute.uri;
+  return IOOverrides.runZoned(
+    action,
+    createFile: (path) {
+      final real = parent.run(() => File(path));
+      if (parent.run(() => real.parent.absolute.uri) != folder || !real.path.endsWith('.json.writing')) return real;
+      return _AfterBookWriteFile(real, afterWrite, deleteFile);
+    },
+  );
+}
+
+class _AfterBookWriteFile implements File {
+  _AfterBookWriteFile(this.real, this.afterWrite, this.deleteFile);
+  final File real;
+  final Future<void> Function(File) afterWrite;
+  final Future<FileSystemEntity> Function(File, bool) deleteFile;
+  @override
+  String get path => real.path;
+  @override
+  Future<bool> exists() => real.exists();
+  @override
+  Future<File> writeAsString(
+    String contents, {
+    FileMode mode = FileMode.write,
+    Encoding encoding = utf8,
+    bool flush = false,
+  }) async {
+    final written = await real.writeAsString(contents, mode: mode, encoding: encoding, flush: flush);
+    await afterWrite(real);
+    return written;
+  }
+
+  @override
+  Future<File> rename(String newPath) => real.rename(newPath);
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) => deleteFile(real, recursive);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
