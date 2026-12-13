@@ -18,7 +18,7 @@ enum OverWords {
 
 const _backchannel = [
   '嗯哼', '嗯', '哦', '噢', '喔', '啊', '呃', '对', '是的', '是', '好的', '好', '行', '明白', '了解', '可以', '没错', //
-  'mhm', 'mmhmm', 'uhhuh', 'okay', 'ok', 'yeah', 'yes', 'yep', 'right', 'sure', 'got it', 'gotit', 'i see', 'isee',
+  'mhm', 'mmhmm', 'uhhuh', 'okay', 'ok', 'yeah', 'yes', 'yep', 'right', 'sure', 'gotit', 'isee',
 ];
 
 const _stop = [
@@ -37,7 +37,7 @@ OverWords overWords(String text) {
   // Made only of agreement sounds, in any run: 嗯嗯、对对对、好的好的、ok ok.
   var rest = tight;
   while (rest.isNotEmpty) {
-    final word = _backchannel.map((w) => w.replaceAll(' ', '')).where(rest.startsWith).firstOrNull;
+    final word = _backchannel.where(rest.startsWith).firstOrNull;
     if (word == null) return OverWords.speech;
     rest = rest.substring(word.length);
   }
