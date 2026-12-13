@@ -56,10 +56,32 @@ async function download(node, path, options, budget) {
   }
 }
 
+// npm normalizes bin metadata without rewriting the archived package.json.
+function binEntries(manifest) {
+  const value = manifest.bin;
+  const entries = typeof value === 'string' ? [[manifest.name.split('/').at(-1), value]] :
+    value && typeof value === 'object' && !Array.isArray(value) ? Object.entries(value) : undefined;
+  if (entries === undefined) return;
+  for (const entry of entries) {
+    const [command, path] = entry;
+    if (!command || command === '.' || command === '..' || /[\\/:\0]/.test(command) ||
+        typeof path !== 'string') return;
+    const target = path.startsWith('./') ? path.slice(2) : path;
+    if (/[\\:\0]/.test(target) || target.split('/').some(part => !part || part === '.' || part === '..')) return;
+    entry[1] = target;
+  }
+  return entries.sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0);
+}
+
 function checkManifest(expected, actual) {
   for (const field of manifestFields) {
-    if (!isDeepStrictEqual(expected[field], actual[field]))
-      throw registryError(`${expected.name}: archive manifest differs from locked ${field}`);
+    if (isDeepStrictEqual(expected[field], actual[field])) continue;
+    if (field === 'bin') {
+      const left = binEntries(expected), right = binEntries(actual);
+      // Unsupported raw arrays must never alias the canonical entry tuples.
+      if (left !== undefined && right !== undefined && isDeepStrictEqual(left, right)) continue;
+    }
+    throw registryError(`${expected.name}: archive manifest differs from locked ${field}`);
   }
 }
 
