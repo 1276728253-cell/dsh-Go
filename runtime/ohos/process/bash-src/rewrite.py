@@ -617,12 +617,15 @@ function ohosCompareLargeDecimal(left, right, negative) {
            '(s.includes("x")||s.includes("X")&&(ohosDirectory||(i&73)!==0))&&(u|=1)')
     change(chmod, 'p(r,g.mode)', 'p(r,g.mode,g.isDirectory)')
     change(chmod, 'p(f,o.stat.mode)', 'p(f,o.stat.mode,o.stat.isDirectory)')
-    # A literal '-' uses the existing batch stdin byte carrier. Only ordinary
-    # files add input accounting; metadata headers still need UTF-8 encoding.
+    # Consume batch stdin lazily and once per invocation, so file-only calls
+    # do not mark it read. Only ordinary files add input accounting; headers
+    # retain their existing UTF-8 encoding.
     head_tail = 'chunks/chunk-CGI6V2HW.js'
+    change(head_tail, 'x=0;for(let m=0;m<l.length;m++)',
+           'x=0,ohosStdinRead=!1;for(let m=0;m<l.length;m++)')
     change(head_tail, 'let p=e.fs.resolvePath(e.cwd,c);if((await e.fs.stat(p)).size>',
            'let p=c==="-"?null:e.fs.resolvePath(e.cwd,c);if(p!==null&&(await e.fs.stat(p)).size>')
-    change(head_tail, 'let d=await b(e.fs,p);', 'let d=p===null?e.stdin:await b(e.fs,p);')
+    change(head_tail, 'let d=await b(e.fs,p);', 'let d=p===null?(ohosStdinRead?"":(ohosStdinRead=!0,e.stdin)):await b(e.fs,p);')
     change(head_tail, 'g+=d.length,e.executionScope?.consumeInput(d.length,i),B&&',
            'g+=d.length,p!==null&&e.executionScope?.consumeInput(d.length,i),B&&')
     change(head_tail, 'o.append(I(`==> ${c} <==\n`))',
