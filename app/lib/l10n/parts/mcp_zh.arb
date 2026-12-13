@@ -8,7 +8,7 @@
   "mcpUnsupported": "这台主机的 DSH 不能在这里管理 MCP 服务器",
   "mcpChangedElsewhere": "这个服务器刚在别处改过，关掉重新打开再改",
   "mcpConflict": "服务器列表刚变过，请再试一次",
-  "mcpOfficialWeb": "在网页版管理官方连接器",
+  "mcpSignIn": "登录",
   "mcpNameHint": "字母、数字、- 或 _，最多 32 个字符",
   "mcpNameFixed": "名称保存后不能改",
   "mcpNameRequired": "请填写名称",

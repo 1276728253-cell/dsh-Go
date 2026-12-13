@@ -13566,7 +13566,7 @@ class L10nZh extends L10n {
   String get mcpConflict => '服务器列表刚变过，请再试一次';
 
   @override
-  String get mcpOfficialWeb => '在网页版管理官方连接器';
+  String get mcpSignIn => '登录';
 
   @override
   String get mcpNameHint => '字母、数字、- 或 _，最多 32 个字符';
@@ -18819,7 +18819,7 @@ class L10nZh extends L10n {
   String get connectorsEntrySubtitle => '官方连接器的账号，和主机上的 MCP 服务器';
 
   @override
-  String get connectorsHint => '飞书、钉钉这些官方连接器，和主机上运行的 MCP 服务器。连接器开启后，在「账号」里登录。';
+  String get connectorsHint => '飞书、钉钉这些官方连接器，和主机上运行的 MCP 服务器。点开一个连接器登录它的账号。';
 
   @override
   String get connectorsAccounts => '账号';

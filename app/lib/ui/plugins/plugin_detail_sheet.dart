@@ -24,6 +24,7 @@ import '../share_code/plugin_share_sheet.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'config/plugin_config_entries.dart';
+import 'connector_accounts.dart';
 import 'engagement_widgets.dart';
 import 'market_disclaimer.dart';
 import 'market_widgets.dart';
@@ -553,6 +554,14 @@ class BundleSheet extends ConsumerWidget {
                 ),
                 const SizedBox(height: 16),
               ],
+              // Signing in to what the plugin connects (飞书, Notion ...).
+              if (!gone && bundle.enabled)
+                ConnectorAccountSection(
+                  where: (account) => account.packageName == bundle.name,
+                  hint: true,
+                  margin: EdgeInsets.zero,
+                  gap: 16,
+                ),
               ListPageCard(
                 margin: EdgeInsets.zero,
                 children: [
