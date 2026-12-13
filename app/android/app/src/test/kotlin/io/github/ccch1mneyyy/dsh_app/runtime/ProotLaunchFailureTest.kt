@@ -12,7 +12,12 @@ class ProotLaunchFailureTest {
 
     private val prootAssertion =
         "./tracee/event.c:704: int handle_tracee_event(Tracee *, int): assertion \"IS_IN_SYSENTER(tracee)\" failed"
-    private val reported = execErrors + prootAssertion
+    private val prootAssertions = listOf(
+        prootAssertion,
+        "./tracee/event.c:714: int handle_tracee_event(Tracee *, int): assertion \"IS_IN_SYSENTER(tracee)\" failed",
+        "./tracee/event.c:723: int handle_tracee_event(Tracee *, int): assertion \"IS_IN_SYSENTER(tracee)\" failed",
+    )
+    private val reported = execErrors + prootAssertions
 
     private fun classify(
         tail: List<String>,
@@ -74,6 +79,16 @@ class ProotLaunchFailureTest {
         for (line in listOf(
             prootAssertion.replace("./tracee/event.c", "./plugin.c"),
             prootAssertion.replace("IS_IN_SYSENTER(tracee)", "plugin_state"),
+            prootAssertion.replace("./tracee/event.c", "./tracee/eventXc"),
+            prootAssertion.replace("handle_tracee_event", "other_event"),
+            prootAssertion.replace(":704:", "::"),
+            prootAssertion.replace(":704:", ":line:"),
+            prootAssertion.replace(":704:", ":-714:"),
+            prootAssertion.replace(":704:", ":714.0:"),
+            "$prootAssertion extra",
+            "assertion \"IS_IN_SYSENTER(tracee)\" failed",
+            "proot warning: can't sanitize binding \"/apex\": No such file or directory",
+            "proot warning: signal 6 received from process 12345",
             "Permission denied",
             "Too many symbolic links encountered",
             "proot error: can't chmod '/tmp/proot-file': No such file or directory",
