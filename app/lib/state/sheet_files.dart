@@ -182,13 +182,18 @@ List<SheetGrid> parseXlsx(Uint8List bytes, {int maxCells = 250000, int maxRows =
   for (final (index, sheet) in sheets.indexed) {
     final xml = part(sheet.target);
     if (xml == null) continue;
-    var grid = _sheet(sheet.name, xml, shared, styles, date1904, maxRows, budget);
-    budget -= grid.rows.length * grid.columns;
-    if (budget <= 0 && index + 1 < sheets.length && !grid.truncated) {
-      // Later visible sheets still remain unread under the shared budget.
-      grid = SheetGrid(name: grid.name, rows: grid.rows, truncated: true);
-    }
+    final grid = _sheet(
+      sheet.name,
+      xml,
+      shared,
+      styles,
+      date1904,
+      maxRows,
+      budget,
+      hasLaterSheet: index + 1 < sheets.length,
+    );
     grids.add(grid);
+    budget -= grid.rows.length * grid.columns;
     if (budget <= 0) break;
   }
   if (grids.isEmpty) throw const SheetFormatException('no sheets');
@@ -202,8 +207,9 @@ SheetGrid _sheet(
   _Styles styles,
   bool date1904,
   int maxRows,
-  int maxCells,
-) {
+  int maxCells, {
+  required bool hasLaterSheet,
+}) {
   final cells = <int, Map<int, String>>{};
   var truncated = false;
   var count = 0;
@@ -226,7 +232,7 @@ SheetGrid _sheet(
     if (r == null || c == null) return;
     final text = _cellText(type, value, inline?.toString(), style, shared, styles, date1904);
     if (text.isNotEmpty) {
-      // An exact fit is complete unless a later nonempty value is omitted.
+      // Reject an extra value before it can change the retained width.
       if (count >= maxCells) {
         truncated = true;
         return;
@@ -267,7 +273,10 @@ SheetGrid _sheet(
       case _Tag(name: 'c', closing: true):
         flush();
         col = null;
-        if (truncated) break loop;
+        if (truncated || (hasLaterSheet && count >= maxCells)) {
+          truncated = true;
+          break loop;
+        }
       case _Tag(name: 'v', closing: false, :final selfClosing):
         inValue = !selfClosing;
         value = '';
