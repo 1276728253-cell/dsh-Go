@@ -365,7 +365,10 @@ String formatSheetNumber(double value, String? format, {bool date1904 = false}) 
   final kind = _formatKind(code);
   switch (kind) {
     case _NumberKind.date || _NumberKind.dateTime || _NumberKind.time:
-      final epoch = date1904 ? DateTime.utc(1904) : DateTime.utc(1899, 12, 30);
+      // Before Excel's fictitious leap day, serial 1 is 1900-01-01.
+      final epoch = date1904
+          ? DateTime.utc(1904)
+          : DateTime.utc(1899, 12, value >= 1 && value < 60 ? 31 : 30);
       final ms = (value * Duration.millisecondsPerDay).round();
       final at = epoch.add(Duration(milliseconds: ms));
       String two(int v) => v.toString().padLeft(2, '0');
