@@ -21,18 +21,10 @@ void main() {
     test('queued import only accepts its requested specification: $wantedVersion', () async {
       const name = 'shared-version-plugin';
       final firstShare = PluginShare(
-        SharedPlugin.fromInstalledSource(
-          name: name,
-          source: '$name@1.0.0',
-          version: '1.0.0',
-        )!,
+        SharedPlugin.fromInstalledSource(name: name, source: '$name@1.0.0', version: '1.0.0')!,
       );
       final nextShare = PluginShare(
-        SharedPlugin.fromInstalledSource(
-          name: name,
-          source: '$name@$wantedVersion',
-          version: wantedVersion,
-        )!,
+        SharedPlugin.fromInstalledSource(name: name, source: '$name@$wantedVersion', version: wantedVersion)!,
       );
       final carrier = FakePluginCarrier();
       final client = DshClient.withCarrier(carrier);

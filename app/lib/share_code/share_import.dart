@@ -804,8 +804,9 @@ class QueuedPluginRunner implements ImportPluginRunner {
   Future<PluginStepOutcome> install(PluginInstallRequest request) async {
     final job = await installs.install(request);
     return switch (job.phase) {
-      PluginInstallPhase.succeeded when job.request.spec == request.spec =>
-        PluginStepOutcome.ok(needsRestart: job.needsRestart),
+      PluginInstallPhase.succeeded when job.request.spec == request.spec => PluginStepOutcome.ok(
+        needsRestart: job.needsRestart,
+      ),
       PluginInstallPhase.cancelled => PluginStepOutcome.failed(appL10n.commonCancelled),
       _ => PluginStepOutcome.failed(job.failure?.title ?? appL10n.pluginsInstallFailed),
     };
