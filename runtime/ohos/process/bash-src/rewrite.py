@@ -654,6 +654,17 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(find, '{matches:t.mtime>n,pruned:!1,printed:!1}',
            '{matches:(t.mtimeMs??t.mtime)>n,pruned:!1,printed:!1}')
 
+    # Treat the first relative path component like subsequent components.
+    # Keep the original path for the complete glob match and printed output.
+    change(find, 's.toLowerCase().includes(i.toLowerCase())',
+           '("/"+s).toLowerCase().includes(i.toLowerCase())')
+    change(find, 's.includes(i)',
+           '("/"+s).includes(i)')
+    change(find, 'n.toLowerCase().includes(u.toLowerCase())',
+           '("/"+n).toLowerCase().includes(u.toLowerCase())')
+    change(find, 'n.includes(u)',
+           '("/"+n).includes(u)')
+
     # File timestamp predicates keep the filesystem's fractional precision;
     # Date remains the existing fallback when no numeric timestamp is supplied.
     change(index, 'return o!==null&&(a===null||o.mtime>a.mtime)',
