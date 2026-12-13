@@ -31,11 +31,23 @@ export function nodeScriptAvailable() {
 // CommonJS Worker({eval:true}) skips that ESM preload path on fixed Node 24.
 // Source travels as workerData, never as an expanded URL in the host thread.
 const inlineBootstrap = new URL('data:text/javascript;dsh-ohos-inline,' + encodeURIComponent(`
-import { createRequire, Module } from 'node:module';
+import { createRequire, Module, builtinModules } from 'node:module';
 import { Script, constants } from 'node:vm';
 import { workerData } from 'node:worker_threads';
 import outputConsole from 'node:console';
 const { source, mode, filename, base } = workerData.dshOhosNodeScript.inline;
+const require = createRequire(base);
+// Eval and print expose lazy builtin names; stdin keeps ordinary script globals.
+if (mode !== 'stdin') {
+  for (const name of builtinModules) {
+    if (name.startsWith('_') || name.includes('/') || Object.hasOwn(globalThis, name)) continue;
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      get() { return require(name); },
+      set(value) { delete globalThis[name]; globalThis[name] = value; },
+    });
+  }
+}
 if (mode === 'stdin') process.argv.splice(1, 0, '-');
 let script;
 try {
@@ -46,7 +58,7 @@ try {
   await import('dsh-ohos-inline:source');
 }
 if (script) {
-  globalThis.require = createRequire(base);
+  globalThis.require = require;
   globalThis.module = new Module(filename);
   globalThis.module.filename = base;
   globalThis.module.paths = globalThis.require.resolve.paths('_');
