@@ -169,5 +169,13 @@
   "connectorTencentMeetingHint": "在对话中使用腾讯会议的会议、录制、纪要和会议报告",
   "connectorNotionHint": "在对话中使用 Notion 页面、数据库及其他已授权的内容",
   "connectorTencentDocsHint": "在对话中使用有权限的腾讯文档内容",
-  "connectorLinearHint": "在对话中使用 Linear 的问题、项目和评论"
+  "connectorLinearHint": "在对话中使用 Linear 的问题、项目和评论",
+  "connectorStillRemoving": "「{title}」还在卸载，等它卸完再装",
+  "@connectorStillRemoving": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  }
 }

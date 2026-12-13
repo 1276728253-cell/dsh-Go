@@ -4265,6 +4265,7 @@
   "connectorNotionHint": "Use Notion pages, databases and other authorized content in conversations",
   "connectorTencentDocsHint": "Use the Tencent Docs content you can access in conversations",
   "connectorLinearHint": "Use Linear issues, projects and comments in conversations",
+  "connectorStillRemoving": "{title} is still being removed. Install it once that finishes",
   "mediaGenerateTile": "Create",
   "mediaAiGenerated": "AI-generated",
   "mediaCostEstimate": "About {amount}",

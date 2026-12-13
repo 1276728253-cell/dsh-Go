@@ -169,5 +169,13 @@
   "connectorTencentMeetingHint": "Use Tencent Meeting meetings, recordings, minutes and reports in conversations",
   "connectorNotionHint": "Use Notion pages, databases and other authorized content in conversations",
   "connectorTencentDocsHint": "Use the Tencent Docs content you can access in conversations",
-  "connectorLinearHint": "Use Linear issues, projects and comments in conversations"
+  "connectorLinearHint": "Use Linear issues, projects and comments in conversations",
+  "connectorStillRemoving": "{title} is still being removed. Install it once that finishes",
+  "@connectorStillRemoving": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  }
 }

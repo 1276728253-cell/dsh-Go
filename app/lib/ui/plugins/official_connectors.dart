@@ -14,6 +14,7 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/plugins_state.dart';
 import '../../state/web_target.dart';
+import '../common/brief_notice.dart';
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
 import '../theme/app_icons.dart';
@@ -80,18 +81,21 @@ class _OfficialConnectorsCardState extends ConsumerState<OfficialConnectorsCard>
     if (mounted) setState(() => _switching.remove(bundle.name));
   }
 
-  void _install(OfficialConnector connector, String version) {
+  Future<void> _install(OfficialConnector connector, String version) async {
     Feel.tick();
-    unawaited(
-      runPluginInstall(
-        context,
-        PluginInstallRequest(
-          name: connector.packageName,
-          spec: '${connector.packageName}@$version',
-          title: connector.title(context.l10n),
-        ),
-      ),
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final title = connector.title(context.l10n);
+    final request = PluginInstallRequest(
+      name: connector.packageName,
+      spec: '${connector.packageName}@$version',
+      title: title,
     );
+    try {
+      await runPluginInstall(context, request);
+    } on StateError {
+      // Its uninstall from the plugin sheet has not finished yet.
+      messenger?.showBriefNotice(appL10n.connectorStillRemoving(title));
+    }
   }
 
   @override
@@ -158,7 +162,7 @@ class _OfficialConnectorsCardState extends ConsumerState<OfficialConnectorsCard>
           padding: const EdgeInsets.symmetric(horizontal: 14),
           visualDensity: VisualDensity.compact,
         ),
-        onPressed: () => _install(connector, version),
+        onPressed: () => unawaited(_install(connector, version)),
         child: Text(l10n.commonInstall),
       );
     } else {

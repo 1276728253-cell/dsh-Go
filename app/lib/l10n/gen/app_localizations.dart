@@ -25704,6 +25704,12 @@ abstract class L10n {
   /// **'在对话中使用 Linear 的问题、项目和评论'**
   String get connectorLinearHint;
 
+  /// No description provided for @connectorStillRemoving.
+  ///
+  /// In zh, this message translates to:
+  /// **'「{title}」还在卸载，等它卸完再装'**
+  String connectorStillRemoving(String title);
+
   /// No description provided for @mediaGenerateTile.
   ///
   /// In zh, this message translates to:

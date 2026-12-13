@@ -8079,6 +8079,14 @@
   "connectorNotionHint": "在对话中使用 Notion 页面、数据库及其他已授权的内容",
   "connectorTencentDocsHint": "在对话中使用有权限的腾讯文档内容",
   "connectorLinearHint": "在对话中使用 Linear 的问题、项目和评论",
+  "connectorStillRemoving": "「{title}」还在卸载，等它卸完再装",
+  "@connectorStillRemoving": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "mediaGenerateTile": "生成",
   "mediaAiGenerated": "AI 生成",
   "mediaCostEstimate": "约 {amount}",

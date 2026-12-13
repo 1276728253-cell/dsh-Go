@@ -14569,6 +14569,11 @@ class L10nEn extends L10n {
   String get connectorLinearHint => 'Use Linear issues, projects and comments in conversations';
 
   @override
+  String connectorStillRemoving(String title) {
+    return '$title is still being removed. Install it once that finishes';
+  }
+
+  @override
   String get mediaGenerateTile => 'Create';
 
   @override

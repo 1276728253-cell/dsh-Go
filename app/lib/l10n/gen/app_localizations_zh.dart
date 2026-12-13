@@ -13824,6 +13824,11 @@ class L10nZh extends L10n {
   String get connectorLinearHint => '在对话中使用 Linear 的问题、项目和评论';
 
   @override
+  String connectorStillRemoving(String title) {
+    return '「$title」还在卸载，等它卸完再装';
+  }
+
+  @override
   String get mediaGenerateTile => '生成';
 
   @override

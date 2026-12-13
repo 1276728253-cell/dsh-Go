@@ -100,6 +100,16 @@ void main() {
       expect(pressed(other), ['插件', 'Acme 工具']);
       expect(other.view, 'tab:extra');
       expect(landed(other), isTrue);
+
+      // A label that merely starts like 连接器 does not stand in for it.
+      final missing = await page({
+        'open': {'panel': 'plugins', 'pluginsTab': 'connectors'},
+        'tabs': [
+          {'id': 'acme-tools', 'label': '连接器工具'},
+        ],
+      });
+      expect(pressed(missing), ['插件']);
+      expect(missed(missing, 'pluginsTab'), isTrue);
     }, skip: skip);
 
     test('a tab already chosen is not pressed again', () async {
