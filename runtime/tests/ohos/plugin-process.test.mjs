@@ -185,3 +185,32 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const entry of [
+  { name: 'null callback', encoding: null, callback: true, code: 0, binary: true },
+  { name: 'null promise', encoding: null, code: 0, binary: true },
+  { name: 'null error', encoding: null, code: 7, binary: true },
+  { name: 'buffer control', encoding: 'buffer', code: 0, binary: true },
+  { name: 'default text control', code: 0, binary: false },
+]) test(`execFile encoding preserves output: ${entry.name}`, { timeout: 10000 }, async t => {
+  const f = await setup(t);
+  const stdout = Buffer.from([0, 255, 195, 169, 10]), stderr = Buffer.from([128, 66, 0]);
+  const script = `process.stdout.write(Buffer.from([0,255,195,169,10]));process.stderr.write(Buffer.from([128,66,0]));process.exitCode=${entry.code};`;
+  const options = { cwd: f.work, ...('encoding' in entry ? { encoding: entry.encoding } : {}) };
+  const result = entry.callback
+    ? await new Promise(resolve => f.cp.execFile('node', ['-e', script], options,
+      (error, stdout, stderr) => resolve({ error, stdout, stderr })))
+    : await promisify(f.cp.execFile)('node', ['-e', script], options).then(
+      value => ({ ...value, error: null }),
+      error => ({ error, stdout: error.stdout, stderr: error.stderr }));
+  if (entry.code) assert.equal(result.error?.code, entry.code);
+  else assert.ifError(result.error);
+  const observe = value => ({ buffer: Buffer.isBuffer(value),
+    value: Buffer.isBuffer(value) ? value.toString('hex') : value });
+  const expected = value => ({ buffer: entry.binary,
+    value: entry.binary ? value.toString('hex') : value.toString('utf8') });
+  assert.deepEqual({ stdout: observe(result.stdout), stderr: observe(result.stderr) },
+    { stdout: expected(stdout), stderr: expected(stderr) });
+  assert.equal(f.router.pluginNode.live.size, 0);
+  assert.equal(f.router.pluginNode.prepared.size, 0);
+});
