@@ -106,6 +106,7 @@ export function createChildProcessFacade(spawnJob) {
     if (typeof args === 'function') { callback = args; args = []; options = {}; }
     else if (!Array.isArray(args)) { callback = typeof options === 'function' ? options : callback; options = args ?? {}; args = []; }
     else if (typeof options === 'function') { callback = options; options = {}; }
+    options ??= {};
     const max = options.maxBuffer ?? 1024 * 1024;
     if (typeof max !== 'number' || max < 0 || Number.isNaN(max)) throw new RangeError('maxBuffer must be nonnegative');
     const encoding = options.encoding ?? 'utf8';
