@@ -418,6 +418,8 @@ int _decimals(String code) {
 }
 
 String _fixed(double value, int decimals, {required bool grouped}) {
+  // Dart only supports up to 20 fixed decimal places.
+  if (decimals > 20) return _general(value);
   final text = value.toStringAsFixed(decimals);
   if (!grouped) return text;
   final negative = text.startsWith('-');
