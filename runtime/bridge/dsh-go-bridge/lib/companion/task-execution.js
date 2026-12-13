@@ -57,7 +57,7 @@ export function createNotesExecutionOwner(ctx, store) {
     if (typeof agents?.create !== 'function' || typeof agents?.resume !== 'function' ||
         typeof persistence?.stat !== 'function' || typeof sessions?.flush !== 'function')
       throw taskError(503, 'unavailable', 'Durable task agent services are unavailable');
-    const originalExecution = store.read(record.taskId).execution;
+    const originalExecution = copy(store.stored(record.taskId).execution);
     const agentId = originalExecution?.agentId ?? `companion-task-${randomUUID()}`;
     if (!originalExecution) await store.bindExecution(record.taskId, record.taskRev,
       {agentId,...(model.selected ? {provider:model.selected.provider,model:model.selected.model} : {}),prepared:true});
