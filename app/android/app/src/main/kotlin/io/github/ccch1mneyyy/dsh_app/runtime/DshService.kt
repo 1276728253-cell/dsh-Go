@@ -111,6 +111,7 @@ class DshService : Service() {
                 }
             }
             ACTION_START, null -> if (controller.prepareServiceStart(recreated = intent == null)) {
+                val startPending = running && controller.phase == RuntimeController.Phase.STARTING
                 ensureChannel(this)
                 val notification = buildNotification(this, controller)
                 foreground(notification)
@@ -119,7 +120,7 @@ class DshService : Service() {
                 acquireWakeLock()
                 registerNetworkCallback(controller)
                 logBackgroundPolicy(controller)
-                if (!controller.startProcess()) {
+                if (!startPending && !controller.startProcess()) {
                     protection.detach(this)
                     running = false
                     stopForegroundCompat()

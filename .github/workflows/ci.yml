@@ -730,6 +730,8 @@ jobs:
       - *java
       - name: Runtime process cleanup and startup policy
         run: python3 runtime/tests/direct/startup-policy.py --output "$RUNNER_TEMP/startup-policy"
+      - name: Pending Service start commands
+        run: python3 runtime/tests/direct/service-start-policy.py --output "$RUNNER_TEMP/service-start-policy"
 
   ci-ok:
     name: CI OK

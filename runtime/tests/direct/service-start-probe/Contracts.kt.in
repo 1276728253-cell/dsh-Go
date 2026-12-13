@@ -1,0 +1,112 @@
+package io.github.ccch1mneyyy.dsh_app.runtime
+
+// Android callbacks are queued explicitly; no engine, device or filesystem preparation runs.
+class Intent(context: Any, target: Class<*>) {
+    var action: String? = null
+    fun setAction(value: String) = apply { action = value }
+}
+class App {
+    val pending = ArrayDeque<Intent>()
+    fun startForegroundService(intent: Intent) { pending.addLast(intent) }
+    fun startService(intent: Intent) { pending.addLast(intent) }
+}
+object Build {
+    object VERSION { const val SDK_INT = 35 }
+    object VERSION_CODES { const val O = 26 }
+}
+class Maintenance {
+    var runtimeBlocked = false
+    fun requireRuntimeAvailable() = check(!runtimeBlocked)
+}
+class SafShare { val state = Maintenance() }
+class Installer {
+    var current = true
+    fun isCurrent() = current
+}
+class Timeline {
+    var count = 0
+    fun requested() { count++ }
+}
+class Worker {
+    val pending = ArrayDeque<() -> Unit>()
+    fun execute(body: () -> Unit) { pending.addLast(body) }
+}
+
+@@SAFE_STATE@@
+object SafePolicy {
+    const val REASON_MANUAL = "manual"
+@@SAFE_START@@
+}
+
+internal class RuntimeController(val app: App, hint: RuntimeServiceRecovery.Snapshot? = null) {
+@@PHASE@@
+    @JvmField var phase = Phase.INSTALLED
+    val safShare = SafShare()
+    val installer = Installer()
+    val timeline = Timeline()
+    val worker = Worker()
+    val serviceRecovery = RuntimeServiceRecovery(hint) { true }
+    var pendingPhoneStorage = false
+    var pendingVisualReplies = true
+    var pendingEnv: Map<String, String> = emptyMap()
+    var resetting = false
+    var safeState = SafeState.OFF
+    var safeReason: String? = null
+    var process: Any? = null
+    var lastLaunch: Any? = null
+    var baseUrl: String? = null
+    var token: String? = null
+    var error: String? = null
+    var runSafe = false
+    var runGen = 0
+    var readyAt: Long? = null
+    var healthyAt: Long? = null
+    val runTail = ArrayDeque<String>()
+    fun note(message: String) {}
+    fun setPhase(value: Phase) { phase = value }
+    fun setSafeState(value: SafeState, reason: String?) { safeState = value; safeReason = reason }
+    companion object { fun get(service: DshService) = service.controller }
+@@START@@
+@@PREPARE@@
+@@RECREATE@@
+@@PROCESS_PREFIX@@
+        // The production worker body performs device/file preparation; this fixture only records submission.
+        worker.execute {}
+        return true
+    }
+}
+
+open class Service {
+    open fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = 0
+}
+internal class Protection {
+    var attaches = 0
+    var detaches = 0
+    fun attach(service: DshService) { attaches++ }
+    fun detach(service: DshService) { detaches++ }
+}
+internal class DshService(val controller: RuntimeController): Service() {
+    val protection = Protection()
+    val installSink: Any? = null
+    var foregrounds = 0
+    var stoppedForegrounds = 0
+    var stopSelfCalls = 0
+    var wakeLocks = 0
+    var networkRegistrations = 0
+    fun ensureChannel(service: DshService) {}
+    fun buildNotification(service: DshService, controller: RuntimeController) = Unit
+    fun foreground(notification: Unit) { foregrounds++ }
+    fun acquireWakeLock() { wakeLocks++ }
+    fun registerNetworkCallback(controller: RuntimeController) { networkRegistrations++ }
+    fun logBackgroundPolicy(controller: RuntimeController) {}
+    fun stopForegroundCompat() { stoppedForegrounds++ }
+    fun stopSelf(startId: Int) { stopSelfCalls++ }
+    companion object {
+        var running = false
+        const val ACTION_START = "io.github.ccch1mneyyy.dsh_app.START"
+        const val START_STICKY = 1
+        const val START_NOT_STICKY = 2
+        fun stopSelfIfRunning(app: App, generation: Int, owner: String) {}
+    }
+@@SERVICE_START@@
+}
