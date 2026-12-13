@@ -443,13 +443,11 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(index, 'if(g){let I=Ls(e,u);',
            'if(g){if(y?.kind==="readwrite"&&(l>=0?l:a)!==0){try{y.content=await In(e.fs,y.path)}catch(ohosError){return L("",`bash: read: ${u}: ${ohosError.message}\n`,1)}}let I=Ls(e,u);')
 
-    # Plain multi-key uniqueness must include every selected key. Preserve the
-    # complete legacy path for single/no keys, global -b and specialized
-    # comparisons: their normalization rules differ from string equality.
-    # JSON encodes the tuple without separator collisions; retained rows keep
-    # their original text and the existing sorted order.
+    # Uniqueness must use the same key comparison as sorting: distinct Unicode
+    # spellings can compare equal. Keep the legacy path for single/no keys,
+    # global -b and specialized comparisons. Retain the first sorted row.
     change('chunks/chunk-6R4OQQWP.js', 'function E(u,r){',
-           'function E(u,r){if(r.keys.length>1&&!r.ignoreLeadingBlanks&&!r.keys.some(n=>["numeric","humanNumeric","versionSort","dictionaryOrder","monthSort"].some(d=>n[d]??r[d]))){let e=new Set;return u.filter(s=>{let i=JSON.stringify(r.keys.map(n=>{let d=v(s,n,r.fieldDelimiter);return(n.ignoreCase??r.ignoreCase)?d.toLowerCase():d}));return e.has(i)?!1:(e.add(i),!0)})}')
+           'function E(u,r){if(r.keys.length>1&&!r.ignoreLeadingBlanks&&!r.keys.some(n=>["numeric","humanNumeric","versionSort","dictionaryOrder","monthSort"].some(d=>n[d]??r[d]))){let e=B({...r,stable:!0});return u.filter((l,s)=>s===0||e(u[s-1],l)!==0)}')
     # Endpoint tolerance must not admit a starting value outside the directed range.
     change('chunks/chunk-RIIUVFUS.js', 'let s=[],q=t=>',
            'if(a>0?d>l:d<l)return{stdout:"",stderr:"",exitCode:0};let s=[],q=t=>')
