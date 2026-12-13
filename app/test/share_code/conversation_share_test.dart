@@ -171,12 +171,14 @@ void main() {
       var seq = 0;
       void event(String type, Map<String, Object?> data) {
         seq++;
-        transcript.apply(SessionLogEvent.fromJson({
-          'seq': seq,
-          'time': _now.millisecondsSinceEpoch + seq * 1000,
-          'type': type,
-          'data': data,
-        }));
+        transcript.apply(
+          SessionLogEvent.fromJson({
+            'seq': seq,
+            'time': _now.millisecondsSinceEpoch + seq * 1000,
+            'type': type,
+            'data': data,
+          }),
+        );
       }
 
       for (var turn = 1; turn <= 7; turn++) {
@@ -186,7 +188,9 @@ void main() {
         event('user/message', {
           'id': 'u$turn',
           'role': 'user',
-          'content': [{'type': 'text', 'text': 'prompt $turn'}],
+          'content': [
+            {'type': 'text', 'text': 'prompt $turn'},
+          ],
           'source': {'kind': 'user'},
         });
         event('step/start', {'turn': turn, 'step': 1});
@@ -211,7 +215,9 @@ void main() {
             'id': 't$turn',
             'role': 'tool',
             'toolCallId': callId,
-            'content': [{'type': 'text', 'text': 'output $turn'}],
+            'content': [
+              {'type': 'text', 'text': 'output $turn'},
+            ],
             'source': {'kind': 'tool'},
           },
         });
@@ -223,35 +229,51 @@ void main() {
           'message': {
             'id': 'f$turn',
             'role': 'assistant',
-            'content': [{'type': 'text', 'text': 'final $turn'}],
+            'content': [
+              {'type': 'text', 'text': 'final $turn'},
+            ],
             'source': {'kind': 'model'},
           },
         });
         event('step/end', {'turn': turn, 'step': 2});
-        event('turn/end', {'turn': turn, 'reason': {'kind': 'completed'}});
+        event('turn/end', {
+          'turn': turn,
+          'reason': {'kind': 'completed'},
+        });
       }
 
       final replies = transcript.items.whereType<AssistantChatItem>().toList();
       final tools = transcript.items.whereType<ToolChatItem>().toList();
       expect(tools.map((tool) => tool.seq), [for (var i = 0; i < 7; i++) replies[i * 2].seq]);
       expect(tools.every((tool) => tool.status == ToolStatus.succeeded), isTrue);
-      final share = ConversationExport(ConversationSource(
-        title: 'tool conversation',
-        items: transcript.items,
-        turns: transcript.turns,
-        events: transcript.events,
-      )).build(now: _now);
+      final share = ConversationExport(
+        ConversationSource(
+          title: 'tool conversation',
+          items: transcript.items,
+          turns: transcript.turns,
+          events: transcript.events,
+        ),
+      ).build(now: _now);
       expect(share.entries, hasLength(35));
-      expect(share.entries.map((entry) => switch (entry) {
-        TurnEntry() => 'turn',
-        UserEntry(:final text) || ReplyEntry(:final text) => text,
-        ToolEntry(:final result) => result,
-        _ => entry.type,
-      }), [
-        for (var turn = 1; turn <= 7; turn++) ...[
-          'turn', 'prompt $turn', 'reply $turn', 'output $turn', 'final $turn',
+      expect(
+        share.entries.map(
+          (entry) => switch (entry) {
+            TurnEntry() => 'turn',
+            UserEntry(:final text) || ReplyEntry(:final text) => text,
+            ToolEntry(:final result) => result,
+            _ => entry.type,
+          },
+        ),
+        [
+          for (var turn = 1; turn <= 7; turn++) ...[
+            'turn',
+            'prompt $turn',
+            'reply $turn',
+            'output $turn',
+            'final $turn',
+          ],
         ],
-      ]);
+      );
     });
 
     test('texts are redacted everywhere', () {
