@@ -311,7 +311,7 @@ class ChatTranscript {
     } else {
       if (_durableFold != null) _durableTail.add(appended);
       if (_derivedRunning != null) {
-        if (appended is TurnStartedEvent) _derivedRunning = true;
+        if (appended is TurnStartedEvent || appended is StepStartedEvent) _derivedRunning = true;
         if (appended is TurnEndedEvent) _derivedRunning = false;
       }
     }
