@@ -627,6 +627,11 @@ function ohosCompareLargeDecimal(left, right, negative) {
            'g+=d.length,p!==null&&e.executionScope?.consumeInput(d.length,i),B&&')
     change(head_tail, 'o.append(I(`==> ${c} <==\n`))',
            'o.append(I(`==> ${p===null?"standard input":c} <==\n`))')
+    # Independent output selectors narrow the same groups, so their
+    # intersection is empty when repeated-only and unique-only are both set.
+    change('chunks/chunk-B3NGH6KE.js',
+           'b?c=n.filter(e=>e.count>1):C&&(c=n.filter(e=>e.count===1))',
+           'b&&(c=n.filter(e=>e.count>1)),C&&(c=c.filter(e=>e.count===1))')
     # Case folding is for matching; default output keeps the source join field.
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
