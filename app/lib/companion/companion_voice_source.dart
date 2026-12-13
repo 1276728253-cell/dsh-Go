@@ -744,11 +744,13 @@ Future<File> companionKeepRecording(Stream<List<int>> bytes, Directory folder) a
       'mp3' => 'mp3',
       _ => throw const CompanionVoiceError('not-audio'),
     };
+    final kept = await incoming.rename('${folder.path}/voice-sample.$ext');
     for (final old in ['wav', 'mp3']) {
+      if (old == ext) continue;
       final previous = File('${folder.path}/voice-sample.$old');
       if (await previous.exists()) await previous.delete();
     }
-    return await incoming.rename('${folder.path}/voice-sample.$ext');
+    return kept;
   } finally {
     // Refused or failed: nothing half-written stays. (Once renamed, it is gone from here.)
     if (await incoming.exists()) await incoming.delete();
