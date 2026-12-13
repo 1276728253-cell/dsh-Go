@@ -45,6 +45,15 @@ class ConnectorAccountOps extends Notifier<Map<String, String>> {
   final _seen = <String>{};
   KeepAliveLink? _hold;
 
+  /// Starts not answered yet: they hold the watch too.
+  int _starting = 0;
+
+  void _release() {
+    if (state.isNotEmpty || _starting > 0) return;
+    _hold?.close();
+    _hold = null;
+  }
+
   @override
   Map<String, String> build() {
     ref.listen(connectorAccountsProvider, (_, next) => _handOff(next.value));
@@ -69,10 +78,7 @@ class ConnectorAccountOps extends Notifier<Map<String, String>> {
       }
     }
     if (running.length != state.length) state = running;
-    if (running.isEmpty) {
-      _hold?.close();
-      _hold = null;
-    }
+    _release();
   }
 
   /// Starts [operation] on [account]; false (said in a notice) when refused.
@@ -81,8 +87,10 @@ class ConnectorAccountOps extends Notifier<Map<String, String>> {
     if (client == null) return false;
     // Watching until the operation ends, whatever page closes meanwhile.
     _hold ??= ref.keepAlive();
+    _starting++;
     try {
       final id = await client.startConnectorAccountOperation(account.key, operation);
+      _starting--;
       if (ref.mounted) {
         state = {...state, account.key: id};
         // Its sign-in page may already be in the last snapshot.
@@ -90,14 +98,13 @@ class ConnectorAccountOps extends Notifier<Map<String, String>> {
       }
       return true;
     } on DshRemoteException catch (e) {
+      _starting--;
       messenger?.showBriefNotice(e.message.isEmpty ? appL10n.connectorsFailed : e.message);
     } catch (_) {
+      _starting--;
       messenger?.showBriefNotice(appL10n.connectorsFailed);
     }
-    if (ref.mounted && state.isEmpty) {
-      _hold?.close();
-      _hold = null;
-    }
+    if (ref.mounted) _release();
     return false;
   }
 
