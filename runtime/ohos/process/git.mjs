@@ -393,10 +393,12 @@ export async function executeGit(input, context) {
       const { flags, paths } = splitPaths(args); const refs = flags.filter(arg => !arg.startsWith('-'));
       if (refs.length !== 1 || flags.some(arg => arg.startsWith('-') && !['-z', '-l', '-r'].includes(arg))) unsupported('git ls-tree 参数未实现');
       const entries = await treeEntries(git, options, refs[0]); let text = '';
+      const nul = flags.includes('-z'), highBytes = nul ? true : await quoteHighBytes(options);
       for (const entry of entries.values()) {
         if (paths.length && !paths.includes(entry.path)) continue;
         const bytes = entry.type === 'blob' ? await objectBytes(git, options, entry) : undefined;
-        text += `${entry.mode.toString(8).padStart(6, '0')} ${entry.type} ${entry.oid}${flags.includes('-l') ? ` ${String(bytes?.length ?? '-').padStart(7, ' ')}` : ''}\t${entry.path}${flags.includes('-z') ? '\0' : '\n'}`;
+        const display = nul ? entry.path : quoteGitPath(entry.path, highBytes);
+        text += `${entry.mode.toString(8).padStart(6, '0')} ${entry.type} ${entry.oid}${flags.includes('-l') ? ` ${String(bytes?.length ?? '-').padStart(7, ' ')}` : ''}\t${display}${nul ? '\0' : '\n'}`;
       }
       return output(text);
     }
