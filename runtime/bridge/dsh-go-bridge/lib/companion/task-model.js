@@ -27,6 +27,7 @@ export async function runTaskModel({store, claim, owner, signal, guard: current,
     else if (event.type === 'http') receipt.httpStatus = event.status;
     else if (event.type === 'stop') receipt.stopReason = event.stopReason;
     else if (event.type === 'complete') receipt.complete = true;
+    else if (event.type === 'initial_provider_rejection') receipt.initialProviderRejection = event.kind;
     else if (event.type === 'usage') {
       if (!event.raw || typeof event.raw !== 'object' || Array.isArray(event.raw)) throw new NotesTaskError('model_usage_invalid', 'failed');
       if (event.event === 'message_start') receipt.startUsage = structuredClone(event.raw);
@@ -108,6 +109,7 @@ function dataObservation(event) {
   if (event.type === 'dispatch' || event.type === 'handoff') return {type: event.type, atMs: event.atMs, boundary: event.boundary};
   if (event.type === 'http') return {type: 'http', status: event.status};
   if (event.type === 'stop') return {type: 'stop', stopReason: event.stopReason};
+  if (event.type === 'initial_provider_rejection') return {type: event.type, kind: event.kind};
   if (event.type === 'complete') return {type: 'complete'};
   throw new NotesTaskError('model_observation_invalid', 'failed');
 }

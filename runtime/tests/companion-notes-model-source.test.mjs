@@ -9,7 +9,7 @@ import {fixture, proposal, harness} from './fixtures/companion-notes-runner-fixt
 import {notesSystem, notesModelInput, notesInputEstimate, NOTES_LIMITS} from '../bridge/dsh-go-bridge/lib/companion/notes-content.js';
 
 const finalUsage = {output_tokens: 13, cache_read_input_tokens: 7, vendor_field: 'actual-cumulative-final'};
-async function source(t, contextWindow = 64000) {
+async function source(t, contextWindow = 64000, wire) {
   const requests = [];
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const chunk of req) chunks.push(chunk);
@@ -23,7 +23,7 @@ async function source(t, contextWindow = 64000) {
       {type: 'message_stop'},
     ];
     res.writeHead(200, {'content-type': 'text/event-stream'});
-    res.end(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
+    res.end(wire ?? events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(async () => {server.closeAllConnections(); await new Promise(resolve => server.close(resolve));});
@@ -74,4 +74,31 @@ test('SOURCE_HTTP_IO final serialized request enforces the same prepared window 
   assert.equal(observed.inputBudget.contextWindow, window); assert.equal(observed.inputBudget.boundary, 'provider-request');
   assert(observed.inputBudget.estimatedTokens > notesInputEstimate(preliminary).estimatedTokens);
   assert.equal(snapshot.artifacts.length, 0);
+});
+
+const frame = (type, body = {}, event = type) => `${event ? `event: ${event}\n` : ''}data: ${JSON.stringify({...type ? {type} : {}, ...body})}\n\n`;
+for (const [name, wire, code, rejection] of [
+  ['named initial limit', frame('ping') + frame('error', {error: {type: 'rate_limit_error', message: 'Synthetic provider rejected request'}}), 'RATE_LIMIT', 'rate_limit_error'],
+  ['unnamed initial overload', frame(undefined, {error: {type: 'overloaded_error', message: 'Synthetic provider rejected request'}}), 'SERVER', 'overloaded_error'],
+  ['overload after message start', frame('message_start', {message: {usage: {input_tokens: 17}}}) + frame('error', {error: {type: 'overloaded_error', message: 'Synthetic provider stopped request'}}), 'SERVER', undefined],
+]) test(`SOURCE_HTTP_IO fixed notes preserve provider rejection facts for ${name}`, async t => {
+  const f = await source(t, 64000, wire); await f.run();
+  const snapshot = f.store.snapshot(f.body.taskId);
+  assert.equal(snapshot.state, 'unknown'); assert.equal(snapshot.waitReason, 'model_unconfirmed');
+  const step = snapshot.steps.find(value => value.stepKey === 'model');
+  assert.equal(step.state, 'unknown'); assert.equal(step.reason, 'model_unconfirmed');
+  const observations = step.result.observations;
+  const finish = observations.find(event => event.type === 'model-finish');
+  assert.equal(finish.reason, code);
+  assert.equal(finish.dispatched, true); assert.equal(finish.httpStatus, 200);
+  assert.equal(finish.usage.complete, false); assert.equal(finish.usage.terminal, 'unconfirmed');
+  assert.equal(finish.usage.initial_provider_rejection, rejection);
+  assert.deepEqual(observations.find(event => event.type === 'initial_provider_rejection'),
+    rejection ? {type: 'initial_provider_rejection', kind: rejection} : undefined);
+  assert.equal(finish.usage.output_tokens, null);
+  assert.equal(f.requests.length, 1); assert.equal(f.counters.links, 0);
+  assert.deepEqual(snapshot.artifacts, []);
+  await f.store.wake(f.body.taskId);
+  assert.equal(f.requests.length, 1, 'recording a rejection does not authorize another model attempt');
+  assert.equal(f.counters.links, 0);
 });
