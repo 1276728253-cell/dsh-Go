@@ -182,7 +182,8 @@ class ChatTranscript {
   List<TurnTrace>? _traces;
   List<TurnTrace> _previousTraces = const [];
   List<TurnTrace>? _completedTracePrefix;
-  int? _completedTraceNextSeq;
+  int? _traceCursor;
+  _TurnTracer? _activeTracer;
   int _logEpoch = 0;
   late final SessionLogView _eventsView = SessionLogView._(this);
   Map<String, ApprovalRequest>? _pendingApprovalsView;
@@ -247,25 +248,28 @@ class ChatTranscript {
 
   List<TurnTrace> _buildTraces() {
     final prefix = _completedTracePrefix;
-    final nextSeq = _completedTraceNextSeq;
-    final traces = prefix == null || nextSeq == null
-        ? traceTurns(_log.values, reuse: _previousTraces)
-        : [...prefix, ...traceTurns(_traceEventsAfter(nextSeq - 1))];
+    final cursor = _traceCursor;
+    final rebuild = prefix == null || cursor == null;
+    final folded = _traceTurns(
+      rebuild ? _log.values : _traceEventsAfter(cursor),
+      reuse: rebuild ? _previousTraces : const [],
+      current: rebuild ? null : _activeTracer,
+    );
+    final traces = rebuild ? folded.traces : [...prefix, ...folded.traces];
+    _activeTracer = folded.active;
+    _traceCursor = _log.isEmpty ? null : _log.lastKey();
     // Own this list: callers may mutate the growable result returned by turns.
     // Every turn before an open tail (or every turn when none is running) is
     // permanently closed under strictly appended events, including an earlier
     // turn closed implicitly by a later turn/start without turn/end.
     if (traces.isEmpty) {
       _completedTracePrefix = const [];
-      _completedTraceNextSeq = _log.isEmpty ? null : _log.lastKey()! + 1;
-    } else if (traces.last.endSeq != null) {
+    } else if (folded.active == null) {
       _completedTracePrefix = List<TurnTrace>.of(traces, growable: false);
-      _completedTraceNextSeq = _log.lastKey()! + 1;
     } else {
       _completedTracePrefix = traces.length > 1
           ? List<TurnTrace>.of(traces.getRange(0, traces.length - 1), growable: false)
           : const [];
-      _completedTraceNextSeq = traces.last.startSeq;
     }
     return traces;
   }
@@ -303,7 +307,8 @@ class ChatTranscript {
     if (appended == null) {
       _logEpoch++;
       _completedTracePrefix = null;
-      _completedTraceNextSeq = null;
+      _traceCursor = null;
+      _activeTracer = null;
       _durableFold = null;
       _durableTail.clear();
       _derivedRunning = null;
@@ -1224,13 +1229,19 @@ extension<T> on Iterable<T> {
 ///
 /// [reuse]: earlier traces; finished turns with the same start and end are
 /// returned as the same instance (durable events never change).
-List<TurnTrace> traceTurns(Iterable<SessionLogEvent> events, {List<TurnTrace> reuse = const []}) {
+List<TurnTrace> traceTurns(Iterable<SessionLogEvent> events, {List<TurnTrace> reuse = const []}) =>
+    _traceTurns(events, reuse: reuse).traces;
+
+({List<TurnTrace> traces, _TurnTracer? active}) _traceTurns(
+  Iterable<SessionLogEvent> events, {
+  List<TurnTrace> reuse = const [],
+  _TurnTracer? current,
+}) {
   final finished = {
     for (final trace in reuse)
       if (!trace.running) trace.startSeq: trace,
   };
   final out = <TurnTrace>[];
-  _TurnTracer? current;
   int? skipThrough;
   for (final event in events) {
     if (skipThrough != null) {
@@ -1259,7 +1270,7 @@ List<TurnTrace> traceTurns(Iterable<SessionLogEvent> events, {List<TurnTrace> re
     tracer.apply(event);
   }
   if (current != null) out.add(current.running());
-  return out;
+  return (traces: out, active: current);
 }
 
 class _OpenTool {
