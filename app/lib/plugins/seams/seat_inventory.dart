@@ -43,6 +43,9 @@ class SeatInventory {
     String locale = 'zh',
     List<NativePanel> nativePanels = const [],
   }) {
+    final forms = Map<SettingsNamespaceView, bool>.identity();
+    bool isForm(SettingsNamespaceView view) => forms.putIfAbsent(view, () => isPluginForm(view));
+
     return SeatInventory(
       tier: inventory.tier,
       release: inventory.release?.version,
@@ -61,12 +64,12 @@ class SeatInventory {
             configNamespaces: [
               if (namespaces != null)
                 for (final row in p.rowIds)
-                  if (namespaces[row] case final view? when isPluginForm(view)) row,
+                  if (namespaces[row] case final view? when isForm(view)) row,
             ],
             fallbackNamespaces: [
               if (namespaces != null)
                 for (final row in p.rowIds)
-                  if (namespaces[row] case final view? when !isPluginForm(view) && schemaSections(view).isNotEmpty) row,
+                  if (namespaces[row] case final view? when !isForm(view) && schemaSections(view).isNotEmpty) row,
             ],
             panels: p.panels,
             pet: p.pet,
