@@ -659,7 +659,7 @@
     "dsh-llm-deepseek.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js": {
-          "after": "11f8538fff5f93326be9235d8e774858be4e9625aa659aeceb811a008f075cc7",
+          "after": "804697b2845f9d642fcfcab1604af148010f2c17d5db90edb3ddada433c96902",
           "before": "345685cade987b5155cd071d9d0e86d56beab71e5f312876f94540398e6fbc63"
         }
       }
