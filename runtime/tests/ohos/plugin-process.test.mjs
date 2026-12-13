@@ -185,3 +185,29 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const [name, stream, killSignal, overflow, expectedSignal] of [
+  ['stdout SIGKILL', 'stdout', 'SIGKILL', true, 'SIGKILL'],
+  ['stderr SIGKILL', 'stderr', 'SIGKILL', true, 'SIGKILL'],
+  ['stdout default', 'stdout', undefined, true, 'SIGTERM'],
+  ['stderr SIGTERM', 'stderr', 'SIGTERM', true, 'SIGTERM'],
+  ['exact limit', 'stdout', 'SIGKILL', false, null],
+]) {
+  test('execFile output limit preserves selected signal: ' + name, { timeout: 10000 }, async t => {
+    const f = await setup(t), options = { cwd: f.work, maxBuffer: overflow ? 4 : 8 };
+    if (killSignal !== undefined) options.killSignal = killSignal;
+    const source = 'process.' + stream + '.write("01234567");' + (overflow ? 'setInterval(()=>{},1000);' : '');
+    const pending = promisify(f.cp.execFile)('node', ['-e', source], options);
+    const child = pending.child, done = closed(child);
+    const result = await pending.then(value => ({ ...value, error: null }),
+      error => ({ stdout: error.stdout, stderr: error.stderr, error: error.code }));
+    const outcome = await done, output = overflow ? '0123' : '01234567';
+    assert.deepEqual({ ...result, ...outcome, killed: child.killed }, {
+      stdout: stream === 'stdout' ? output : '', stderr: stream === 'stderr' ? output : '',
+      error: overflow ? 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' : null,
+      code: overflow ? null : 0, signal: expectedSignal, killed: overflow,
+    });
+    assert.equal(f.router.pluginNode.live.size, 0);
+    assert.equal(f.router.prepared.size, 0);
+  });
+}
