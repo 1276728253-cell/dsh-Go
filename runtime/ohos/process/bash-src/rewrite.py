@@ -429,6 +429,9 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(wc, '{lines:l,words:e,third:n}', '{lines:l,words:e,third:n,bytes:o}')
     change(wc, 'function x(a,f,s,o,n,l){', 'function x(a,f,s,o,n,l,ohosBytes,ohosChars){')
     change(wc, 'o&&e.push(String(a.third).padStart(l))', 'o&&ohosChars&&e.push(String(a.third).padStart(l)),o&&ohosBytes&&e.push(String(a.bytes).padStart(l))')
+    # A BOM is a character; preserve the decoder's invalid-byte fallback.
+    change(wc, 'n=f?Array.from(b(a)).length:o',
+           r'ohosWcText=f?b(a):a,n=f?Array.from(ohosWcText).length+(a.startsWith("\xEF\xBB\xBF")&&ohosWcText!==a?1:0):o')
 
     # MountableFs routes the link location and target in the same virtual
     # namespace. ReadWriteFs confines a link to one root; another mounted
