@@ -310,6 +310,27 @@ void main() {
     expect(rig.socket.messages('hosts').last['hosts'], isEmpty);
   });
 
+  for (final moved in [_host.copyWith(host: 'moved.invalid'), _host.copyWith(port: 2222)]) {
+    test('moving to ${moved.address} clears status without an SSH owner', () async {
+      final rig = _Rig();
+      addTearDown(rig.bridge.close);
+      await rig.start();
+      rig.socket.receive({'type': 'status', 'hostId': _host.id, 'phase': 'ready'});
+      await _until(() => rig.status[_host.id]?.phase == ExecHostBridgePhase.ready);
+      final status = rig.status[_host.id];
+
+      rig.bridge.updateHosts([_host.copyWith(name: 'Renamed computer')]);
+      expect(rig.status[_host.id], same(status));
+      rig.bridge.updateHosts([moved]);
+      expect(rig.status, isEmpty);
+      expect(rig.secretReads, 0);
+      expect(rig.connects, 0);
+
+      rig.socket.receive({'type': 'status', 'hostId': _host.id, 'phase': 'connecting'});
+      await _until(() => rig.status[_host.id]?.phase == ExecHostBridgePhase.connecting);
+    });
+  }
+
   test('a pin edit retires pooled SSH before another command can use it', () async {
     final rig = _Rig();
     addTearDown(rig.bridge.close);

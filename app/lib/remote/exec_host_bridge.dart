@@ -58,6 +58,7 @@ class ExecHostBridge {
 
   /// null means the saved list could not be read, rather than an empty list.
   void updateHosts(List<SshHostConfig>? hosts) {
+    final previous = _hosts;
     _hosts = hosts == null ? null : {for (final host in hosts) host.id: host};
     for (final owner in _owners.values.toList()) {
       final next = _hosts?[owner.config.id];
@@ -65,7 +66,11 @@ class ExecHostBridge {
         _retire(owner, next == null ? _hostRemoved : _channelClosed);
       }
     }
-    _statuses.removeWhere((id, _) => !(_hosts?.containsKey(id) ?? false));
+    _statuses.removeWhere((id, _) {
+      final next = _hosts?[id];
+      final old = previous?[id];
+      return next == null || old == null || _connectionKey(next) != _connectionKey(old);
+    });
     _publishStatus();
     if (!_wanted) {
       unawaited(_disconnect(retry: false));
