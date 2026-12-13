@@ -25791,7 +25791,7 @@ abstract class L10n {
   /// No description provided for @mcpDefaultsHint.
   ///
   /// In zh, this message translates to:
-  /// **'不填就用默认值。'**
+  /// **'不填就用框里浅色的值。'**
   String get mcpDefaultsHint;
 
   /// No description provided for @mcpTimeoutToolCall.
@@ -25925,6 +25925,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'这台主机上，这些设置只能看，不能在 App 里改。'**
   String get mcpAdvancedReadOnly;
+
+  /// No description provided for @mcpReconnectOrder.
+  ///
+  /// In zh, this message translates to:
+  /// **'第一次等待不能比最长等待还长'**
+  String get mcpReconnectOrder;
 
   /// No description provided for @mediaGenerateTile.
   ///

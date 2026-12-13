@@ -65,6 +65,14 @@ for(const [path,value] of [[['toolLoading'],'lazy'],[['toolCallTimeoutMs'],0],[[
  const f=fixture(),answer=await write(f,'mcp-server-docs',[{op:'set',path,value}]);
  assert.equal(answer.status,422);assert.deepEqual(answer.body.error.path,path);assert.deepEqual(f.config('mcp-server-docs'),docs());
 });
+test('a first reconnect wait longer than the longest one is refused, defaults included',async()=>{
+ const f=fixture();
+ for(const ops of [[{op:'set',path:['reconnect','initialDelayMs'],value:60000}],[{op:'set',path:['reconnect'],value:{initialDelayMs:2000,maxDelayMs:1000}}]]){
+  const answer=await write(f,'mcp-server-docs',ops);assert.equal(answer.status,422);assert.deepEqual(answer.body.error.path,ops[0].path);
+ }
+ assert.deepEqual(f.config('mcp-server-docs'),docs());
+ assert.equal((await write(f,'mcp-server-docs',[{op:'set',path:['reconnect'],value:{initialDelayMs:60000,maxDelayMs:60000}}])).status,200);
+});
 test('an OAuth timeout does not turn sign-in on for a server without it',async()=>{
  const f=fixture(),answer=await write(f,'mcp-server-plain',[{op:'set',path:['oauth','requestTimeoutMs'],value:5000}]);
  assert.equal(answer.status,400);assert.equal(f.config('mcp-server-plain').oauth,undefined);

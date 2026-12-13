@@ -80,12 +80,15 @@ function fits(g,id,value){
 }
 // `oauth` itself is the server's sign-in, which the connectors plugin writes:
 // only its timeouts are set here, on a server that already signs in.
-function checkMcpServer(g,raw,ops){
+function checkMcpServer(g,raw,next,ops){
  for(const op of ops){
   const path=publicPath(op.path);
   if(op.path[0]==='oauth'&&(op.path.length===1||!record(raw.oauth)))throw fault(400,'invalid-operation',path);
   if(op.op==='set'&&!pathNodes(g,g.uid,op.path).some(id=>fits(g,id,op.value)))throw fault(422,'invalid-config',path);
  }
+ // The client also refuses a first reconnect wait longer than the longest one (defaults 500 and 30000).
+ const touched=ops.find(op=>op.path[0]==='reconnect'),reconnect=record(next.reconnect)?next.reconnect:{};
+ if(touched&&(reconnect.initialDelayMs??500)>(reconnect.maxDelayMs??30000))throw fault(422,'invalid-config',publicPath(touched.path));
 }
 function graphOf(schema){
  const graph=schema.toJSON();if(!record(graph.refs)||!own(graph.refs,graph.uid))throw Error('unsupported-schema');
@@ -327,7 +330,7 @@ export function createPluginConfig(ctx,{readBody,send}){
    // A queued edit can outlive its service while the target entry stays active.
    const current=await snapshot(id);if(serviceIdentity(service())!==serviceIdentity(editor))throw fault(409,'conflict');if(!current.body.writable)throw fault(409,'overridden');if(current.row.entry!==row.entry||current.body.revision!==input.revision)throw fault(409,'conflict');
    const next=operations(current.row.graph,raw,inherited,input.ops,current.body.value);
-   if(current.row.origin.kind==='mcp-server')checkMcpServer(current.row.graph,raw,input.ops);
+   if(current.row.origin.kind==='mcp-server')checkMcpServer(current.row.graph,raw,next,input.ops);
    try{current.row.schema(next);}catch(error){throw fault(422,'invalid-config',validationPath(error,input.ops));}
    try{bytes=fileBytes(editor.documentPath);oldRaw=structuredClone(raw);}catch{throw fault(503,'host-unavailable');}
    changed=true;return next;

@@ -17,13 +17,13 @@ const _maxMs = 2147483647;
 
 Map<String, Object?> _map(Object? value) => value is Map ? value.cast<String, Object?>() : const {};
 
-TextEditingController _seconds(Object? ms) => TextEditingController(
-  text: switch (ms) {
-    final int v when v % 1000 == 0 => '${v ~/ 1000}',
-    final num v => '${v / 1000}',
-    _ => '',
-  },
-);
+String _secondsText(Object? ms) => switch (ms) {
+  final int v when v % 1000 == 0 => '${v ~/ 1000}',
+  final num v => '${v / 1000}',
+  _ => '',
+};
+
+TextEditingController _seconds(Object? ms) => TextEditingController(text: _secondsText(ms));
 
 /// Seconds as milliseconds: null when empty (the Host's default), -1 when not
 /// a positive number, -2 when longer than the Host takes.
@@ -33,7 +33,8 @@ int? _ms(TextEditingController field) {
   final value = double.tryParse(text);
   if (value == null || value <= 0) return -1;
   final ms = value * 1000;
-  return !ms.isFinite || ms > _maxMs ? -2 : ms.round();
+  if (!ms.isFinite || ms > _maxMs) return -2;
+  return ms.round() < 1 ? -1 : ms.round();
 }
 
 /// Puts [field]'s milliseconds in [into] under [key] (none when empty); the
@@ -53,7 +54,9 @@ String? _setMs(Map<String, Object?> into, String key, TextEditingController fiel
 }
 
 class McpAdvancedFields {
-  McpAdvancedFields(this.entry)
+  /// [inherited]: what the layers below hold, which an emptied field falls
+  /// back to; the fields show it, else the Host's defaults.
+  McpAdvancedFields(this.entry, {this.inherited = const {}})
     : onDemand = entry['toolLoading'] == 'on-demand',
       reconnects = _map(entry['reconnect'])['enabled'] != false {
     _initial = {for (final t in texts) t: t.text};
@@ -61,6 +64,7 @@ class McpAdvancedFields {
 
   /// The entry as read: what the fields start from and what they keep.
   final Map<String, Object?> entry;
+  final Map<String, Object?> inherited;
   late final Map<String, Object?> _reconnect = _map(entry['reconnect']);
   late final Map<String, Object?> _oauth = _map(entry['oauth']);
 
@@ -124,6 +128,10 @@ class McpAdvancedFields {
     for (final (key, field) in [('initialDelayMs', initialDelay), ('maxDelayMs', maxDelay)]) {
       if (_setMs(reconnect, key, field, l10n) case final problem?) problems.add(problem);
     }
+    // The Host refuses a first wait longer than the longest one.
+    final first = reconnect['initialDelayMs'] ?? _map(inherited['reconnect'])['initialDelayMs'] ?? 500;
+    final longest = reconnect['maxDelayMs'] ?? _map(inherited['reconnect'])['maxDelayMs'] ?? 30000;
+    if (first is num && longest is num && first > longest) problems.add(l10n.mcpReconnectOrder);
     return reconnect;
   }
 
@@ -173,9 +181,14 @@ class McpAdvancedFields {
   }
 
   /// Tool loading, timeouts and reconnecting, as settings sections.
+  /// What an emptied field falls back to, as the field shows it.
+  String _fallback(Map<String, Object?> from, String key, String hostDefault) =>
+      from[key] is num ? _secondsText(from[key]) : hostDefault;
+
   List<Widget> sections(BuildContext context, {required bool busy, required void Function(VoidCallback) choose}) {
     final l10n = context.l10n;
     final mono = _mono(context);
+    final reconnectBelow = _map(inherited['reconnect']);
     return [
       SettingsSection(
         title: l10n.mcpToolLoading,
@@ -204,9 +217,9 @@ class McpAdvancedFields {
         children: [
           FormFieldGroup(
             children: [
-              _field(l10n.mcpTimeoutToolCall, toolCall, '60', busy, mono),
-              _field(l10n.mcpTimeoutStartup, startup, '30', busy, mono),
-              _field(l10n.mcpTimeoutClose, close, '5', busy, mono),
+              _field(l10n.mcpTimeoutToolCall, toolCall, _fallback(inherited, 'toolCallTimeoutMs', '60'), busy, mono),
+              _field(l10n.mcpTimeoutStartup, startup, _fallback(inherited, 'startupTimeoutMs', '30'), busy, mono),
+              _field(l10n.mcpTimeoutClose, close, _fallback(inherited, 'closeTimeoutMs', '5'), busy, mono),
             ],
           ),
         ],
@@ -230,11 +243,19 @@ class McpAdvancedFields {
                     keyboardType: TextInputType.number,
                     inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                     style: mono,
-                    decoration: const InputDecoration(hintText: '10'),
+                    decoration: InputDecoration(
+                      hintText: reconnectBelow['maxAttempts'] is num ? '${reconnectBelow['maxAttempts']}' : '10',
+                    ),
                   ),
                 ),
-                _field(l10n.mcpReconnectFirst, initialDelay, '0.5', busy, mono),
-                _field(l10n.mcpReconnectLongest, maxDelay, '30', busy, mono),
+                _field(
+                  l10n.mcpReconnectFirst,
+                  initialDelay,
+                  _fallback(reconnectBelow, 'initialDelayMs', '0.5'),
+                  busy,
+                  mono,
+                ),
+                _field(l10n.mcpReconnectLongest, maxDelay, _fallback(reconnectBelow, 'maxDelayMs', '30'), busy, mono),
               ],
             ),
         ],
@@ -246,9 +267,10 @@ class McpAdvancedFields {
   List<Widget> oauthFields(BuildContext context, {required bool busy}) {
     final l10n = context.l10n;
     final mono = _mono(context);
+    final below = _map(inherited['oauth']);
     return [
-      _field(l10n.mcpOAuthRequestTimeout, requestTimeout, '10', busy, mono),
-      _field(l10n.mcpOAuthWait, authorizationTimeout, '600', busy, mono),
+      _field(l10n.mcpOAuthRequestTimeout, requestTimeout, _fallback(below, 'requestTimeoutMs', '10'), busy, mono),
+      _field(l10n.mcpOAuthWait, authorizationTimeout, _fallback(below, 'authorizationTimeoutMs', '600'), busy, mono),
     ];
   }
 

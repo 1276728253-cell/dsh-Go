@@ -14615,7 +14615,7 @@ class L10nEn extends L10n {
   String get mcpTimeouts => 'Timeouts (seconds)';
 
   @override
-  String get mcpDefaultsHint => 'Leave empty for the default.';
+  String get mcpDefaultsHint => 'Leave a field empty to use the value shown faintly in it.';
 
   @override
   String get mcpTimeoutToolCall => 'Each tool call';
@@ -14685,6 +14685,9 @@ class L10nEn extends L10n {
 
   @override
   String get mcpAdvancedReadOnly => 'On this host these can only be viewed, not changed from the app.';
+
+  @override
+  String get mcpReconnectOrder => 'The first wait can\'t be longer than the longest wait';
 
   @override
   String get mediaGenerateTile => 'Create';

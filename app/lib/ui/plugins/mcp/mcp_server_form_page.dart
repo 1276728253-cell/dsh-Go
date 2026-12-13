@@ -233,7 +233,11 @@ class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
     try {
       final list = await ref.read(customMcpActionsProvider).ensure();
       final now = list.servers.where((row) => row.id == server.id).firstOrNull;
-      if (now != null && mounted) setState(() => _base = now);
+      // Only the advanced options may have moved: a server whose other fields
+      // changed elsewhere keeps the old base, so this form's save still stops.
+      final before = _base;
+      if (now == null || before == null || jsonEncode(now.draft?.toJson()) != jsonEncode(before.draft?.toJson())) return;
+      if (mounted) setState(() => _base = now);
     } catch (_) {
       // The next save reads the list again and says what is wrong.
     }

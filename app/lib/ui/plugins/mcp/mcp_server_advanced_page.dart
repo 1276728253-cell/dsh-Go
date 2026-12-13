@@ -103,7 +103,7 @@ class _McpServerAdvancedPageState extends ConsumerState<McpServerAdvancedPage> {
       }
       final detail = await api.read(widget.server.id);
       if (!mounted) return;
-      final fields = McpAdvancedFields(detail.value);
+      final fields = McpAdvancedFields(detail.value, inherited: detail.base ?? const {});
       for (final t in fields.texts) {
         t.addListener(_edited);
       }
@@ -213,30 +213,34 @@ class _McpServerAdvancedPageState extends ConsumerState<McpServerAdvancedPage> {
       ],
     );
 
-    return DiscardGuard(
-      listenable: _edits,
-      isDirty: () => !_saving && _fields != null && _signature() != _clean,
-      child: Stack(
-        children: [
-          page,
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
-            child: FormBottomBar(
-              child: FilledButton(
-                key: const ValueKey('mcp-advanced-save'),
-                onPressed: fields == null || locked ? null : _save,
-                child: _saving
-                    ? SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: theme.colorScheme.onPrimary),
-                      )
-                    : Text(l10n.commonSave),
+    // A write under way settles on this page, which tells the form it saved.
+    return PopScope(
+      canPop: !_saving,
+      child: DiscardGuard(
+        listenable: _edits,
+        isDirty: () => !_saving && _fields != null && _signature() != _clean,
+        child: Stack(
+          children: [
+            page,
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+              child: FormBottomBar(
+                child: FilledButton(
+                  key: const ValueKey('mcp-advanced-save'),
+                  onPressed: fields == null || locked ? null : _save,
+                  child: _saving
+                      ? SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: theme.colorScheme.onPrimary),
+                        )
+                      : Text(l10n.commonSave),
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

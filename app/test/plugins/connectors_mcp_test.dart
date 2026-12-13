@@ -687,5 +687,52 @@ void main() {
     expect(find.byKey(const ValueKey('mcp-advanced')), findsNothing);
     await close(tester);
   });
+
+  testWidgets('after an advanced save the form saves over the new row, unless its other fields moved', (tester) async {
+    host.rows = [_docs];
+    final raw = _docs['raw']! as Map<String, Object?>;
+    var elsewhere = <String, Object?>{};
+    final McpServerRowApi api = (
+      read: (id) async => PluginConfigEntryDetail(
+        entryId: id,
+        revision: 'r1',
+        schema: SchemaNode.fromJson({'type': 'object'}),
+        value: const {'toolLoading': 'eager'},
+      ),
+      write: (id, revision, ops) async {
+        host.rows = [
+          {
+            ..._docs,
+            'raw': {...raw, 'toolLoading': 'on-demand', ...elsewhere},
+          },
+        ];
+        return PluginConfigEntryDetail(entryId: id, revision: 'r2', schema: SchemaNode.fromJson({'type': 'object'}));
+      },
+    );
+    await show(tester, overrides: [mcpServerRowApiProvider.overrideWithValue(api)]);
+    Future<void> advancedThenSave() async {
+      await tapShown(tester, find.text('docs'));
+      await tapShown(tester, find.byKey(const ValueKey('mcp-advanced')));
+      await tester.tap(find.text('用到时再加载'));
+      await pumpFrames(tester);
+      await tester.tap(find.byKey(const ValueKey('mcp-advanced-save')));
+      await pumpFrames(tester);
+      await tester.tap(find.text('保存'));
+      await pumpFrames(tester);
+    }
+
+    await advancedThenSave();
+    expect(host.argsOf('connectors/saveServer'), hasLength(1));
+
+    // Another client moved the address meanwhile: the form must not put the old one back.
+    host.rows = [_docs];
+    host.streams.pushServers();
+    await pumpFrames(tester);
+    elsewhere = {'url': 'https://mcp.example.com/v2'};
+    await advancedThenSave();
+    expect(find.text('这个服务器刚在别处改过，关掉重新打开再改'), findsOneWidget);
+    expect(host.argsOf('connectors/saveServer'), hasLength(1));
+    await close(tester);
+  });
 }
 
