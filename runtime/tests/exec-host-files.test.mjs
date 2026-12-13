@@ -202,3 +202,48 @@ test('env.files keeps unequal-width patch semantics', async () => {
   });
   assert.equal(await readFile(file, 'utf8'), 'alpha\none\ntwo\ngamma\n');
 });
+
+for (const mode of ['insert', 'delete', 'mixed']) {
+  test(`env.files ${mode} hunks avoid temporary copies of unchanged rows`, async t => {
+    const file = join(root, `${mode}-hunks.txt`), rows = Array.from({ length: 2048 }, (_, i) => `row-${i}`);
+    const replacements = new Map(), removed = new Set();
+    const hunks = Array.from({ length: 128 }, (_, i) => {
+      const start = 1 + i * 8, grows = mode === 'insert' || (mode === 'mixed' && i % 2 === 0);
+      const newLines = grows ? [`edited-${i}`, `extra-${i}`] : [`edited-${i}`];
+      replacements.set(start, newLines);
+      if (!grows) removed.add(start + 1);
+      return hunk(grows ? [rows[start]] : [rows[start], rows[start + 1]], newLines);
+    });
+    const expected = rows.flatMap((line, i) => removed.has(i) ? [] : replacements.get(i) ?? [line]);
+    await writeFile(file, rows.join('\n') + '\n');
+    const value = await run(async ({ file, hunks, marker }, env) => {
+      const target = await env.files.resolve(file);
+      // Observe the real worker arrays; the unchanged first row identifies file-line copies.
+      const proto = Object.getPrototypeOf(await env.fs.readdir(env.cwd)), slice = proto.slice;
+      let copiedRows = 0;
+      proto.slice = function (...args) {
+        const result = slice.apply(this, args);
+        if (this[0] === marker) copiedRows += result.length;
+        return result;
+      };
+      try { await env.files.patchText(target, hunks); }
+      finally { proto.slice = slice; }
+      return { copiedRows };
+    }, { file, hunks, marker: rows[0] }, z.object({ copiedRows: z.number() }));
+    assert.equal(await readFile(file, 'utf8'), expected.join('\n') + '\n');
+    t.diagnostic(JSON.stringify({ mode, rows: rows.length, hunks: hunks.length, ...value }));
+    assert.equal(value.copiedRows, 0);
+  });
+}
+
+test('env.files preserves reverse application for overlapping EOF hunks', async () => {
+  const file = join(root, 'overlapping-eof.txt');
+  await writeFile(file, 'a\nb\nc\nd\n');
+  await run(async ({ file, hunks }, env) => env.files.patchText(await env.files.resolve(file), hunks), {
+    file, hunks: [
+      { ...hunk(['b', 'c', 'd'], ['B', 'C', 'D']), isEndOfFile: true },
+      { ...hunk(['c', 'd'], ['X']), isEndOfFile: true },
+    ],
+  });
+  assert.equal(await readFile(file, 'utf8'), 'a\nB\nC\nD\n');
+});

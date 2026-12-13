@@ -1,8 +1,8 @@
 # Preserve the shared publication and text-format fixes in the standalone env.files worker; 0.3.0 bundles an older copy; exec-host-files.test.mjs.
-# Keep equal-width hunk replacement consistent with dsh-fs-patch; the original daemon copies unchanged rows per hunk; exec-host-files.test.mjs.
+# Keep hunk replacement consistent with dsh-fs-patch; the original daemon recopies untouched rows for disjoint size changes; exec-host-files.test.mjs.
 --- a/node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js
 +++ b/node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js
-@@ -8323,11 +8323,15 @@
+@@ -8323,11 +8323,28 @@
  	}
  	replacements.sort((left, right) => left.start - right.start);
  	let lines = original;
@@ -11,19 +11,32 @@
 -		...replacement.newLines,
 -		...lines.slice(replacement.start + replacement.oldLength)
 -	];
-+	for (const replacement of replacements.reverse()) {
-+		if (replacement.oldLength === replacement.newLines.length) {
-+			for (let index = 0; index < replacement.newLines.length; index++) lines[replacement.start + index] = replacement.newLines[index];
-+		} else lines = [
-+			...lines.slice(0, replacement.start),
-+			...replacement.newLines,
-+			...lines.slice(replacement.start + replacement.oldLength)
-+		];
++	const changesLength = replacements.some((replacement) => replacement.oldLength !== replacement.newLines.length);
++	if (changesLength && replacements.every((replacement, index) => index === 0 || replacements[index - 1].start + replacements[index - 1].oldLength <= replacement.start)) {
++		lines = [];
++		let from = 0;
++		for (const replacement of replacements) {
++			for (; from < replacement.start; from++) lines.push(original[from]);
++			for (const line of replacement.newLines) lines.push(line);
++			from = replacement.start + replacement.oldLength;
++		}
++		for (; from < original.length; from++) lines.push(original[from]);
++	} else {
++		// EOF hunks may overlap; retain their ordered reverse application.
++		for (const replacement of replacements.reverse()) {
++			if (replacement.oldLength === replacement.newLines.length) {
++				for (let index = 0; index < replacement.newLines.length; index++) lines[replacement.start + index] = replacement.newLines[index];
++			} else lines = [
++				...lines.slice(0, replacement.start),
++				...replacement.newLines,
++				...lines.slice(replacement.start + replacement.oldLength)
++			];
++		}
 +	}
  	if (lines.at(-1) !== "") lines.push("");
  	return {
  		ok: true,
-@@ -8414,10 +8418,14 @@
+@@ -8414,10 +8431,14 @@
  	const normalize = (text) => text.replaceAll("\r\n", "\n");
  	const crlfOf = (raw) => {
  		const sample = raw.slice(0, 4096);
@@ -39,7 +52,7 @@
  	/** A NUL byte makes content binary rather than text. */
  	const assertBytes = (bytes, verb, display) => {
  		if (bytes.includes(0)) throw fail("FS_NOT_TEXT", `cannot ${verb} "${display}": binary file`);
-@@ -8472,10 +8480,12 @@
+@@ -8472,10 +8493,12 @@
  		return decode(await readFile(path, display, "read"), "read", display);
  	};
  	const readForEdit = async (path, display) => {
@@ -54,7 +67,7 @@
  		};
  	};
  	const statRegular = async (path, display) => {
-@@ -8533,11 +8543,12 @@
+@@ -8533,11 +8556,12 @@
  	const literalEdit = (content, edit, display) => {
  		const oldString = normalize(edit.oldString);
  		if (oldString.length === 0) throw fail("FS_EDIT_NOT_FOUND", "old_string must be a non-empty string");
@@ -70,7 +83,7 @@
  	};
  	const writeFailure = (display, error) => {
  		if (coded(error)) return error;
-@@ -8550,6 +8561,8 @@
+@@ -8550,6 +8574,8 @@
  		return error;
  	};
  	const guardedCreateFailure = async (error, path, display) => {
@@ -79,7 +92,7 @@
  		let existing;
  		try {
  			existing = await (hooks.inspectPublicationTarget ?? ((target) => fs.lstat(target, { bigint: true })))(path);
-@@ -8579,8 +8592,8 @@
+@@ -8579,8 +8605,8 @@
  			throw writeFailure(display, error);
  		}
  		check();
@@ -90,7 +103,7 @@
  		const removeStagingDir = hooks.removeStagingDir ?? ((dir) => fs.rm(dir, {
  			recursive: true,
  			force: true
-@@ -8610,7 +8623,24 @@
+@@ -8610,7 +8636,24 @@
  			if (options.createIfAbsent === true) try {
  				await (hooks.linkFile ?? fs.link)(tempPath, path);
  			} catch (error) {
@@ -116,7 +129,7 @@
  			}
  			else if (platform === "win32" && existingDestination && hooks.replaceFile !== void 0) try {
  				await hooks.replaceFile(path, tempPath);
-@@ -8628,7 +8658,7 @@
+@@ -8628,7 +8671,7 @@
  			if (handle !== void 0) try {
  				await handle.close();
  			} catch (closeError) {
@@ -125,7 +138,7 @@
  			}
  			if (!stagingCreated) throw failure;
  			try {
-@@ -8858,10 +8888,10 @@
+@@ -8858,10 +8901,10 @@
  			const { path, display, edit, expected } = request;
  			const existing = await requireFile(path, display, "edit", expected);
  			if (!fits(Number(existing.size))) throw tooLarge("edit", display);
@@ -138,7 +151,7 @@
  			return result("edit", {
  				version: await versionAfter(path),
  				before,
-@@ -8879,9 +8909,9 @@
+@@ -8879,9 +8922,9 @@
  			});
  		}
  		case "store": {
@@ -150,7 +163,7 @@
  			return result("store", { version: await versionAfter(path) });
  		}
  		case "delete": {
-@@ -8895,13 +8925,14 @@
+@@ -8895,13 +8938,14 @@
  			return result("delete", { before });
  		}
  		case "move": {
@@ -168,7 +181,7 @@
  			await hooks.inspectBeforeMutation?.(source);
  			checkAborted("move");
  			await publish(destination, destinationDisplay, stored, Number(sourceInfo.mode & 511n), {
-@@ -9112,6 +9143,7 @@
+@@ -9112,6 +9156,7 @@
  					verb: "patch",
  					content: after,
  					crlf: loaded.crlf,
@@ -176,7 +189,7 @@
  					version: loaded.version
  				}, signal)).version),
  				before: loaded.content,
-@@ -9149,6 +9181,7 @@
+@@ -9149,6 +9194,7 @@
  				destinationDisplay: destination.displayPath,
  				content: after,
  				crlf: loaded.crlf,
