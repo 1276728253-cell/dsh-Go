@@ -11,6 +11,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:yaml/yaml.dart';
 
@@ -27,8 +28,20 @@ const mainProfilePatch = '${GuestFs.dshHome}/profiles/web/cordis.patch.yml';
 Future<void> clearAutoDefaultPreset(ProviderContainer container) async {
   try {
     final file = (await container.read(guestFsProvider.future))?.file(mainProfilePatch);
-    if (file == null || !file.existsSync()) return;
-    final fixed = withoutAutoDefaultPreset(file.readAsStringSync());
+    if (file == null) return;
+    var source = file;
+    if (!file.existsSync()) {
+      final link = Link(file.path);
+      if (!link.existsSync()) return;
+      final target = link.targetSync();
+      final resolved = await const MethodChannel('dsh/files').invokeMethod<String>('resolveGuest', {'path': file.path});
+      // A newer file at the original name takes priority over a delayed result.
+      if (!file.existsSync()) {
+        if (!link.existsSync() || link.targetSync() != target || resolved == null || resolved.isEmpty) return;
+        source = File(resolved);
+      }
+    }
+    final fixed = withoutAutoDefaultPreset(source.readAsStringSync());
     if (fixed == null) return;
     final tmp = File('${file.path}.dsh-go-tmp')..writeAsStringSync(fixed, flush: true);
     tmp.renameSync(file.path);
