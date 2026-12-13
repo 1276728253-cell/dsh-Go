@@ -1,3 +1,4 @@
+import { symlinkFixture } from './host-link-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -35,7 +36,7 @@ async function fixture(t) {
   await fs.chmod(join(work, 'dir', 'keep.txt'), 0o644);
   await fs.writeFile(join(work, 'file.txt'), 'file\n');
   await fs.chmod(join(work, 'file.txt'), 0o644);
-  await fs.symlink('dir', join(work, 'link'));
+  await symlinkFixture('dir', join(work, 'link'));
   runtime = new VirtualSubprocessRuntime({ workspaceRoots: [work], temporaryRoot });
   return { work, runtime };
 }
