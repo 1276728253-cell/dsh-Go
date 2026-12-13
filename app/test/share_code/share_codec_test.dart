@@ -56,11 +56,7 @@ void main() {
     });
 
     test('profile names keep Unicode code points at the display limit', () {
-      final names = {
-        '${'a' * 38}😀x': '${'a' * 38}😀x',
-        '${'a' * 38}😀xy': '${'a' * 38}😀…',
-        'a' * 41: '${'a' * 39}…',
-      };
+      final names = {'${'a' * 38}😀x': '${'a' * 38}😀x', '${'a' * 38}😀xy': '${'a' * 38}😀…', 'a' * 41: '${'a' * 39}…'};
       for (final entry in names.entries) {
         final profile = ProfileShare(name: entry.key, plugins: const [_plugin]);
         final back = decodeShareCode(encodeShareCode(profile)) as ProfileShare;
