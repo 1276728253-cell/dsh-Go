@@ -264,14 +264,155 @@ class ApkDownloader {
     }
 
     var append = false;
+    int? rangeTotal;
     switch (response.status) {
       case 206:
-        final start = RegExp(r'bytes (\d+)-').firstMatch(response.headers['content-range'] ?? '')?.group(1);
+        final range = response.headers['content-range'] ?? '';
+        final start = RegExp(r'bytes (\d+)-').firstMatch(range)?.group(1);
         if (start != null && int.tryParse(start) != offset) {
           await response.discard();
           await _deleteQuietly(part);
           return _Step.interrupted;
         }
+        // A successful range can end before the complete representation does.
+        final bounds = RegExp(r'^bytes \d+-(\d+)/(\d+)
+      case 200:
+        offset = 0;
+      case 416:
+        await response.discard();
+        // Nothing past the end: either already complete or the part is junk.
+        if (expectedSize != null && offset == expectedSize) return _Step.complete;
+        await _deleteQuietly(part);
+        return _Step.interrupted;
+      default:
+        await response.discard();
+        return _Step.rejected;
+    }
+
+    final total = expectedSize ?? rangeTotal ?? (response.contentLength == null ? null : offset + response.contentLength!);
+    var received = offset;
+    var reported = received;
+    onProgress?.call(DownloadProgress(received: received, total: total, source: url.label));
+
+    final IOSink sink;
+    try {
+      sink = part.openWrite(mode: append ? FileMode.append : FileMode.write);
+    } on FileSystemException {
+      await response.discard();
+      return _Step.storage;
+    }
+    final done = Completer<_Step>();
+    // File writes fail asynchronously. Catch the sink's error while the
+    // response is still streaming, before it escapes as an unhandled error.
+    unawaited(
+      sink.done.then<void>(
+        (_) {},
+        onError: (Object error) {
+          if (!done.isCompleted) done.complete(_Step.storage);
+        },
+      ),
+    );
+    late final StreamSubscription<List<int>> sub;
+    sub = response.body
+        .timeout(idleTimeout)
+        .listen(
+          (chunk) {
+            if (done.isCompleted) return;
+            if (total != null && chunk.length > total - received) {
+              done.complete(_Step.oversized);
+              return;
+            }
+            sink.add(chunk);
+            received += chunk.length;
+            if (received - reported >= progressStep) {
+              reported = received;
+              onProgress?.call(DownloadProgress(received: received, total: total, source: url.label));
+            }
+          },
+          onError: (Object error) {
+            if (!done.isCompleted) done.complete(_Step.interrupted);
+          },
+          onDone: () {
+            if (!done.isCompleted) done.complete(_Step.complete);
+          },
+          cancelOnError: true,
+        );
+    unawaited(
+      cancel?.whenCancelled.then((_) {
+        if (done.isCompleted) return;
+        done.complete(_Step.cancelled);
+        unawaited(sub.cancel());
+      }),
+    );
+    var step = await done.future;
+    if (step == _Step.storage || step == _Step.oversized) {
+      // Stop an unfinished response without waiting for its producer cleanup
+      // before reporting this failed attempt, or leaving its error loose.
+      unawaited(sub.cancel().catchError((Object _) {}));
+    }
+    try {
+      // close waits for buffered writes too. flush can wait forever after an
+      // earlier write error has already completed sink.done.
+      await sink.close();
+    } on FileSystemException {
+      return _Step.storage;
+    }
+    if (step == _Step.oversized) {
+      await _deleteQuietly(part);
+      return _Step.interrupted;
+    }
+    if (step == _Step.complete) {
+      onProgress?.call(DownloadProgress(received: received, total: total, source: url.label));
+      if (total != null && received < total) step = _Step.interrupted;
+    }
+    return step;
+  }
+
+  static Future<void> _deleteQuietly(File file) async {
+    try {
+      if (await file.exists()) await file.delete();
+    } on FileSystemException {
+      // Overwritten on the next 200 anyway.
+    }
+  }
+
+  /// Deletes every file in [directory] except those in [keep] (and their `.part`).
+  Future<void> clean({Iterable<String> keep = const []}) async {
+    try {
+      if (!await directory.exists()) return;
+      await for (final entity in directory.list()) {
+        final name = entity.uri.pathSegments.lastWhere((s) => s.isNotEmpty, orElse: () => '');
+        if (keep.any((k) => name == k || name == '$k.part')) continue;
+        await entity.delete(recursive: true);
+      }
+    } on FileSystemException {
+      // Cache dir; the system may clear it anyway.
+    }
+  }
+}
+
+/// The asset's SHA-256 from the release's `SHA256SUMS`, tried through [urls]
+/// (each a mirror of the same file). Null when no source has it.
+Future<String?> fetchSha256FromSums(UpdateHttp http, List<DownloadUrl> urls, String assetName) async {
+  for (final url in urls) {
+    try {
+      final response = await http.get(url.url, headers: url.headers, timeout: const Duration(seconds: 12));
+      if (response.status != HttpStatus.ok) {
+        await response.discard();
+        continue;
+      }
+      final sums = parseSha256Sums(await response.text(maxBytes: 64 * 1024));
+      if (sums[assetName] case final hex?) return hex;
+    } on Object {
+      continue;
+    }
+  }
+  return null;
+}
+).firstMatch(range);
+        final last = int.tryParse(bounds?.group(1) ?? '');
+        final length = int.tryParse(bounds?.group(2) ?? '');
+        if (last != null && length != null && last >= offset && length > last) rangeTotal = length;
         append = true;
       case 200:
         offset = 0;
