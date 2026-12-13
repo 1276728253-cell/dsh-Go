@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """patch_framework.py on verbatim excerpts of the pinned tag's three framework files."""
+import codecs
 import difflib
+import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -101,6 +104,79 @@ class PatchFrameworkTest(unittest.TestCase):
         (self.widgets / 'editable_text.dart').unlink()
         self.assertNotEqual(self.run_patcher().returncode, 0)
         self.assertEqual(self.changes('feedback.dart'), [])
+
+    def test_utf8_sources_patch_under_an_ascii_default_and_stay_idempotent(self):
+        for path in (Path(sys.executable), PATCHER, self.sdk):
+            if not str(path).isascii():
+                self.skipTest('ASCII paths are required to isolate text encoding')
+
+        environment = os.environ.copy()
+        environment.update(LC_ALL='C', LANG='C')
+        python = [sys.executable, '-I', '-X', 'utf8=0', '-B']
+        probe = subprocess.run(
+            python + ['-c',
+                      'import json, os, sys\n'
+                      'with open(os.devnull) as stream:\n'
+                      '    print(json.dumps([sys.flags.utf8_mode, stream.encoding]))\n'],
+            env=environment, capture_output=True, timeout=10,
+        )
+        self.assertEqual(probe.returncode, 0, probe.stderr)
+        utf8_mode, encoding = json.loads(probe.stdout)
+        if utf8_mode != 0 or codecs.lookup(encoding).name != 'ascii':
+            self.skipTest(f'ASCII default text encoding unavailable: {encoding}')
+
+        # These comments sit outside the pinned source anchors.
+        note = '\n// UTF-8 text: ก €\n'.encode('utf-8')
+        for name in NAMES:
+            path = self.widgets / name
+            path.write_bytes(path.read_bytes() + note)
+
+        command = python + [str(PATCHER), str(self.sdk)]
+        result = subprocess.run(
+            command, env=environment, capture_output=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout, result.stderr))
+        patched = {name: (self.widgets / name).read_bytes() for name in NAMES}
+        for name, data in patched.items():
+            with self.subTest(name=name):
+                self.assertTrue(data.endswith(note))
+                self.assertEqual(data.count(note), 1)
+        sources = {name: data.decode('utf-8') for name, data in patched.items()}
+
+        tap, long_press = sources['feedback.dart'].split('static Future<void> forLongPress', 1)
+        self.assertIn('case TargetPlatform.ohos:\n        return Future<void>.value();', tap)
+        self.assertIn(
+            'case TargetPlatform.android:\n      case TargetPlatform.ohos:\n      case TargetPlatform.fuchsia:\n'
+            '        return HapticFeedback.vibrate();',
+            long_press,
+        )
+        self.assertEqual(long_press.count('TargetPlatform.ohos'), 1)
+
+        selection = sources['text_selection.dart']
+        for call in ('showMagnifier(positionToShow)', 'hideMagnifier()'):
+            self.assertIn(
+                'case TargetPlatform.android:\n      case TargetPlatform.ohos:\n      case TargetPlatform.iOS:\n'
+                f'        editableText.{call};',
+                selection,
+            )
+        self.assertEqual(selection.count('TargetPlatform.ohos'), 3)
+        self.assertIn(
+            'value.composing.isNormalized) {\n      _hideMagnifierIfSupportedByPlatform();\n      return;\n    }\n'
+            '    _onSingleLongTapEndOrCancel();',
+            selection,
+        )
+
+        editable = sources['editable_text.dart']
+        self.assertIn('TargetPlatform.android || TargetPlatform.ohos || TargetPlatform.iOS => true,', editable)
+        self.assertIn('TargetPlatform.windows => false,', editable)
+        self.assertEqual(editable.count('TargetPlatform.ohos'), 1)
+
+        again = subprocess.run(
+            command, env=environment, capture_output=True, timeout=10,
+        )
+        self.assertEqual(again.returncode, 0, (again.stdout, again.stderr))
+        self.assertEqual(again.stdout, b'')
+        self.assertEqual({name: (self.widgets / name).read_bytes() for name in NAMES}, patched)
 
 
 if __name__ == '__main__':
