@@ -426,6 +426,8 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
   Object _origin = Object();
   final Map<String, Future<void>> _queues = {};
   final Set<String> _loading = {};
+  // Reads on the same connection can finish out of order too.
+  int _refreshes = 0;
   Timer? _refreshTimer;
   final Map<String, Timer> _doneTimers = {};
 
@@ -536,12 +538,14 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
     final api = _api;
     final origin = _origin;
     if (api == null) return;
+    final refresh = ++_refreshes;
+    bool isCurrent() => _accepts(origin) && refresh == _refreshes;
     if (_current == null) {
       await future;
-      if (!_accepts(origin)) return;
+      if (!isCurrent()) return;
     }
     final catalog = await api.describe();
-    if (!_accepts(origin) || catalog == null) return;
+    if (!isCurrent() || catalog == null) return;
     var forms = catalog.forms;
     if (catalog.lazy) {
       final open = [
@@ -551,11 +555,12 @@ class PluginConfigController extends AsyncNotifier<PluginConfigState?> {
       final read = await Future.wait([
         for (final ns in open) api.read(ns).then<PluginConfigForm?>((f) => f, onError: (Object _) => _current?[ns]),
       ]);
+      if (!isCurrent()) return;
       forms = {for (final (i, ns) in open.indexed) ns: ?read[i]};
     }
     final credentials = await _credentials(api, forms);
     final current = _current;
-    if (!_accepts(origin) || current == null) return;
+    if (!isCurrent() || current == null) return;
     state = AsyncData(
       current.copyWith(
         // What the Host confirmed, revision included. Live writes in flight
