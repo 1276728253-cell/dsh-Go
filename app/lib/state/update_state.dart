@@ -852,7 +852,12 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     // (checked below) only needs the staging copy. A patch needs no more:
     // it builds the APK from the installed one and goes before the install.
     final cached = File('${dir.path}/${asset.name}');
-    final copies = await cached.exists() && await cached.length() == asset.size ? 1 : 2;
+    final int copies;
+    try {
+      copies = await cached.exists() && await cached.length() == asset.size ? 1 : 2;
+    } on FileSystemException {
+      return fail(UpdateProblem.storage);
+    }
     if (!owns()) return;
     if (app?.freeBytes case final free? when asset.size != null && free < asset.size! * copies + _spareBytes) {
       return fail(UpdateProblem.noSpace);
