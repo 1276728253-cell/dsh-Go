@@ -185,3 +185,30 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const [name, options, mode, exitCode] of [
+  ['null callback', null, 'callback', 0],
+  ['null promise', null, 'promise', 0],
+  ['null error', null, 'promise', 7],
+  ['omitted options', undefined, 'promise', 0],
+  ['object options', {}, 'callback', 0],
+]) {
+  test('execFile null options use defaults: ' + name, { timeout: 10000 }, async t => {
+    const router = new CommandRouter({ workspaceRoots: [process.cwd()] });
+    t.after(() => router.dispose());
+    const cp = createChildProcessFacade(spec => router.spawnPlugin(spec));
+    const args = ['-e', 'process.stdout.write("out");process.stderr.write("err");process.exitCode=' + exitCode];
+    let failure;
+    const observe = (error, stdout, stderr) => {
+      failure = error;
+      return { stdout, stderr, error: error?.code ?? error?.name ?? null };
+    };
+    const pending = mode === 'callback'
+      ? new Promise(resolve => cp.execFile('node', args, options, (...values) => resolve(observe(...values))))
+      : promisify(cp.execFile)('node', args, options).then(value => observe(null, value.stdout, value.stderr));
+    const result = await pending.catch(error => observe(error, error.stdout, error.stderr));
+    assert.deepEqual(result, { stdout: 'out', stderr: 'err', error: exitCode || null }, failure?.stack);
+    assert.equal(router.pluginNode.live.size, 0);
+    assert.equal(router.prepared.size, 0);
+  });
+}
