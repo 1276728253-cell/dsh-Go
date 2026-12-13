@@ -96,6 +96,7 @@ dsh-fs-exec-host.diff
 dsh-session-store.diff
 dsh-tool-registry-ptc.diff
 dsh-util-file-operations.diff
+dsh-client-ui-settings-general.diff
 # Companion overlays (dsh-go bridge), after the whole common chain.
 companion/dsh-fs-local.diff
 companion/dsh-fs-sandbox.diff

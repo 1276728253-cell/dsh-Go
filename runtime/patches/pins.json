@@ -540,6 +540,14 @@
         }
       }
     },
+    "dsh-client-ui-settings-general.diff": {
+      "0.3.0-rc.1": {
+        "node_modules/@deepseek-ai/dsh-client-ui-settings-general/lib/client.js": {
+          "after": "989df78dc7f6becb4a425cf7b38f5585baa036fcf8772c1d7a8483a740f13a35",
+          "before": "d94ce8a045e78f05cb7f0844c0e9d9b7dbd65d54d7c5276c674538d76753d6f4"
+        }
+      }
+    },
     "dsh-client-ui-settings-web-search.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-client-ui-settings-web-search/lib/client.js": {
@@ -1681,6 +1689,7 @@
       "dsh-session-store.diff",
       "dsh-tool-registry-ptc.diff",
       "dsh-util-file-operations.diff",
+      "dsh-client-ui-settings-general.diff",
       "companion/dsh-fs-local.diff",
       "companion/dsh-fs-sandbox.diff",
       "companion/dsh-llm.diff",
@@ -1800,6 +1809,7 @@
       "dsh-session-store.diff",
       "dsh-tool-registry-ptc.diff",
       "dsh-util-file-operations.diff",
+      "dsh-client-ui-settings-general.diff",
       "companion/dsh-fs-local.diff",
       "companion/dsh-fs-sandbox.diff",
       "companion/dsh-llm.diff",
