@@ -230,7 +230,7 @@ export function createCompareDraftRunner({ctx, store, execution}) {
       const inputs = record.notes[String(rev)].inputs;
       if (inputs?.comparison && !inputs.comparison.identical && !record.steps.some(step=>step.stepKey==='model')) {
         try {await suggest(id,rev,controller,inputs,comparison);}
-        catch (error) {modelReason=stepAt(store.read(id),'model')?reasonOf(error):error?.notesReason??'model_unavailable';}
+        catch (error) {modelReason=stepAt(store.stored(id),'model')?reasonOf(error):error?.notesReason??'model_unavailable';}
       }
       await report(id,rev,controller,modelReason);
     } catch (error) {
