@@ -185,3 +185,68 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const [label, kind, options] of [
+  ['callback null', 'callback', null],
+  ['promise null', 'promise', null],
+  ['callback undefined', 'callback', undefined],
+  ['promise empty object', 'promise', Object.freeze({})],
+]) test(`exec null options preserve unavailable backend errors: ${label}`, { timeout: 10000 }, async t => {
+  assert.equal(process.platform, 'openharmony');
+  assert.equal(globalThis.WebAssembly, undefined);
+  assert(process.execArgv.includes('--jitless'));
+  const f = await setup(t), events = [];
+  let child, result, callbackCount = 0;
+  const observe = (error, stdout, stderr) => ({
+    error: error ? { name: error.name, code: error.code ?? null, message: error.message } : null,
+    stdout: stdout ?? null, stderr: stderr ?? null,
+  });
+  const watch = () => {
+    if (!child) return Promise.resolve(null);
+    child.on('spawn', () => events.push('spawn'));
+    child.on('exit', () => events.push('exit'));
+    child.on('error', () => events.push('error'));
+    return closed(child).then(value => { events.push('close'); return value; });
+  };
+  let exit;
+  if (kind === 'callback') {
+    const returned = Promise.withResolvers();
+    try {
+      child = f.cp.exec('exit 7', options, (error, stdout, stderr) => {
+        callbackCount++; events.push('callback');
+        returned.resolve(observe(error, stdout, stderr));
+      });
+      const done = watch();
+      result = await returned.promise; exit = await done;
+    } catch (error) { result = { thrown: observe(error).error }; }
+  } else {
+    try {
+      const pending = promisify(f.cp.exec)('exit 7', options);
+      child = pending.child;
+      const done = watch();
+      result = await pending.then(
+        value => observe(null, value.stdout, value.stderr),
+        error => observe(error, error.stdout, error.stderr));
+      exit = await done;
+    } catch (error) { result = { thrown: observe(error).error }; }
+  }
+  const state = {
+    result, returnedChild: child instanceof f.cp.ChildProcess, callbackCount, events, exit: exit ?? null,
+    closed: child?._closed ?? null, spawnfile: child?.spawnfile ?? null, spawnargs: child?.spawnargs ?? null,
+    live: f.router.live.size, prepared: f.router.prepared.size,
+  };
+  t.diagnostic(JSON.stringify({ label, fixtureRoot: f.base, state }));
+  assert.equal(f.router.linux, undefined);
+  assert.equal(f.router.live.size, 0); assert.equal(f.router.prepared.size, 0);
+  assert.deepEqual({
+    thrown: result.thrown?.name ?? null, error: result.error?.code ?? null,
+    stdout: result.stdout ?? null, stderr: result.stderr ?? null,
+    returnedChild: state.returnedChild, callbackCount, events, exit: state.exit,
+    closed: state.closed, spawnfile: state.spawnfile, spawnargs: state.spawnargs,
+  }, {
+    thrown: null, error: 'ERR_OHOS_NO_SPAWN', stdout: '', stderr: '',
+    returnedChild: true, callbackCount: kind === 'callback' ? 1 : 0,
+    events: kind === 'callback' ? ['error', 'callback', 'close'] : ['error', 'close'],
+    exit: { code: null, signal: null }, closed: true, spawnfile: 'sh', spawnargs: ['sh', '-c', 'exit 7'],
+  });
+});
