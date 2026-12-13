@@ -124,17 +124,30 @@ class WhaleIslandPreviewCache {
 
   Future<bool> write(WhaleIslandPreviewKey key, Uint8List bytes) async {
     if (!isValidImageBytes(bytes)) return false;
+    File? pendingTmp;
     try {
       final dir = await _directoryProvider();
       await dir.create(recursive: true);
       final target = File('${dir.path}/${key.fileName}');
       final tmp = File('${target.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+      // Only clean up a temporary file created by this write.
+      await tmp.create(exclusive: true);
+      pendingTmp = tmp;
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(target.path);
+      pendingTmp = null;
       await _prune(dir);
       return true;
     } on Object {
       return false;
+    } finally {
+      if (pendingTmp != null) {
+        try {
+          await pendingTmp.delete();
+        } on Object {
+          // Cache cleanup is best effort.
+        }
+      }
     }
   }
 
