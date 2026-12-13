@@ -418,6 +418,15 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(index, 'if(g){let I=Ls(e,u);',
            'if(g){if(y?.kind==="readwrite"&&(l>=0?l:a)!==0){try{y.content=await In(e.fs,y.path)}catch(ohosError){return L("",`bash: read: ${u}: ${ohosError.message}\n`,1)}}let I=Ls(e,u);')
 
+    # Keep each record's LF when reversing; an unterminated record gets none.
+    tac = 'chunks/chunk-LI6PTSPD.js'
+    change(tac, 'async function c(t,e){',
+           'function ohosTacRecords(t){let n=t.split("\\n");for(let i=0;i<n.length-1;i++)n[i]+="\\n";return n.reverse().join("")}async function c(t,e){')
+    change(tac, 'let s=(await e.fs.readFile(i)).split(`\n`);s[s.length-1]===""&&s.pop();let r=s.reverse();return{stdout:r.length>0?`${r.join(`\n`)}\n`:""',
+           'return{stdout:ohosTacRecords(await e.fs.readFile(i))')
+    change(tac, 'let n=e.stdin.split(`\n`);n[n.length-1]===""&&n.pop();let o=n.reverse();return{stdout:o.length>0?`${o.join(`\n`)}\n`:""',
+           'return{stdout:ohosTacRecords(e.stdin)')
+
     # wc -m and -c are independent columns, including combined options and totals.
     wc = 'chunks/chunk-P5BOIHWV.js'
     change(wc, 'x(r,o,n,c,"",0)', 'x(r,o,n,c,"",0,l,e)')
