@@ -29,12 +29,7 @@ void main() {
     void finishRemoval() {
       if (removalResponse.isCompleted) return;
       inventory = inventory.where((b) => (b as Map)['name'] != first).toList();
-      removalResponse.complete({
-        'stage': 'remove',
-        'target': first,
-        'changed': true,
-        'application': 'applied',
-      });
+      removalResponse.complete({'stage': 'remove', 'target': first, 'changed': true, 'application': 'applied'});
     }
 
     carrier.handlers['pluginManager/listBundles'] = (_) => inventory;
@@ -51,18 +46,8 @@ void main() {
       final plan = await planImport(
         const ProfileShare(
           plugins: [
-            SharedPlugin(
-              name: first,
-              source: PluginSourceKind.npm,
-              spec: 'dsh-approval-gate@0.4.0',
-              version: '0.4.0',
-            ),
-            SharedPlugin(
-              name: next,
-              source: PluginSourceKind.npm,
-              spec: 'novel-writer@1.0.2',
-              version: '1.0.2',
-            ),
+            SharedPlugin(name: first, source: PluginSourceKind.npm, spec: 'dsh-approval-gate@0.4.0', version: '0.4.0'),
+            SharedPlugin(name: next, source: PluginSourceKind.npm, spec: 'novel-writer@1.0.2', version: '1.0.2'),
           ],
         ),
         ImportTarget(host, isActive: true),
@@ -87,19 +72,20 @@ void main() {
       final transitions = <String, List<ImportStepState>>{};
       ImportResult? result;
       Object? applyError;
-      importing = applyImport(
-        plan,
-        plan.defaultSelection,
-        runner: runner,
-        onStep: (id, status) => (transitions[id] ??= []).add(status.state),
-      ).then<void>(
-        (value) {
-          result = value;
-        },
-        onError: (Object error, StackTrace stack) {
-          applyError = error;
-        },
-      );
+      importing =
+          applyImport(
+            plan,
+            plan.defaultSelection,
+            runner: runner,
+            onStep: (id, status) => (transitions[id] ??= []).add(status.state),
+          ).then<void>(
+            (value) {
+              result = value;
+            },
+            onError: (Object error, StackTrace stack) {
+              applyError = error;
+            },
+          );
       await tester.pump();
       final beforeRemovalFinished = List<ImportStepState>.of(transitions['plugin:$first'] ?? []);
       finishRemoval();
