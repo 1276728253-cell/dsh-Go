@@ -216,6 +216,7 @@ for (const [name, mode, kind, hex] of [
     const done = closed(child), inputErrors = [], writeErrors = [], writes = [];
     child.stdin.on('error', error => inputErrors.push(error.code));
     const endedBeforeCaller = hex ? child.stdin.writableEnded : null;
+    if (hex) assert.equal(endedBeforeCaller, false, 'execFile must return writable stdin');
     if (kind !== 'unused') {
       const bytes = Buffer.from(hex, 'hex');
       if (kind === 'split') writes.push(new Promise(resolve => {
