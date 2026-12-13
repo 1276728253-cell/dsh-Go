@@ -229,7 +229,10 @@ class _McpServerFormPageState extends ConsumerState<McpServerFormPage> {
   }
 
   Future<void> _openAdvanced(CustomMcpServer server) async {
+    final host = ref.read(activeConnectionProvider).value?.client;
     if (!await openMcpServerAdvanced(context, server) || !mounted) return;
+    // A row read from another Host is no base for this form.
+    if (ref.read(activeConnectionProvider).value?.client != host) return;
     try {
       final list = await ref.read(customMcpActionsProvider).ensure();
       final now = list.servers.where((row) => row.id == server.id).firstOrNull;
