@@ -210,7 +210,7 @@ void main() {
       expect(grid.truncated, isTrue);
     });
 
-    test('an exhausted workbook budget still marks unread visible sheets', () {
+    test('a full dense budget keeps its unread-sheet flag without changing sparse output', () {
       final multiple = buildXlsx([
         const TestSheet('hidden fixture', [], hidden: true),
         const TestSheet('first', [
@@ -228,6 +228,28 @@ void main() {
         ['c', 'd'],
       ]);
       expect(grid.truncated, isTrue);
+
+      // Keep the sparse rectangular-budget flag when fewer real values were read.
+      final sparse = buildXlsx([
+        const TestSheet('hidden fixture', [], hidden: true),
+        const TestSheet(
+          'first',
+          [
+            ['a'],
+          ],
+          sparse: {'B2': 'd'},
+        ),
+        const TestSheet('later', [
+          ['extra'],
+        ]),
+      ]);
+      final sparseGrid = parseXlsx(sparse, maxCells: 4).single;
+      expect(sparseGrid.name, 'first');
+      expect(sparseGrid.rows, [
+        ['a', ''],
+        ['', 'd'],
+      ]);
+      expect(sparseGrid.truncated, isFalse);
     });
 
     test('cell budget includes the sparse rectangular output', () {
