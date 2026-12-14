@@ -12,7 +12,7 @@
     "inventory", "occupancy", "native-ui", "native-stream",
     "native-media", "native-files", "plugin-config", "session-deletion",
     "companion", "companion-prompt-context", "companion-recall", "companion-signals",
-    "speech", "exec-hosts"
+    "speech", "exec-hosts", "agent-backends"
   ]
 }
 ```
@@ -35,8 +35,29 @@
 | `companion-signals` | `/companion/signals`、`/companion/signals/stream` |
 | `speech` | `/speech`、`/speech/tts`、`/speech/asr` |
 | `exec-hosts` | GET/HEAD `/exec-hosts`；WS `/exec-hosts/channel` 还要求本机 App 通道已启用 |
+| `agent-backends` | GET/HEAD `/agent-backends`、`/agent-backends/sessions`、`/agent-backends/image`；WS `/agent-backends/channel`；正式 Remote `agentBackends/call`、`agentBackends/watch`、`agentBackends/image` |
 
 能力只说明协议代码存在。删除前必须重新读取 `/sessions/deletion` 并取得 `supported: true`；回忆、signals、媒体与文件继续检查其既有运行状态、用户同意、归属和当前代次。固定列表既不授权删除，也不表示已经启用任何插件。GET 与 HEAD 都走已有 Connection 认证和 Host/Origin 守卫，响应 `Cache-Control: no-store`；其他方法是 405 `method-not-allowed`。
+
+## 外部 Agent 的 Remote 通道
+
+`AgentBackendsApi` 与 `AgentChannel` 在 HTTP 载体上继续使用桥路由，在 Remote 载体上使用以下正式 Gateway 端点。三者均验证实际 `ctx.invocation.peer` 为未撤销的 owner，请求中的身份字段不能授予权限；插件生命周期内的同一个 hub 服务于 HTTP、WebSocket 与 Remote，不依赖 webServer 注入而创建另一个 hub。
+
+| 端点 | wire args | 返回值与副作用 | Dart 分类 |
+|---|---|---|---|
+| `agentBackends/call` | `{request:{op,...}}` | 业务返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`；包括 open、submit、cancel、权限/问题答复及会话控制 | 一次调用；混合读写，不可重读 |
+| `agentBackends/watch` | `{request:{key}}` | 首项 `{op:"attached",...snapshot,capabilities}`，之后为 `events` / `closed`；只 attach 已存在会话 | 订阅，不接受 uplink，不可重读 |
+| `agentBackends/image` | `{request:{key,id}}` | `{base64}`；只读取会话已登记的图片引用，不接受文件路径 | 只读调用，可在已知响应超限时改用 transfer 重读 |
+
+`call` 的业务包是 Gateway `{ok,value|error}` 中的 `value`，不能与外层结果混淆。命令验证由 `agents/commands.js` 与 WS 共用，包含 `list`、`sessions`、`install`、`open`、`attach`（仅单次快照）、`close`、`capabilities`、`submit`、`cancel`、`permission`、`question`、`model`、`mode`、`effort`、`compact`、`init`、`context`、`task-stop`、`task-output`、`account`、`commands`。Remote 客户端的 `attach` / `detach` 建立或取消本实例的 watch，不发 open；断线不重新提交输入、不选择另一个后端。
+
+Remote open 只执行一次，返回 key 后启动 watch，以 watch 的首快照作为 `AgentAttachment`，因此 open 回复到订阅建立之间的事件也在保留日志内。若 open 已返回 key 而 watch 失败，`AgentAttachException.key` 保留该事实，调用者应保存 key 并在恢复后 attach；不能把它当作 open 未执行。首次快照之后的同轮增量延至调用者能够接收 attachment 后再广播。替换订阅及关闭通道只释放各自 observer，迟到的旧 streamId 不能更新新订阅；通道关闭不关闭共享 mux 或后端进程。
+
+每个主机 watch 的未消费 JSON 缓冲上限为 4MiB；超出时以 `watch-overflow` 结束该观察者，后端仍保留会话，调用者通过 attach 核对现有日志。快照是当前**保留日志**，不承诺已经裁剪的历史。该缓冲上限不等于 hub 日志或底层图片读取的内存上限。
+
+图片沿用主线的 25MiB 原始字节上限，HTTP 与 Remote 使用同一读取函数。已知 `ImageRef.bytes` 超限时不读取，缺少该值时只能在 `read(signal)` 返回后判定；Remote 读取完成后再次检查取消和 owner 撤销。25MiB 编码为 34,952,536 个 Base64 字符，当前成功结果 JSON 为 34,952,569 字节：超过 Dart 的 2MiB direct 预算，低于其 288MiB transfer 预算。仅图片只读端点允许在 Host 明确报告 `RESPONSE_TOO_LARGE` 后通过已协商 transfer 重读，写操作和未知结果不重发。Dart 在解码前限制编码长度，解码后再核对 25MiB；这些是负载上限，不是峰值内存保证。输入内容与图片结果不进入该 Remote carrier 的 RPC 诊断正文。
+
+本地 `canReachAgentBackends` 表示载体路由支持，不表示远端已经安装桥或外部 Host allowlist 已升级。外部 `ds-harness-remote` Host 必须分别放行这三个真实端点、把 watch 归类为流，并向 Gateway 提供实际 owner Peer；旧 Host 的拒绝原样上抛，不伪装成已有 Bot 或网页端点。
 
 ## App 执行主机通道
 

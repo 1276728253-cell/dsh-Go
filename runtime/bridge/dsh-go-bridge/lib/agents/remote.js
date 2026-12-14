@@ -5,12 +5,13 @@ import { join } from 'node:path';
 import { AgentError, AgentHub } from './hub.js';
 import { agentFailure, agentString, createAgentCommands, runAgentCommand } from './commands.js';
 import { remoteAgentError, watchAgent } from './watch.js';
+import { readAgentImage } from './image-bytes.js';
 
 const SERVICE = 'dshGoAgents';
 export const AGENT_REMOTE_METADATA = {
   package: 'dsh-go-bridge', face: 'host', schemas: [],
   model: { services: [], events: [], objects: [] },
-  invocations: ['call', 'watch'].map(method => ({
+  invocations: ['call', 'watch', 'image'].map(method => ({
     id: `dsh-go-bridge#agentBackends/${method}`, service: SERVICE, namespace: 'agentBackends', method,
     invocation: { kind: 'direct' },
     parameters: [{ name: 'request', wire: 'request', source: 'json', codec: { mode: 'src-json' } }],
@@ -43,6 +44,16 @@ export function createAgentRemote(ctx, { getHub }) {
         const key = agentString(request?.key, 1024);
         if (!key) throw new AgentError('bad-request', 'key is required');
         return watchAgent(getHub(), key, [signal, peer.signal]);
+      } catch (error) { throw remoteAgentError(error); }
+    },
+    async image(request, signal) {
+      try {
+        const peer = owner(this.ctx);
+        const key = agentString(request?.key, 1024), id = agentString(request?.id, 1024);
+        if (!key || !id) throw new AgentError('bad-request', 'key and image id are required');
+        const { bytes } = await readAgentImage(getHub(), key, id, signal ?? peer.signal);
+        owner(this.ctx);
+        return { base64: Buffer.from(bytes).toString('base64') };
       } catch (error) { throw remoteAgentError(error); }
     },
   };

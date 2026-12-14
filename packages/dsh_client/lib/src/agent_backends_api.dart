@@ -7,6 +7,8 @@
 /// * `GET /dsh-go/v1/agent-backends/sessions`: a backend's saved sessions.
 /// * `WS  /dsh-go/v1/agent-backends/channel`: open or attach a session, its
 ///   events ([AgentChannelPush]), input, cancel and decisions ([AgentChannel]).
+/// * Remote carriers use `agentBackends/call` and the read-only
+///   `agentBackends/watch` stream through the same [AgentChannel] API.
 ///
 /// A session belongs to the Host, not to this socket: closing the channel
 /// detaches, the turn keeps running, and attaching again returns its log.
@@ -21,10 +23,16 @@ import 'carrier.dart';
 import 'connection.dart';
 import 'errors.dart';
 import 'json.dart';
+import 'mux.dart';
 import 'session_api.dart';
+
+part 'agent_backends_remote.dart';
 
 const agentBackendsPath = '/dsh-go/v1/agent-backends';
 const agentBackendsChannelPath = '$agentBackendsPath/channel';
+const agentBackendsCallEndpoint = 'agentBackends/call';
+const agentBackendsWatchEndpoint = 'agentBackends/watch';
+const agentBackendsImageEndpoint = 'agentBackends/image';
 
 /// One backend as the Host sees it.
 class AgentBackendInfo {
@@ -178,6 +186,24 @@ class AgentOption {
   final String? description;
 }
 
+/// A slash command the backend offers.
+class AgentCommand {
+  const AgentCommand({required this.name, this.description, this.argumentHint});
+
+  factory AgentCommand.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return AgentCommand(
+      name: (asString(map['name']) ?? '').replaceFirst(RegExp(r'^/'), ''),
+      description: asString(map['description']),
+      argumentHint: asString(map['argumentHint']),
+    );
+  }
+
+  final String name;
+  final String? description;
+  final String? argumentHint;
+}
+
 /// What one open session supports; anything absent is not offered.
 class AgentSessionCapabilities {
   const AgentSessionCapabilities({
@@ -188,12 +214,21 @@ class AgentSessionCapabilities {
     this.models = const [],
     this.mode,
     this.modes = const [],
+    this.effort,
+    this.efforts = const [],
+    this.commands = const [],
+    this.compact = false,
+    this.init = false,
+    this.context = false,
+    this.tasks = false,
+    this.account = false,
   });
 
   factory AgentSessionCapabilities.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
     final models = asMap(map['models']);
     final modes = asMap(map['modes']);
+    final effort = asMap(map['effort']);
     return AgentSessionCapabilities(
       permissions: asBool(map['permissions']) ?? false,
       questions: asBool(map['questions']) ?? false,
@@ -202,6 +237,14 @@ class AgentSessionCapabilities {
       models: asListOrEmpty(models?['options']).map(AgentOption.fromJson).toList(growable: false),
       mode: asString(modes?['current']),
       modes: asListOrEmpty(modes?['options']).map(AgentOption.fromJson).toList(growable: false),
+      effort: asString(effort?['current']),
+      efforts: asListOrEmpty(effort?['levels']).map(AgentOption.fromJson).toList(growable: false),
+      commands: asListOrEmpty(map['commands']).map(AgentCommand.fromJson).toList(growable: false),
+      compact: asBool(map['compact']) ?? false,
+      init: asBool(map['init']) ?? false,
+      context: asBool(map['context']) ?? false,
+      tasks: asBool(map['tasks']) ?? false,
+      account: asBool(map['account']) ?? false,
     );
   }
 
@@ -215,7 +258,57 @@ class AgentSessionCapabilities {
   final String? mode;
   final List<AgentOption> modes;
 
+  /// Reasoning effort; empty [efforts] when the model has no such knob.
+  final String? effort;
+  final List<AgentOption> efforts;
+  final List<AgentCommand> commands;
+  final bool compact;
+  final bool init;
+  final bool context;
+  final bool tasks;
+  final bool account;
+
   bool get canSwitchModel => models.isNotEmpty;
+
+  AgentSessionCapabilities copyWith({String? model, String? mode, String? effort, List<AgentCommand>? commands}) =>
+      AgentSessionCapabilities(
+        permissions: permissions,
+        questions: questions,
+        images: images,
+        model: model ?? this.model,
+        models: models,
+        mode: mode ?? this.mode,
+        modes: modes,
+        effort: effort ?? this.effort,
+        efforts: efforts,
+        commands: commands ?? this.commands,
+        compact: compact,
+        init: init,
+        context: context,
+        tasks: tasks,
+        account: account,
+      );
+}
+
+/// How full the context is, by category when the backend can tell.
+class AgentContextUsage {
+  const AgentContextUsage({required this.used, this.max, this.categories = const []});
+
+  factory AgentContextUsage.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return AgentContextUsage(
+      used: asInt(map['used']) ?? 0,
+      max: asInt(map['max']),
+      categories: [
+        for (final c in asListOrEmpty(map['categories']).map(asMapOrEmpty))
+          (name: asString(c['name']) ?? '', tokens: asInt(c['tokens']) ?? 0),
+      ],
+    );
+  }
+
+  final int used;
+  final int? max;
+  final List<({String name, int tokens})> categories;
 }
 
 /// An attached session: its identity, capabilities and the log so far.
@@ -280,19 +373,31 @@ final class AgentChannelDown extends AgentChannelPush {
   const AgentChannelDown();
 }
 
-/// One socket to the Host's agent channel. Connects on first use; after it
-/// drops, the next request connects again (attachments must be renewed).
-class AgentChannel {
-  AgentChannel(this._connect);
+/// The Host returned a live session key, but its first watch snapshot failed.
+/// Keep [key] and attach it after recovery; do not repeat the open command.
+final class AgentAttachException implements Exception {
+  const AgentAttachException(this.key, this.cause);
+  final String key;
+  final Object cause;
+  @override
+  String toString() => 'AgentAttachException: session $key opened but could not be watched ($cause)';
+}
 
-  final Future<WebSocket> Function() _connect;
+/// One connection to the Host's agent channel. Connects on first use; after
+/// it drops, the next request connects again (attachments must be renewed).
+class AgentChannel {
+  AgentChannel(this._connect) : _remote = null;
+  AgentChannel._viaRemote(DshClient client) : _connect = null, _remote = _AgentRemoteChannel(client);
+
+  final Future<WebSocket> Function()? _connect;
+  final _AgentRemoteChannel? _remote;
   final _pushes = StreamController<AgentChannelPush>.broadcast();
   final _pending = <int, Completer<Object?>>{};
   Future<WebSocket>? _socket;
   var _nextId = 1;
   var _closed = false;
 
-  Stream<AgentChannelPush> get pushes => _pushes.stream;
+  Stream<AgentChannelPush> get pushes => _remote?.pushes ?? _pushes.stream;
 
   Future<AgentBackendsSnapshot> list({String lang = 'zh', bool refresh = false}) async =>
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
@@ -322,13 +427,20 @@ class AgentChannel {
   /// Ends the session on the Host (its process stops).
   Future<void> close(String key) => request('close', {'key': key});
 
-  Future<AgentSubmitReceipt> submit(String key, String text, {required String clientMessageId}) async =>
-      AgentSubmitReceipt.fromJson(
-        await request('submit', {
-          'key': key,
-          'input': {'text': text, 'clientMessageId': clientMessageId},
-        }),
-      );
+  /// [placement] while a turn runs: `steer` (told at its next step) or
+  /// `followup` (after it); `turn` when idle.
+  Future<AgentSubmitReceipt> submit(
+    String key,
+    String text, {
+    required String clientMessageId,
+    String placement = 'turn',
+  }) async => AgentSubmitReceipt.fromJson(
+    await request('submit', {
+      'key': key,
+      'input': {'text': text, 'clientMessageId': clientMessageId},
+      'placement': placement,
+    }),
+  );
 
   Future<void> cancel(String key) => request('cancel', {'key': key});
 
@@ -341,24 +453,47 @@ class AgentChannel {
         'decision': {'kind': decision, 'optionId': ?optionId, 'message': ?message},
       });
 
-  /// One answer per question, in order; null cancels the ask.
-  Future<void> answerQuestion(String key, String requestId, List<List<String>>? answers) => request('question', {
-    'key': key,
-    'requestId': requestId,
-    'answers': answers == null
-        ? null
-        : {
-            'answers': [
-              for (final selected in answers) {'selected': selected},
-            ],
-          },
-  });
+  /// One answer per question, in order (labels picked, free text); null
+  /// cancels the ask.
+  Future<void> answerQuestion(String key, String requestId, List<({List<String> selected, String? custom})>? answers) =>
+      request('question', {
+        'key': key,
+        'requestId': requestId,
+        'answers': answers == null
+            ? null
+            : {
+                'answers': [
+                  for (final answer in answers) {'selected': answer.selected, 'custom': ?answer.custom},
+                ],
+              },
+      });
 
   /// Whether the switch happened; the backend may refuse.
   Future<bool> setModel(String key, String model) async =>
       asMapOrEmpty(await request('model', {'key': key, 'model': model}))['kind'] == 'switched';
 
   Future<void> setMode(String key, String mode) => request('mode', {'key': key, 'mode': mode});
+
+  /// Null goes back to the backend's default.
+  Future<void> setEffort(String key, String? effort) => request('effort', {'key': key, 'effort': effort});
+
+  Future<void> compact(String key) => request('compact', {'key': key}, timeout: const Duration(minutes: 5));
+
+  Future<void> init(String key) => request('init', {'key': key});
+
+  Future<AgentContextUsage> contextUsage(String key) async =>
+      AgentContextUsage.fromJson(await request('context', {'key': key}));
+
+  Future<void> stopTask(String key, String taskId) => request('task-stop', {'key': key, 'taskId': taskId});
+
+  Future<String?> taskOutput(String key, String taskId) async =>
+      asString(asMapOrEmpty(await request('task-output', {'key': key, 'taskId': taskId}))['text']);
+
+  Future<JsonMap> account(String key) async => asMapOrEmpty(await request('account', {'key': key}));
+
+  Future<List<AgentCommand>> commands(String key) async => asListOrEmpty(
+    asMapOrEmpty(await request('commands', {'key': key}))['commands'],
+  ).map(AgentCommand.fromJson).toList(growable: false);
 
   /// Installs a backend's missing Host component (the Claude SDK); returns
   /// npm's last lines on failure.
@@ -373,6 +508,8 @@ class AgentChannel {
     Duration timeout = const Duration(seconds: 90),
   }) async {
     if (_closed) throw const DshClosedException('agent channel closed');
+    final remote = _remote;
+    if (remote != null) return remote.request(op, args, timeout: timeout);
     final socket = await (_socket ??= _open());
     final id = _nextId++;
     final reply = Completer<Object?>();
@@ -389,7 +526,7 @@ class AgentChannel {
 
   Future<WebSocket> _open() async {
     try {
-      final socket = await _connect();
+      final socket = await _connect!();
       socket.listen(_receive, onDone: _down, onError: (Object _) => _down(), cancelOnError: true);
       return socket;
     } catch (_) {
@@ -438,7 +575,9 @@ class AgentChannel {
   }
 
   Future<void> dispose() async {
+    if (_closed) return;
     _closed = true;
+    await _remote?.dispose();
     final socket = _socket;
     _socket = null;
     try {
@@ -451,10 +590,16 @@ class AgentChannel {
 }
 
 extension AgentBackendsApi on DshClient {
-  /// The routes are bridge HTTP pages: not over the relay tunnel (yet).
-  bool get canReachAgentBackends => carrier is DshHttpCarrier;
+  /// Local routing capability. A remote Host plugin may still refuse the
+  /// formal endpoints until its allowlist is upgraded.
+  bool get canReachAgentBackends => carrier is DshHttpCarrier ||
+      (supportsEndpoint(agentBackendsCallEndpoint) && supportsEndpoint(agentBackendsWatchEndpoint));
 
   Future<AgentBackendsSnapshot> agentBackends({String lang = 'zh', bool refresh = false}) async {
+    if (carrier is! DshHttpCarrier) {
+      return AgentBackendsSnapshot.fromJson(await _agentRemoteCall(this, {'op': 'list', 'lang': lang, 'refresh': refresh},
+          const Duration(seconds: 45)));
+    }
     final response = await _agentConnection().get(
       agentBackendsPath,
       query: {'lang': lang, if (refresh) 'refresh': '1'},
@@ -464,6 +609,11 @@ extension AgentBackendsApi on DshClient {
   }
 
   Future<List<AgentSessionSummary>> agentBackendSessions(String backend, {String? cwd, String lang = 'zh'}) async {
+    if (carrier is! DshHttpCarrier) {
+      final result = asMapOrEmpty(await _agentRemoteCall(this,
+          {'op': 'sessions', 'backend': backend, 'cwd': ?cwd, 'lang': lang}, const Duration(seconds: 45)));
+      return asListOrEmpty(result['sessions']).map(AgentSessionSummary.fromJson).toList(growable: false);
+    }
     const path = '$agentBackendsPath/sessions';
     final response = await _agentConnection().get(
       path,
@@ -475,7 +625,23 @@ extension AgentBackendsApi on DshClient {
     ).map(AgentSessionSummary.fromJson).toList(growable: false);
   }
 
+  /// An image an agent event carries (see `AgentImage`).
+  Future<List<int>> agentImage(String key, String id) async {
+    if (carrier is! DshHttpCarrier) return _agentRemoteImage(this, key, id);
+    final response = await _agentConnection().get(
+      '$agentBackendsPath/image',
+      query: {'key': key, 'id': id},
+      timeout: const Duration(seconds: 60),
+      maxResponseBytes: 26 << 20,
+    );
+    if (response.statusCode != 200) {
+      throw DshRemoteException('agent-backends/image', 'image $id answered ${response.statusCode}');
+    }
+    return response.body;
+  }
+
   AgentChannel openAgentChannel() {
+    if (carrier is! DshHttpCarrier && canReachAgentBackends) return AgentChannel._viaRemote(this);
     final connection = _agentConnection();
     return AgentChannel(() => connection.connectWebSocket(agentBackendsChannelPath));
   }

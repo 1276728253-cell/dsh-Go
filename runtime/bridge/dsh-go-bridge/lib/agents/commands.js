@@ -28,6 +28,12 @@ function decisionOf(raw) {
   return { kind: 'allow-once' };
 }
 
+function taskIdOf(message) {
+  const taskId = agentString(message.taskId, 512);
+  if (!taskId) throw bad('taskId is required');
+  return taskId;
+}
+
 /** Default unary snapshot: briefly borrow an attachment and retain no listener. */
 export function agentSnapshot(hub, key, capabilities) {
   const { detach, ...view } = hub.attach(key, () => {});
@@ -91,6 +97,34 @@ export function createAgentCommands(hub, { attach = (key, capabilities) => agent
       if (!mode) throw bad('mode is required');
       await hub.setMode(agentString(message.key, 1024) ?? '', mode);
       return {};
+    },
+    async effort(message) {
+      const effort = message.effort === null ? null : agentString(message.effort, 256);
+      if (effort === undefined || effort === '') throw bad('effort must be a level id or null');
+      return (await hub.setEffort(agentString(message.key, 1024) ?? '', effort)) ?? {};
+    },
+    async compact(message) {
+      await hub.compact(agentString(message.key, 1024) ?? '');
+      return {};
+    },
+    async init(message) {
+      await hub.init(agentString(message.key, 1024) ?? '');
+      return {};
+    },
+    async context(message) {
+      return hub.contextUsage(agentString(message.key, 1024) ?? '');
+    },
+    async 'task-stop'(message) {
+      return { stopped: await hub.stopTask(agentString(message.key, 1024) ?? '', taskIdOf(message)) };
+    },
+    async 'task-output'(message) {
+      return { text: await hub.taskOutput(agentString(message.key, 1024) ?? '', taskIdOf(message)) };
+    },
+    async account(message) {
+      return hub.account(agentString(message.key, 1024) ?? '');
+    },
+    async commands(message) {
+      return { commands: await hub.commands(agentString(message.key, 1024) ?? '') };
     },
   };
 }

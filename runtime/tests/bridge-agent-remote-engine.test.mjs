@@ -45,7 +45,7 @@ async function fixture(t) {
   // This grant admits the synthetic guest at the generic Gateway. The agent
   // service must still require the real invocation peer to be an owner.
   ctx.get('remoteAccess').registerPolicy('synthetic-guest', { bindings: () => [{
-    resource: { kind: 'global' }, role: { name: 'agent-fixture', resource: 'global', actions: ['agentBackends/call', 'agentBackends/watch'] },
+    resource: { kind: 'global' }, role: { name: 'agent-fixture', resource: 'global', actions: ['agentBackends/call', 'agentBackends/watch', 'agentBackends/image'] },
   }] });
   const { Peer } = await load('dsh-client-connection');
   const owner = new Peer(ctx, { principal: { kind: 'owner' } });
@@ -72,6 +72,9 @@ async function fixture(t) {
     call(request, peer = owner) {
       return clientFor(peer).get('connection').rpc.call('/api', 'agentBackends/call', { args: { request } }, new AbortController().signal);
     },
+    image(request, peer = owner) {
+      return clientFor(peer).get('connection').rpc.call('/api', 'agentBackends/image', { args: { request } }, new AbortController().signal);
+    },
     watch(key, peer = owner, signal = new AbortController().signal) {
       return gateway.stream({ namespace: 'agentBackends', method: 'watch', args: { request: { key } }, peer, signal });
     },
@@ -91,6 +94,9 @@ integration('actual Registry/Cordis/Connection routes an owner through src-json 
   assert.equal(f.hub.observers('codex/s1'), 0);
   assert.equal((await f.call({ op: 'list' }, f.guest)).value.error.code, 'owner-required');
   assert.equal((await f.call({ op: 'list' })).value.result.live.length, 1);
+  f.hub.image = () => ({ async read() { return Uint8Array.of(2, 4, 6); } });
+  assert.deepEqual(await f.image({ key: 'codex/s1', id: 'image' }), { ok: true, value: { base64: 'AgQG' } });
+  assert.equal((await f.image({ key: 'codex/s1', id: 'image' }, f.guest)).error.code, 'owner-required');
   for (const frame of f.frames) {
     assert.equal(frame.request.type, 'client-request');
     assert.equal(frame.response.type, 'server-response');
@@ -125,5 +131,6 @@ integration('actual Registry rejects duplicate endpoint ownership and withdraws 
   await f.ctx.fiber.dispose();
   assert.equal(f.registry.local.get('agentBackends/call'), undefined);
   assert.equal(f.registry.local.get('agentBackends/watch'), undefined);
+  assert.equal(f.registry.local.get('agentBackends/image'), undefined);
   assert.equal(f.hub.disposed, 1);
 });

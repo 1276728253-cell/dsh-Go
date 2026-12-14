@@ -5,6 +5,7 @@ part of 'tunnel_carrier.dart';
 
 // The Host checks the response size *after* dispatch. Default to one execution.
 const _replayableReads = <String>{
+  agentBackendsImageEndpoint,
   'agentPresets/list',
   'agentPresets/read',
   'commands/list',
@@ -90,6 +91,7 @@ bool _canReplay(String endpoint, Map<String, Object?> args) {
 
 const _streamEndpoints = <String>{
   r'$events',
+  agentBackendsWatchEndpoint,
   'claudeCodeMods/watchBand',
   'connectorAccounts/watch',
   'connectors/watchServers',
@@ -117,6 +119,8 @@ const harnessRemoteAllowlist = <String>{
   ..._streamEndpoints,
   ..._replayableReads,
   r'$events/result',
+  // Mixed read/write commands: never include this endpoint in replayableReads.
+  agentBackendsCallEndpoint,
   DsBotRpcTransport.callEndpoint,
   'agentPresets/select',
   'agentTeams/setEnabled',

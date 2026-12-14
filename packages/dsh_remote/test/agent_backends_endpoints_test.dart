@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_remote/dsh_remote.dart';
 import 'package:test/test.dart';
 
 const _call = 'agentBackends/call';
 const _watch = 'agentBackends/watch';
+const _image = 'agentBackends/image';
 const _key = 'codex/live';
 
 void main() {
@@ -27,8 +29,8 @@ void main() {
     expect(pushes.whereType<AgentEventsPush>().single.events.single['id'], 'input-1');
     expect(f.host.submissions, 1);
     expect(f.rpcs.single.requests.where((request) => request.$1 == 'harness.remote.call')
-        .map((request) => ((request.$2['payload'] as Map)['args'] as Map)['request'])
-        .whereType<Map>().map((request) => request['op']), ['list', 'sessions', 'open', 'submit']);
+        .map((request) => ((request.$2['payload'] as Map<String, Object?>)['args'] as Map<String, Object?>)['request'])
+        .whereType<Map<String, Object?>>().map((request) => request['op']), ['list', 'sessions', 'open', 'submit']);
     await f.channel.detach(_key);
     expect(f.rpcs.single.closedStreams, hasLength(1));
     expect(f.host.closes, 0);
@@ -116,9 +118,121 @@ void main() {
     expect(f.host.opens, 0);
     expect(f.host.submissions, 0);
   });
+
+  test('same-turn increments are delivered only after create returns its attachment', () async {
+    final f = _Fixture(), order = <String>[];
+    final sub = f.channel.pushes.listen((push) { if (push is AgentEventsPush) order.add('events'); });
+    addTearDown(sub.cancel);
+    f.host.afterWatch = (rpc, id) => rpc.item(id, {'op': 'events', 'key': _key, 'events': [{'type': 'notice', 'text': 'next'}]});
+    await f.channel.create('codex', cwd: '/work');
+    order.add('attachment');
+    expect(order, ['attachment']);
+    await _turn();
+    expect(order, ['attachment', 'events']);
+  });
+
+  test('an open accepted before watch refusal retains its key for explicit attach', () async {
+    final f = _Fixture();
+    f.host.watchFailure = const RemoteRpcException('METHOD_NOT_ALLOWED', 'watch endpoint is unavailable');
+    await expectLater(f.channel.create('codex', cwd: '/work'), throwsA(isA<AgentAttachException>()
+        .having((error) => error.key, 'key', _key)
+        .having((error) => error.cause, 'cause', isA<DshRemoteException>())));
+    expect(f.host.opens, 1);
+    f.host.watchFailure = null;
+    expect((await f.channel.attach(_key)).session.key, _key);
+    expect(f.host.opens, 1);
+  });
+
+  test('replaced watch late snapshots and deltas cannot reach the new observer', () async {
+    final f = _Fixture(), hold = _Gate();
+    f.host.holdWatch = hold;
+    final seen = <String>[];
+    final sub = f.channel.pushes.listen((push) {
+      if (push is AgentEventsPush) seen.add(push.events.single['text']! as String);
+    });
+    addTearDown(sub.cancel);
+    f.host.afterWatch = (rpc, id) => rpc.item(id, {'op': 'events', 'key': _key,
+      'events': [{'type': 'notice', 'text': id == hold.id ? 'late' : 'current'}]});
+    final first = f.channel.attach(_key);
+    final rejected = expectLater(first, throwsA(isA<DshClosedException>()));
+    await hold.entered.future;
+    await f.channel.attach(_key);
+    await rejected;
+    hold.release.complete();
+    await _turn();
+    expect(seen, ['current']);
+    expect(f.rpcs.single.watches, hasLength(1));
+  });
+
+  test('disposing during a pending watch prevents any late attachment', () async {
+    final f = _Fixture(), hold = _Gate();
+    f.host.holdWatch = hold;
+    final pending = f.channel.attach(_key);
+    final rejected = expectLater(pending, throwsA(isA<DshClosedException>()));
+    await hold.entered.future;
+    await f.channel.dispose();
+    await rejected;
+    hold.release.complete();
+    await _turn();
+    expect(f.rpcs.single.watches, isEmpty);
+    expect(f.host.closes, 0);
+  });
+
+  test('disposing while open is in flight does not start a late watch or repeat open', () async {
+    final f = _Fixture(), hold = _Gate();
+    f.host.holdReply = hold;
+    final pending = f.channel.create('codex', cwd: '/work');
+    final rejected = expectLater(pending, throwsA(isA<DshClosedException>()));
+    await hold.entered.future;
+    await f.channel.dispose();
+    await rejected;
+    hold.release.complete();
+    await _turn();
+    expect(f.host.opens, 1);
+    expect(f.rpcs.single.requests.map((request) => request.$1), ['harness.remote.call']);
+  });
+
+  test('the existing agentImage API reads exact bytes by session key and image id', () async {
+    final f = _Fixture();
+    expect(await f.client.agentImage(_key, 'image-1'), [1, 3, 5, 7]);
+    expect(f.host.imageReads, 1);
+    expect(f.rpcs.single.requests.single.$2, {
+      'endpoint': _image, 'payload': {'args': {'request': {'key': _key, 'id': 'image-1'}}},
+    });
+    expect(f.host.calls, isEmpty);
+  });
+
+  test('only the explicit image read can repeat through transfer after a Host size refusal', () async {
+    final f = _Fixture(transfer: true);
+    f.host.imageFailureOnce = const RemoteRpcException('RESPONSE_TOO_LARGE', 'read result exceeded direct transport');
+    expect(await f.client.agentImage(_key, 'image-1'), [1, 3, 5, 7]);
+    expect(f.host.imageReads, 2);
+    expect(f.rpcs.single.requests.map((request) => request.$1), [
+      'harness.remote.call', 'harness.remote.transfer.open', 'harness.remote.transfer.chunk',
+      'harness.remote.transfer.commit', 'harness.remote.transfer.close',
+    ]);
+    expect(f.host.opens, 0);
+    expect(f.host.submissions, 0);
+  });
+
+  test('image decoding rejects invalid base64 and both encoded and decoded oversize replies', () async {
+    final f = _Fixture();
+    const maxEncoded = ((25 * 1024 * 1024 + 2) ~/ 3) * 4;
+    for (final encoded in ['!', 'A' * (maxEncoded + 4), 'A' * maxEncoded]) {
+      f.host.imagePayload = encoded;
+      await expectLater(f.client.agentImage(_key, 'image-1'), throwsA(isA<DshProtocolException>()));
+    }
+    expect(f.host.imageReads, 3);
+  });
 }
 
 Future<void> _turn() => Future<void>.delayed(Duration.zero);
+
+class _Gate {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+  String? id;
+}
 
 class _Fixture {
   _Fixture({bool allowed = true, bool transfer = false}) {
@@ -149,8 +263,15 @@ class _Host {
   var submissions = 0;
   var closes = 0;
   var badSnapshot = false;
+  var imageReads = 0;
+  String imagePayload = 'AQMFBw==';
   void Function()? afterOpen;
+  void Function(_Rpc, String)? afterWatch;
+  _Gate? holdWatch;
+  _Gate? holdReply;
   RemoteRpcException? failure;
+  RemoteRpcException? watchFailure;
+  RemoteRpcException? imageFailureOnce;
 
   Map<String, Object?> snapshot() => {
     'key': _key, 'backendId': 'codex', 'sessionId': 'live', 'cwd': '/work', 'status': 'idle',
@@ -165,19 +286,30 @@ class _Rpc implements RemoteRpcClient {
   final requests = <(String, Map<String, Object?>)>[];
   final watches = <String, String>{};
   final closedStreams = <String>[];
+  final _transferBytes = <int>[];
   final _done = Completer<SecureChannelClosed>();
   final _events = StreamController<RemoteEvent>.broadcast(sync: true);
   @override Future<SecureChannelClosed> get done => _done.future;
   @override Stream<RemoteEvent> get events => _events.stream;
   @override bool get isClosed => _done.isCompleted;
 
-  void _item(String id, Object? value) => _events.add(RemoteEvent('harness.remote.frame',
+  void item(String id, Object? value) => _events.add(RemoteEvent('harness.remote.frame',
       {'streamId': id, 'hasValue': true, 'value': value}));
 
   @override
   Future<Object?> call(String method, Object? params, {Duration? timeout}) async {
-    final p = (params! as Map).cast<String, Object?>();
+    final p = (params! as Map<String, Object?>).cast<String, Object?>();
     requests.add((method, p));
+    if (method == 'harness.remote.transfer.open' || method == 'harness.remote.transfer.close') return null;
+    if (method == 'harness.remote.transfer.chunk') {
+      _transferBytes.addAll(base64Decode(p['data']! as String));
+      return null;
+    }
+    if (method == 'harness.remote.transfer.commit') {
+      final request = jsonDecode(utf8.decode(_transferBytes)) as Map<String, Object?>;
+      expect(request['endpoint'], _image);
+      return {'kind': 'inline', 'response': _imageResponse()};
+    }
     if (method == 'harness.remote.stream.close') {
       final id = p['streamId']! as String;
       closedStreams.add(id); watches.remove(id); return null;
@@ -185,19 +317,25 @@ class _Rpc implements RemoteRpcClient {
     if (method == 'harness.remote.stream.open') {
       final id = p['streamId']! as String;
       if (p['endpoint'] == r'$events') {
-        _item(id, {'type': 'ready', 'clientId': 'client', 'host': {'home': '/home/host'}});
+        item(id, {'type': 'ready', 'clientId': 'client', 'host': {'home': '/home/host'}});
       } else {
         expect(p['endpoint'], _watch);
-        final request = (((p['payload'] as Map)['args'] as Map)['request'] as Map);
+        if (host.watchFailure case final failure?) throw failure;
+        final request = (((p['payload'] as Map<String, Object?>)['args'] as Map<String, Object?>)['request'] as Map<String, Object?>);
         watches[id] = request['key']! as String;
-        _item(id, host.badSnapshot ? {'op': 'events', 'key': _key, 'events': []} : {'op': 'attached', ...host.snapshot()});
+        final hold = host.holdWatch;
+        host.holdWatch = null;
+        if (hold != null) { hold.id = id; hold.entered.complete(); await hold.release.future; }
+        item(id, host.badSnapshot ? {'op': 'events', 'key': _key, 'events': []} : {'op': 'attached', ...host.snapshot()});
+        host.afterWatch?.call(this, id);
       }
       return null;
     }
     expect(method, 'harness.remote.call');
+    if (p['endpoint'] == _image) return _imageResponse();
     expect(p['endpoint'], _call);
     if (!allowed) throw const RemoteRpcException('METHOD_NOT_ALLOWED', 'This Host does not expose the endpoint.');
-    final request = (((p['payload'] as Map)['args'] as Map)['request'] as Map).cast<String, Object?>();
+    final request = (((p['payload'] as Map<String, Object?>)['args'] as Map<String, Object?>)['request'] as Map<String, Object?>).cast<String, Object?>();
     host.calls.add(request);
     final Object? result;
     switch (request['op']) {
@@ -209,10 +347,10 @@ class _Rpc implements RemoteRpcClient {
         host.opens++; result = host.snapshot(); host.afterOpen?.call();
       case 'submit':
         host.submissions++;
-        final input = request['input']! as Map;
+        final input = request['input']! as Map<String, Object?>;
         final event = <String, Object?>{'type': 'user.message', 'id': input['clientMessageId'], 'text': input['text'], 'source': 'user'};
         host.log.add(event);
-        for (final id in watches.keys.toList()) { _item(id, {'op': 'events', 'key': _key, 'events': [event]}); }
+        for (final id in watches.keys.toList()) { item(id, {'op': 'events', 'key': _key, 'events': [event]}); }
         result = {'accepted': true};
       case 'close':
         host.closes++; result = <String, Object?>{};
@@ -220,7 +358,19 @@ class _Rpc implements RemoteRpcClient {
         throw StateError('unexpected command ${request['op']}');
     }
     if (host.failure case final failure?) throw failure;
+    final hold = host.holdReply;
+    host.holdReply = null;
+    if (hold != null) { hold.entered.complete(); await hold.release.future; }
     return {'ok': true, 'value': {'ok': true, 'result': result}};
+  }
+
+  Object _imageResponse() {
+    if (!allowed) throw const RemoteRpcException('METHOD_NOT_ALLOWED', 'This Host does not expose the endpoint.');
+    host.imageReads++;
+    final failure = host.imageFailureOnce;
+    host.imageFailureOnce = null;
+    if (failure != null) throw failure;
+    return {'ok': true, 'value': {'base64': host.imagePayload}};
   }
 
   Future<void> drop() async {

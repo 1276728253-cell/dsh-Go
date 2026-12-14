@@ -1,7 +1,8 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/bridge-contract.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/bridge-contract.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
+//   GET  /dsh-go/v1/agent-backends/image     image bytes (?key=, ?id=)
 //   WS   /dsh-go/v1/agent-backends/channel   open/attach sessions, their events, input and decisions
 //
 // Channel frames are JSON. Client requests carry an `id` and get one reply
@@ -11,10 +12,14 @@ import { join } from 'node:path';
 import { acceptUpgrade } from '../native/ws.js';
 import { AgentError, AgentHub } from './hub.js';
 import { agentString as str, createAgentCommands } from './commands.js';
+import { readAgentImage } from './image-bytes.js';
 
 export const AGENTS_ROOT = '/dsh-go/v1/agent-backends';
 export const AGENTS_CHANNEL_PATH = `${AGENTS_ROOT}/channel`;
+const SESSIONS_PATH = `${AGENTS_ROOT}/sessions`;
+const IMAGE_PATH = `${AGENTS_ROOT}/image`;
 const MAX_MESSAGE = 4 * 1024 * 1024;
+const STATUS = new Map([['unknown-backend', 404], ['not-live', 404], ['not-found', 404], ['too-large', 413]]);
 
 function dataRoot() {
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
@@ -28,7 +33,7 @@ export function createAgentRoutes(ctx, { send, hub: injected, getHub: shared } =
   let disposed = false;
 
   async function handle(req, res, path, url) {
-    if (path !== AGENTS_ROOT && path !== `${AGENTS_ROOT}/sessions`) return false;
+    if (path !== AGENTS_ROOT && path !== SESSIONS_PATH && path !== IMAGE_PATH) return false;
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       send(res, 405, { error: { code: 'method-not-allowed', message: 'method not allowed' } });
       return true;
@@ -38,13 +43,22 @@ export function createAgentRoutes(ctx, { send, hub: injected, getHub: shared } =
       if (path === AGENTS_ROOT) {
         const backends = await getHub().list({ locale, refresh: url.searchParams.get('refresh') === '1' });
         send(res, 200, { v: 1, backends, live: getHub().liveSessions() });
-      } else {
+      } else if (path === SESSIONS_PATH) {
         const backend = url.searchParams.get('backend') ?? '';
         const sessions = await getHub().sessions(backend, { cwd: url.searchParams.get('cwd') || undefined, locale });
         send(res, 200, { v: 1, sessions });
+      } else {
+        const { ref, bytes } = await readAgentImage(getHub(), url.searchParams.get('key') ?? '', url.searchParams.get('id') ?? '');
+        res.writeHead(200, {
+          'content-type': ref.mediaType ?? 'application/octet-stream',
+          'content-length': bytes.byteLength,
+          'cache-control': 'private, max-age=3600',
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(req.method === 'HEAD' ? undefined : bytes);
       }
     } catch (error) {
-      send(res, error instanceof AgentError && error.code === 'unknown-backend' ? 404 : 500, {
+      send(res, (error instanceof AgentError && STATUS.get(error.code)) || 500, {
         error: { code: error instanceof AgentError ? error.code : 'agents-unavailable', message: String(error?.message ?? error) },
       });
     }

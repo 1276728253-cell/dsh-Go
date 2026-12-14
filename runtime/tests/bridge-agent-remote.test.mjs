@@ -41,6 +41,7 @@ test('Remote owner checks use invocation authority before lazy hub access, never
     assert.equal(result.ok, false);
     assert.equal(result.error.code, 'owner-required');
     assert.throws(() => remote.watch({ key: 'codex/s1', principal: { kind: 'owner' } }), { code: 'owner-required' });
+    await assert.rejects(remote.image({ key: 'codex/s1', id: 'i', principal: { kind: 'owner' } }), { code: 'owner-required' });
     assert.equal(touched, 0);
   }
 });
@@ -150,4 +151,42 @@ test('disposing borrowed HTTP routes does not dispose the plugin lifetime hub', 
   assert.equal(responses[0][2].backends[0].id, 'codex');
   await routes.dispose();
   assert.equal(hub.disposed, 0);
+});
+
+test('Remote image reads only a registered session reference and returns exact bytes', async () => {
+  const { hub, remote } = await fixture(), view = await opened(remote), abort = new AbortController();
+  const requests = [], bytes = Uint8Array.of(1, 3, 5, 7);
+  hub.image = (key, id) => {
+    requests.push([key, id]);
+    return { bytes: bytes.byteLength, async read(signal) { assert.equal(signal, abort.signal); return bytes; } };
+  };
+  assert.deepEqual(await remote.image({ key: view.key, id: 'registered-image', path: '/must-not-be-read' }, abort.signal),
+    { base64: Buffer.from(bytes).toString('base64') });
+  assert.deepEqual(requests, [[view.key, 'registered-image']]);
+  assert.equal(hub.submissions.length, 0);
+  assert.deepEqual(hub.closes, []);
+});
+
+test('Remote image enforces byte bounds before known reads and after unknown reads', async () => {
+  const { hub, remote } = await fixture();
+  let reads = 0;
+  hub.image = () => ({ bytes: 25 * 1024 * 1024 + 1, async read() { reads++; return new Uint8Array(0); } });
+  await assert.rejects(remote.image({ key: 'codex/live', id: 'known-large' }), { code: 'too-large' });
+  assert.equal(reads, 0);
+  hub.image = () => ({ async read() { reads++; return new Uint8Array(25 * 1024 * 1024 + 1); } });
+  await assert.rejects(remote.image({ key: 'codex/live', id: 'unknown-large' }), { code: 'too-large' });
+  assert.equal(reads, 1, 'unknown bytes cannot be bounded before invoking ImageRef.read');
+});
+
+test('a revoked owner or caller abort cannot receive image bytes after a pending read', async () => {
+  for (const reason of ['owner', 'caller']) {
+    const { hub, remote, ctx } = await fixture(), entered = gate(), release = gate(), abort = new AbortController();
+    hub.image = () => ({ async read() { entered.resolve(); await release.promise; return Uint8Array.of(1); } });
+    const pending = remote.image({ key: 'codex/live', id: 'held' }, abort.signal);
+    const rejected = assert.rejects(pending);
+    await entered.promise;
+    if (reason === 'owner') ctx.lifetime.abort(); else abort.abort();
+    release.resolve();
+    await rejected;
+  }
 });
