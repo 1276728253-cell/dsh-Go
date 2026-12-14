@@ -26,6 +26,13 @@ if (args[0] === 'config') {
   console.log(args.at(-1) === 'registry' ? process.env.REGISTRY || 'https://registry.npmjs.org/' : process.env.SCOPE_REGISTRY || 'undefined');
   process.exit(0);
 }
+if (process.env.STUBBORN) {
+  process.on('SIGTERM', () => {});
+  fs.writeFileSync(process.env.PID_FILE, String(process.pid));
+  console.log('installer-ready');
+  setInterval(() => {}, 1000);
+  return;
+}
 console.log('downloading SDK');
 if (process.env.EXTRA_OUTPUT) console.log(process.env.EXTRA_OUTPUT);
 const failure = process.env.FAILURE;
@@ -55,7 +62,26 @@ async function installFixture(options = {}) {
       writeFileSync(join(cli, 'npm-cli.js'), managerSource);
     }
     if (options.pnpm) writeFileSync(join(bin, 'pnpm'), `#!${process.execPath}\n${managerSource}`, { mode: 0o755 });
-    const body = options.hub ? `
+    const body = options.disposeProbe ? `
+      const {AgentHub} = await import(${JSON.stringify(hubModule)});
+      const {readFileSync} = await import('node:fs');
+      const backend = {id:'claude', descriptor:{label:'Claude'}};
+      const hub = new AgentHub({dataRoot:root, load:async () => ({CLAUDE_SDK_VERSION:version, claudeBackend:backend, codexBackend:{...backend,id:'codex'}, ACP_PRESETS:[], useClaudeSdkModule() {}})});
+      let ready, settled = false;
+      const started = new Promise(resolve => { ready = resolve; });
+      const installing = hub.install('claude', {onProgress:event => { if (event.text === 'installer-ready') ready(); }});
+      installing.then(() => { settled = true; }, () => { settled = true; });
+      await started;
+      await hub.dispose();
+      const settledAtDispose = settled;
+      const pid = Number(readFileSync(process.env.PID_FILE, 'utf8'));
+      let childAlive = true;
+      try { process.kill(pid, 0); } catch (error) { if (error.code === 'ESRCH') childAlive = false; else throw error; }
+      // Clean up the intentionally failing baseline without hiding the observation.
+      if (childAlive) process.kill(pid, 'SIGKILL');
+      await installing;
+      console.log(JSON.stringify({settledAtDispose, childAlive}));
+    ` : options.hub ? `
       const {AgentHub} = await import(${JSON.stringify(hubModule)});
       let sdkUrl, bindings = 0;
       const backend = {id:'claude', descriptor:{label:'Claude'}, detect:async () => ({installed:sdkUrl ? (await import(sdkUrl)).installed : false})};
@@ -82,7 +108,7 @@ async function installFixture(options = {}) {
       ${body}
     `;
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], {
-      env: { ...process.env, PATH: bin, CALLS: join(root, 'calls.jsonl'), REGISTRY: options.registry ?? '', SCOPE_REGISTRY: options.scope ?? '', FAILURE: options.failure ?? '', LIFECYCLE: options.lifecycle ? '1' : '', INSTALLED_VERSION: options.version ?? '', EXTRA_OUTPUT: options.output ?? '' },
+      env: { ...process.env, PATH: bin, CALLS: join(root, 'calls.jsonl'), REGISTRY: options.registry ?? '', SCOPE_REGISTRY: options.scope ?? '', FAILURE: options.failure ?? '', LIFECYCLE: options.lifecycle ? '1' : '', INSTALLED_VERSION: options.version ?? '', EXTRA_OUTPUT: options.output ?? '', STUBBORN: options.disposeProbe ? '1' : '', PID_FILE: join(root, 'installer.pid') },
     });
     const calls = readFileSync(join(root, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     return { ...JSON.parse(stdout.trim()), calls: calls.filter(call => call.args[0] !== 'config') };
@@ -173,6 +199,12 @@ test('disposing the hub aborts its installation and does not activate the SDK', 
   assert.equal(result.after, false);
   assert.equal(result.bindings, 0);
   assert.equal(result.progress2.at(-1).stage, 'failed');
+});
+
+test('awaiting dispose settles installation and reaps a child that ignores SIGTERM', async () => {
+  const result = await installFixture({ disposeProbe: true });
+  assert.equal(result.settledAtDispose, true);
+  assert.equal(result.childAlive, false);
 });
 
 class Socket extends EventEmitter {
