@@ -2358,6 +2358,52 @@ class L10nEn extends L10n {
   String get agentCustomEntryHint => 'Add any command-line agent that speaks ACP';
 
   @override
+  String get agentWelcomeSubtitle => 'Runs on the host and finishes even if you leave';
+
+  @override
+  String get agentWelcomeStarting => 'Starting…';
+
+  @override
+  String get agentSuggestExplain => 'Explain this project';
+
+  @override
+  String get agentSuggestExplainHint => 'How it\'s built and run';
+
+  @override
+  String get agentSuggestExplainPrompt =>
+      'Read the project in this folder and explain what it does, how the code is organized, where it starts, and how to run it locally.';
+
+  @override
+  String get agentSuggestFix => 'Find and fix a bug';
+
+  @override
+  String get agentSuggestFixHint => 'Reproduce, fix, verify';
+
+  @override
+  String get agentSuggestFixPrompt =>
+      'Find a real bug in this project: show how to reproduce it, fix it, then run the relevant tests or checks to confirm it is fixed.';
+
+  @override
+  String get agentSuggestTests => 'Add tests';
+
+  @override
+  String get agentSuggestTestsHint => 'Where they\'re missing';
+
+  @override
+  String get agentSuggestTestsPrompt =>
+      'Find the most important logic in this project that has the fewest tests, add tests for it, and make them pass.';
+
+  @override
+  String get agentSuggestChanges => 'Review changes';
+
+  @override
+  String get agentSuggestChangesHint => 'Commits and local edits';
+
+  @override
+  String get agentSuggestChangesPrompt =>
+      'Look at this repository\'s recent commits and uncommitted changes, sum up what is being worked on, and point out any obvious problems.';
+
+  @override
   String get androidShellTitle => 'Android Shell';
 
   @override

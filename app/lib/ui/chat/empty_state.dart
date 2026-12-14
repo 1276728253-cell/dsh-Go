@@ -162,6 +162,10 @@ class ChatEmptyState extends StatelessWidget {
     this.options,
     this.tips,
     this.tipStart,
+    this.hero,
+    this.title,
+    this.subtitle,
+    this.action,
   });
 
   final bool connected;
@@ -198,6 +202,22 @@ class ChatEmptyState extends StatelessWidget {
 
   /// The first tip shown (tests); defaults to a random one.
   final int? tipStart;
+
+  /// Another page's own head (an external agent's mark) in place of the
+  /// theme's: shown whatever the theme's hero style, and kept while the pet
+  /// is drawn. Null: the theme's whale tail, badge or glyph.
+  final Widget? hero;
+
+  /// In place of the greeting (an agent's name).
+  final String? title;
+
+  /// In place of the subtitle in every state, shown even where the theme
+  /// hides the connected one.
+  final String? subtitle;
+
+  /// A quiet chip for the slot under the subtitle when neither a primary pill
+  /// nor the workspace chip takes it, starting included (an agent's 「历史会话」).
+  final Widget? action;
 
   /// 测试注入;默认取当前时间。
   final DateTime? now;
@@ -249,17 +269,19 @@ class ChatEmptyState extends StatelessWidget {
     final effectiveSuggestionsGap = compact ? 14.0 : suggestionsGap;
     final retry = connected ? null : onReconnect;
     final idle = connected || retry != null ? null : this.idle;
-    final subtitle = connected
-        ? themeStyle.localized(emptySpec.subtitle) ?? l10n.viewEmptySubtitle
-        : retry != null
-        ? l10n.commonEngineUnreachable
-        : idle != null
-        ? idle.message
-        : starting
-        ? (tidying ? l10n.phoneEngineTidyingFilesEllipsis : l10n.viewEmptyStarting)
-        : connecting
-        ? l10n.viewEmptyConnecting
-        : l10n.viewEmptyDisconnected;
+    final subtitle =
+        this.subtitle ??
+        (connected
+            ? themeStyle.localized(emptySpec.subtitle) ?? l10n.viewEmptySubtitle
+            : retry != null
+            ? l10n.commonEngineUnreachable
+            : idle != null
+            ? idle.message
+            : starting
+            ? (tidying ? l10n.phoneEngineTidyingFilesEllipsis : l10n.viewEmptyStarting)
+            : connecting
+            ? l10n.viewEmptyConnecting
+            : l10n.viewEmptyDisconnected);
 
     var order = 0;
     Widget enter(Widget child) => FadeSlideIn(index: order++, child: child);
@@ -292,7 +314,7 @@ class ChatEmptyState extends StatelessWidget {
               onTapHint: l10n.viewEmptySwitchWorkspace,
             ),
           )
-        : null;
+        : action;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: sideMargin),
@@ -306,7 +328,14 @@ class ChatEmptyState extends StatelessWidget {
               // The pet stands on the composer below: one mascot a screen,
               // so the still whale tail fades while the pet is drawn. Its
               // room stays, so nothing moves when the pet comes and goes.
-              if (emptySpec.heroStyle != ThemeHeroStyle.hidden)
+              if (hero case final hero?)
+                enter(
+                  Padding(
+                    padding: EdgeInsets.only(bottom: compact ? 8 : 18),
+                    child: onLine(Align(alignment: blockAlign, child: hero)),
+                  ),
+                )
+              else if (emptySpec.heroStyle != ThemeHeroStyle.hidden)
                 enter(
                   Consumer(
                     builder: (context, ref, child) => AnimatedOpacity(
@@ -336,13 +365,13 @@ class ChatEmptyState extends StatelessWidget {
               enter(
                 onLine(
                   Text(
-                    themeStyle.localized(emptySpec.greeting) ?? greetingFor(now ?? chatClock()),
+                    title ?? themeStyle.localized(emptySpec.greeting) ?? greetingFor(now ?? chatClock()),
                     textAlign: textAlign,
                     style: greetingStyle,
                   ),
                 ),
               ),
-              if (emptySpec.showConnectedSubtitle || !connected) ...[
+              if (emptySpec.showConnectedSubtitle || !connected || this.subtitle != null) ...[
                 const SizedBox(height: 4),
                 enter(
                   onLine(

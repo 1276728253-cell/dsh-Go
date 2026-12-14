@@ -9,6 +9,7 @@ import '../common/bleed.dart';
 import '../theme/theme.dart';
 import 'agent/agent_cards.dart';
 import 'agent/agent_images.dart';
+import 'chat_list.dart' show ChatRowList;
 import 'chat_rows.dart';
 import 'widgets/approval_card.dart';
 import 'widgets/assistant_message.dart';
@@ -16,15 +17,15 @@ import 'widgets/change_card.dart';
 import 'widgets/command_row.dart';
 import 'widgets/notice_row.dart';
 import 'widgets/question_card.dart';
-import 'widgets/stream_motion.dart';
 import 'widgets/tool_row.dart';
 import 'widgets/turn_footnote.dart';
-import 'widgets/turn_process.dart';
 import 'widgets/user_bubble.dart';
 
-/// An external agent's conversation drawn like a DSH one: the same rows
-/// ([deriveRows]: tool groups, folded turns, footnotes, change cards) and the
-/// same rhythm (turn 24, in-turn 8, adjacent process rows 0, cards 12).
+/// An external agent's conversation drawn, scrolled and animated like a DSH
+/// one: the same rows ([deriveRows]: tool groups, folded turns, footnotes,
+/// change cards) in [ChatList]'s own list ([ChatRowList]), so a reply streams,
+/// tool calls open and fold, the list follows the bottom and offers the way
+/// back to it exactly as there.
 class AgentChatList extends ConsumerStatefulWidget {
   const AgentChatList({
     super.key,
@@ -44,6 +45,7 @@ class AgentChatList extends ConsumerStatefulWidget {
     this.scrollable = true,
     this.topPadding = 0,
     this.bottomPadding = 0,
+    this.scrolledUnder,
   });
 
   final List<ChatItem> items;
@@ -66,18 +68,43 @@ class AgentChatList extends ConsumerStatefulWidget {
 
   /// False: a plain column for a page that scrolls itself.
   final bool scrollable;
+
+  /// Scrolling: the header's height, which the list runs on under (as
+  /// [ChatList.topInset]); the first row starts 8 below it. Otherwise: the
+  /// space above the rows.
   final double topPadding;
+
+  /// Scrolling: how far the list reaches below the composer's top edge (as
+  /// [ChatList.bottomInset], `ChatLayout.overlap` on a chat page). The list
+  /// keeps its last line 8 above the composer and clear of a pet standing on
+  /// it, and floats the jump-to-bottom button 12 above it. Otherwise: the
+  /// space below the rows.
   final double bottomPadding;
+
+  /// Set to how far content has scrolled under the header (0..1), as
+  /// [ChatList.scrolledUnder].
+  final ValueNotifier<double>? scrolledUnder;
 
   @override
   ConsumerState<AgentChatList> createState() => _AgentChatListState();
 }
 
 class _AgentChatListState extends ConsumerState<AgentChatList> {
-  final _seen = <String>{};
-  final _settling = <String>{};
-  bool _seeded = false;
+  /// The rows, and what they were made of: the same list goes to the list
+  /// while that is unchanged (an agent's status, usage or title moving on),
+  /// so it is not taken for new content.
   List<ChatRow> _rows = const [];
+  ({
+    List<ChatItem> items,
+    List<ApprovalRequest> approvals,
+    List<UserQuestionRequest> questions,
+    PendingPrompt? pending,
+    bool running,
+    bool fold,
+    List<CommandNotice> commands,
+    List<TurnTrace> turns,
+  })?
+  _made;
 
   Future<void> _noRespond(ApprovalRequest _, ApprovalDecision _) async {}
 
@@ -110,86 +137,117 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     ];
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final fold = ref.watch(settingsProvider.select((s) => s.foldCompletedTurns));
-    final previous = {for (final row in _rows) row.key};
-    _rows = deriveRows(
-      items: widget.items,
+  /// What a DSH conversation would hold: a step that said nothing (only
+  /// called tools) has no reply row, as DSH never makes one; neither has a
+  /// reply that has not begun. On the fluid tier a reply that has not begun
+  /// keeps its place, drawn as nothing (see [_row]), so its first words are
+  /// revealed as they arrive instead of appearing in a lump.
+  static List<ChatItem> _shown(List<ChatItem> items, {required bool fluid}) {
+    bool empty(AssistantChatItem item) =>
+        item.text.trim().isEmpty && item.reasoning.trim().isEmpty && !item.interrupted && !(fluid && item.streaming);
+    if (!items.any((item) => item is AssistantChatItem && empty(item))) return items;
+    return [
+      for (final item in items)
+        if (item is! AssistantChatItem || !empty(item)) item,
+    ];
+  }
+
+  static bool _same<T>(List<T> a, List<T> b, [bool Function(T a, T b)? equal]) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!(equal?.call(a[i], b[i]) ?? identical(a[i], b[i]))) return false;
+    }
+    return true;
+  }
+
+  static bool _sameCommand(CommandNotice a, CommandNotice b) =>
+      a.id == b.id &&
+      a.name == b.name &&
+      a.seq == b.seq &&
+      a.done == b.done &&
+      a.success == b.success &&
+      a.text == b.text;
+
+  static bool _sameTurn(TurnTrace a, TurnTrace b) =>
+      identical(a, b) ||
+      (a.turn == b.turn &&
+          a.startSeq == b.startSeq &&
+          a.endSeq == b.endSeq &&
+          a.end == b.end &&
+          identical(a.endReason, b.endReason) &&
+          _same(a.spans, b.spans));
+
+  List<ChatRow> _rowsFor({required bool fold, required bool fluid}) {
+    final made = (
+      items: _shown(widget.items, fluid: fluid),
       approvals: widget.approvals,
-      questions: widget.readOnly ? const [] : widget.questions,
-      pending: [?widget.pending],
+      questions: widget.readOnly ? const <UserQuestionRequest>[] : widget.questions,
+      pending: widget.pending,
       running: widget.running,
+      fold: fold,
       commands: _commands(),
       turns: widget.turns,
+    );
+    final last = _made;
+    if (last != null &&
+        _same(last.items, made.items) &&
+        _same(last.approvals, made.approvals) &&
+        _same(last.questions, made.questions) &&
+        identical(last.pending, made.pending) &&
+        last.running == made.running &&
+        last.fold == made.fold &&
+        _same(last.commands, made.commands, _sameCommand) &&
+        _same(last.turns, made.turns, _sameTurn)) {
+      return _rows;
+    }
+    _made = made;
+    return _rows = deriveRows(
+      items: made.items,
+      approvals: made.approvals,
+      questions: made.questions,
+      pending: [?made.pending],
+      running: made.running,
+      commands: made.commands,
+      turns: made.turns,
       foldTurns: fold,
     );
-    // A turn that ends in front of the reader settles into its fold once.
-    for (final row in _rows) {
-      if (row is TurnProcessRow && _seeded && !previous.contains(row.key)) _settling.add(row.key);
-    }
-    final fresh = <String, int>{};
-    var order = 0;
-    for (final row in _rows) {
-      if (_seen.add(row.key) && _seeded) fresh[row.key] = order++;
-    }
-    _seeded = true;
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final rows = _rowsFor(
+      fold: ref.watch(settingsProvider.select((s) => s.foldCompletedTurns)),
+      fluid: AppMotion.fluid(context),
+    );
     if (!widget.scrollable) {
       return Padding(
         padding: EdgeInsets.only(top: widget.topPadding, bottom: widget.bottomPadding),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final (index, row) in _rows.indexed)
-              _frame(row, gapBefore(row, index == 0 ? null : _rows[index - 1]), fresh[row.key]),
-          ],
-        ),
+        child: ChatRowList(rows: rows, buildRow: _row, turns: widget.turns, scrollable: false),
       );
     }
-    final rows = _rows.reversed.toList(growable: false);
-    return ListView.builder(
-      reverse: true,
-      padding: EdgeInsets.only(top: widget.topPadding, bottom: widget.bottomPadding),
-      itemCount: rows.length,
-      itemBuilder: (context, index) {
-        final row = rows[index];
-        final before = index + 1 < rows.length ? rows[index + 1] : null;
-        return _frame(row, gapBefore(row, before), fresh[row.key]);
-      },
+    return ChatRowList(
+      rows: rows,
+      buildRow: _row,
+      turns: widget.turns,
+      waiting: widget.readOnly ? 0 : widget.approvals.length + widget.questions.length,
+      topInset: widget.topPadding,
+      bottomInset: widget.bottomPadding,
+      scrolledUnder: widget.scrolledUnder,
     );
   }
 
-  Widget _frame(ChatRow row, double gap, int? fresh) {
-    return KeyedSubtree(
-      key: ValueKey<String>(row.key),
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: AppSpace.readingWidth),
-          child: Container(
-            width: double.infinity,
-            padding: EdgeInsets.fromLTRB(16, gap, 16, 0),
-            child: StreamFadeIn(
-              enabled: fresh != null,
-              index: fresh ?? 0,
-              rise: row is UserRow || row is PendingRow,
-              child: _row(row),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
+  /// [child] with the pictures of row [key] under it, in the same column
+  /// before they come as after: a call whose result brings pictures, or a
+  /// sent bubble echoed with them, keeps its state (open, easing into place).
   Widget _withImages(Widget child, String key, {bool end = false}) {
     final images = widget.transcript?.imagesOf(key) ?? const [];
-    if (images.isEmpty) return child;
     return Column(
-      crossAxisAlignment: end ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         child,
-        const SizedBox(height: 8),
-        AgentImageStrip(images: images, alignEnd: end),
+        if (images.isNotEmpty) ...[const SizedBox(height: 8), AgentImageStrip(images: images, alignEnd: end)],
       ],
     );
   }
@@ -198,17 +256,26 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
     final respond = widget.readOnly ? _noRespond : (widget.onRespond ?? _noRespond);
     return switch (row) {
       UserRow(:final item) => _withImages(UserBubble(text: item.text), 'u${item.seq}', end: true),
-      PendingRow(:final prompt) => UserBubble(
-        text: prompt.text,
-        pendingLabel: switch (prompt.mode) {
-          SendMode.steer => context.l10n.agentSendSteer,
-          SendMode.queue => context.l10n.agentQueued,
-          _ => context.l10n.chatSending,
-        },
+      // The same column as the bubble it becomes once the agent has it.
+      PendingRow(:final prompt) => _withImages(
+        UserBubble(
+          text: prompt.text,
+          pendingLabel: switch (prompt.mode) {
+            SendMode.steer => context.l10n.agentSendSteer,
+            SendMode.queue => context.l10n.agentQueued,
+            _ => context.l10n.chatSending,
+          },
+        ),
+        'p${prompt.requestId}',
+        end: true,
       ),
       AssistantRow(:final item, :final showActions, :final footnote) => _withImages(
         AssistantMessage(
-          item: item,
+          // A reply that has not begun ([_shown]): mounted with nothing to
+          // show, so it reveals its first words, and no dots in between.
+          item: item.streaming && item.text.trim().isEmpty && item.reasoning.trim().isEmpty
+              ? AssistantChatItem(id: item.id, rowKey: item.rowKey, text: '', reasoning: '')
+              : item,
           showActions: showActions,
           footnote: footnote == null ? null : TurnFootnote(trace: footnote),
         ),
@@ -240,12 +307,8 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
         onAllowAll: widget.readOnly ? null : widget.onAllowAlways,
         onOpenSubagent: widget.onOpenSubagent,
       ),
-      final TurnProcessRow row => TurnProcess(
-        row: row,
-        settle: _settling.remove(row.key),
-        buildRow: _row,
-        gapBefore: gapBefore,
-      ),
+      // The list draws the fold itself, with this for the rows inside.
+      TurnProcessRow() => const SizedBox.shrink(),
       NoticeRowData(:final item) => NoticeRow(item: item),
       ChangeCardRow(:final files) => ChangeCard(files: files),
       ArtifactCardRow() => const SizedBox.shrink(),
@@ -261,22 +324,5 @@ class _AgentChatListState extends ConsumerState<AgentChatList> {
         onDismiss: widget.onDismissQuestion ?? (_) async {},
       ),
     };
-  }
-
-  /// Same spacing as the DSH list (`ChatList._gapBefore` with the default shapes).
-  static double gapBefore(ChatRow row, ChatRow? previous) {
-    if (previous == null) return 0;
-    bool isUser(ChatRow? r) => r is UserRow || r is PendingRow;
-    bool isProcess(ChatRow? r) => switch (r) {
-      ToolCallRow() || ToolGroupRow() || CommandNoticeRow() => true,
-      AssistantRow(:final item) => item.text.trimLeft().isEmpty && (item.reasoning.trim().isNotEmpty || item.streaming),
-      NoticeRowData(:final item) => item.kind != 'error',
-      _ => false,
-    };
-    if (isUser(row)) return isUser(previous) ? 8 : 24;
-    if (isProcess(row) && isProcess(previous)) return 0;
-    if (row is ApprovalRow || row is QuestionRow || row is ChangeCardRow || row is ArtifactCardRow) return AppSpace.md;
-    if (row is TurnFootnoteRow) return AppSpace.xs;
-    return 8;
   }
 }

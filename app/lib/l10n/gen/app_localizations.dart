@@ -4232,6 +4232,90 @@ abstract class L10n {
   /// **'加一个支持 ACP 的命令行 agent'**
   String get agentCustomEntryHint;
 
+  /// No description provided for @agentWelcomeSubtitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'在主机上运行，离开这里也会接着做完'**
+  String get agentWelcomeSubtitle;
+
+  /// No description provided for @agentWelcomeStarting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在启动…'**
+  String get agentWelcomeStarting;
+
+  /// No description provided for @agentSuggestExplain.
+  ///
+  /// In zh, this message translates to:
+  /// **'讲讲这个项目'**
+  String get agentSuggestExplain;
+
+  /// No description provided for @agentSuggestExplainHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'结构、入口和运行'**
+  String get agentSuggestExplainHint;
+
+  /// No description provided for @agentSuggestExplainPrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'读一下当前目录里的项目，讲讲它是做什么的、代码怎么组织、入口在哪，以及怎么在本地跑起来。'**
+  String get agentSuggestExplainPrompt;
+
+  /// No description provided for @agentSuggestFix.
+  ///
+  /// In zh, this message translates to:
+  /// **'找个 bug 修掉'**
+  String get agentSuggestFix;
+
+  /// No description provided for @agentSuggestFixHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'复现、修好再验证'**
+  String get agentSuggestFixHint;
+
+  /// No description provided for @agentSuggestFixPrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'在这个项目里找一个真实存在的 bug：先说明怎么复现，再修好它，最后跑相关的测试或检查，确认已经修好。'**
+  String get agentSuggestFixPrompt;
+
+  /// No description provided for @agentSuggestTests.
+  ///
+  /// In zh, this message translates to:
+  /// **'补几个测试'**
+  String get agentSuggestTests;
+
+  /// No description provided for @agentSuggestTestsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'挑最缺测试的地方'**
+  String get agentSuggestTestsHint;
+
+  /// No description provided for @agentSuggestTestsPrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'找出这个项目里最重要、又最缺测试的一处逻辑，给它补上测试并跑通。'**
+  String get agentSuggestTestsPrompt;
+
+  /// No description provided for @agentSuggestChanges.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看最近的改动'**
+  String get agentSuggestChanges;
+
+  /// No description provided for @agentSuggestChangesHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'提交和本地修改'**
+  String get agentSuggestChangesHint;
+
+  /// No description provided for @agentSuggestChangesPrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看这个仓库最近的提交和还没提交的改动，概括一下在做什么，指出明显的问题。'**
+  String get agentSuggestChangesPrompt;
+
   /// No description provided for @androidShellTitle.
   ///
   /// In zh, this message translates to:

@@ -8,12 +8,12 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/connection_state.dart';
+import '../chat/agent/agent_mark.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/status_chip.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
-import '../theme/theme.dart';
 import 'agent_custom_page.dart';
 import 'agent_login_sheet.dart';
 
@@ -58,7 +58,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       children: [
         _row(
           context,
-          leading: const _Monogram.icon(AppIcons.engine),
+          leading: const AgentMark.icon(AppIcons.engine),
           title: l10n.agentBackendDsh,
           subtitle: l10n.agentBackendDshSubtitle,
           selected: choice == null,
@@ -79,7 +79,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
         for (final backend in shown) _backendRow(context, backend, choice),
         if (more.isNotEmpty && !_showMore)
           SettingsTile(
-            leading: const _Monogram.icon(AppIcons.add),
+            leading: const AgentMark.icon(AppIcons.add),
             title: l10n.agentBackendMore,
             subtitle: more.map((b) => b.label).join(' · '),
             onTap: () => setState(() => _showMore = true),
@@ -88,7 +88,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
           for (final backend in more) _backendRow(context, backend, choice),
         if ((_showMore || more.isEmpty) && backends.isNotEmpty)
           SettingsTile(
-            leading: const _Monogram.icon(AppIcons.configure),
+            leading: const AgentMark.icon(AppIcons.configure),
             title: l10n.agentCustomTitle,
             subtitle: l10n.agentCustomEntryHint,
             onTap: () {
@@ -120,7 +120,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
         : [if (backend.version != null) backend.version!, if (backend.acp) l10n.agentBackendAcp].join(' · ');
     return _row(
       context,
-      leading: _Monogram(backend),
+      leading: AgentMark(id: backend.id, label: backend.label),
       title: backend.label,
       subtitle: subtitle.isEmpty ? null : subtitle,
       status: (tone, state),
@@ -266,54 +266,6 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
           ),
         );
       },
-    );
-  }
-}
-
-/// A quiet two-letter badge for an agent (no brand marks), or an icon.
-class _Monogram extends StatelessWidget {
-  const _Monogram(AgentBackendInfo this.backend) : icon = null;
-  const _Monogram.icon(IconData this.icon) : backend = null;
-
-  final AgentBackendInfo? backend;
-  final IconData? icon;
-
-  static String lettersFor(AgentBackendInfo backend) => switch (backend.id) {
-    'claude' => 'CC',
-    'codex' => 'CX',
-    'acp:agy' => 'AG',
-    'acp:pi' => 'π',
-    _ => switch (backend.label.replaceAll(RegExp(r'[^A-Za-z]'), '')) {
-      '' => backend.label.trim().characters.take(1).toString(),
-      final latin => latin.padRight(2).substring(0, 2).trim().toUpperCase(),
-    },
-  };
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    return Container(
-      width: 30,
-      height: 30,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.5), width: 0.5),
-      ),
-      child: icon != null
-          ? Icon(icon, size: 17, color: scheme.onSurfaceVariant)
-          : Text(
-              lettersFor(backend!),
-              style: AppType.tabular(
-                theme.textTheme.labelMedium!.copyWith(
-                  color: scheme.onSurfaceVariant,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.2,
-                ),
-              ),
-            ),
     );
   }
 }

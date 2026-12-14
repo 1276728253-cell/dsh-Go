@@ -2264,6 +2264,48 @@ class L10nZh extends L10n {
   String get agentCustomEntryHint => '加一个支持 ACP 的命令行 agent';
 
   @override
+  String get agentWelcomeSubtitle => '在主机上运行，离开这里也会接着做完';
+
+  @override
+  String get agentWelcomeStarting => '正在启动…';
+
+  @override
+  String get agentSuggestExplain => '讲讲这个项目';
+
+  @override
+  String get agentSuggestExplainHint => '结构、入口和运行';
+
+  @override
+  String get agentSuggestExplainPrompt => '读一下当前目录里的项目，讲讲它是做什么的、代码怎么组织、入口在哪，以及怎么在本地跑起来。';
+
+  @override
+  String get agentSuggestFix => '找个 bug 修掉';
+
+  @override
+  String get agentSuggestFixHint => '复现、修好再验证';
+
+  @override
+  String get agentSuggestFixPrompt => '在这个项目里找一个真实存在的 bug：先说明怎么复现，再修好它，最后跑相关的测试或检查，确认已经修好。';
+
+  @override
+  String get agentSuggestTests => '补几个测试';
+
+  @override
+  String get agentSuggestTestsHint => '挑最缺测试的地方';
+
+  @override
+  String get agentSuggestTestsPrompt => '找出这个项目里最重要、又最缺测试的一处逻辑，给它补上测试并跑通。';
+
+  @override
+  String get agentSuggestChanges => '看看最近的改动';
+
+  @override
+  String get agentSuggestChangesHint => '提交和本地修改';
+
+  @override
+  String get agentSuggestChangesPrompt => '看看这个仓库最近的提交和还没提交的改动，概括一下在做什么，指出明显的问题。';
+
+  @override
   String get androidShellTitle => 'Android Shell';
 
   @override
