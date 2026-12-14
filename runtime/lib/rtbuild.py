@@ -1595,7 +1595,7 @@ def cmd_assemble(args):
                 if reason:
                     drop(reason, rel, st.st_size if stat.S_ISREG(st.st_mode) else 0)
                     continue
-                if os.path.islink(full):
+                if stat.S_ISLNK(st.st_mode):
                     target = os.readlink(full)
                     if os.path.isabs(target):
                         target = os.path.relpath(target, os.path.dirname(full))
