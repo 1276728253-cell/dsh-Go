@@ -157,7 +157,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
     final own = [
       (name: 'new', label: l10n.commonNewChat, description: l10n.agentSlashNewHint),
       (name: 'clear', label: l10n.agentSlashClearLabel, description: l10n.agentSlashNewHint),
-      if (caps.login) (name: 'login', label: l10n.agentSlashLoginLabel, description: l10n.agentSlashLoginHint),
+      // Before a session opens, the Host's list says whether it signs in inside one.
+      if (caps.login || (view.session == null && _signsInInSession(view.backendId)))
+        (name: 'login', label: l10n.agentSlashLoginLabel, description: l10n.agentSlashLoginHint),
       if (caps.canSwitchModel)
         (name: 'model', label: l10n.stateModelLabel, description: l10n.stateCommandModelDescription),
       if (caps.modes.isNotEmpty) (name: 'mode', label: l10n.agentSlashModeLabel, description: l10n.agentSlashModeHint),
@@ -181,6 +183,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
           ),
     ];
   }
+
+  bool _signsInInSession(String backendId) =>
+      ref.read(agentBackendsProvider).value?.backends.where((b) => b.id == backendId).firstOrNull?.loginInSession ??
+      false;
 
   void _runOwn(String name) => unawaited(switch (name) {
     'login' => _controller.send('/login'),
