@@ -1018,6 +1018,85 @@
   "activityTipOhosSystemActions": "开启系统操作，可帮开应用设日程",
   "activityTipOhosLinux": "设置可开 Linux 环境，跑命令行",
   "activityTipOhosWidget": "加伙伴小屋桌面卡片，一键进小屋",
+  "agentApiKeyUseAccount": "用账号登录",
+  "agentApiKeyAccountSignedIn": "已登录",
+  "agentApiKeyAccountOnHost": "在主机上运行 claude login",
+  "agentApiKeyAccountBrowser": "用浏览器登录 ChatGPT 账号",
+  "agentApiKeyUse": "用 API Key",
+  "agentApiKeyAdd": "再添加一个 API Key",
+  "agentApiKeyClaudeHint": "Anthropic 官方，或 DeepSeek、Kimi、智谱等兼容服务",
+  "agentApiKeyCodexHint": "OpenAI 官方，或兼容 Responses 接口的服务",
+  "agentApiKeyChoose": "{name} 还没登录。可以用账号登录，也可以填一个 API Key。",
+  "@agentApiKeyChoose": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentApiKeyInUse": "正在用 API Key {key}",
+  "@agentApiKeyInUse": {
+    "placeholders": {
+      "key": {
+        "type": "String"
+      }
+    }
+  },
+  "agentApiKeyAccountInUse": "正在用账号登录",
+  "agentApiKeyNewChatsOnly": "换了以后，新开的对话才会用；已经开着的对话不变。",
+  "agentApiKeySwitched": "之后新开的对话会用 {name} 的 API Key",
+  "@agentApiKeySwitched": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentApiKeySwitchFailed": "没能切换：{reason}",
+  "@agentApiKeySwitchFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "agentApiKeyRemoveTitle": "删除 {name} 的 API Key？",
+  "@agentApiKeyRemoveTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentApiKeyRemoveBody": "主机上保存的 Key 会一起删掉，已经开着的对话不受影响。",
+  "agentApiKeyProvider": "服务",
+  "agentApiKeyOfficial": "官方",
+  "agentApiKeyCustom": "自定义",
+  "agentApiKeyCustomClaudeHint": "兼容 Anthropic 接口的地址",
+  "agentApiKeyCustomCodexHint": "兼容 OpenAI Responses 接口的地址",
+  "agentApiKeyUrlInvalid": "地址要以 https:// 开头，不能带账号、查询参数或 Key",
+  "agentApiKeyMissing": "填一下 API Key",
+  "agentApiKeyInvalid": "Key 里不能有空格或中文字符",
+  "agentApiKeyStaysOnHost": "只保存在主机上，保存后不会再显示",
+  "agentApiKeyReplaces": "会替换已保存的 Key（{tail}）",
+  "@agentApiKeyReplaces": {
+    "placeholders": {
+      "tail": {
+        "type": "String"
+      }
+    }
+  },
+  "agentApiKeyModel": "模型（可选）",
+  "agentApiKeyModelHint": "留空用服务的默认模型",
+  "agentApiKeySaving": "正在保存…",
+  "agentApiKeySaveFailed": "没能保存：{reason}",
+  "@agentApiKeySaveFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "agentBackendGroup": "Agent 引擎",
   "agentBackendDsh": "DSH",
   "agentBackendDshSubtitle": "DSH Go 自带",
@@ -1391,6 +1470,20 @@
     }
   },
   "agentCustomEntryHint": "加一个支持 ACP 的命令行 agent",
+  "agentWelcomeSubtitle": "在主机上运行，离开这里也会接着做完",
+  "agentWelcomeStarting": "正在启动…",
+  "agentSuggestExplain": "讲讲这个项目",
+  "agentSuggestExplainHint": "结构、入口和运行",
+  "agentSuggestExplainPrompt": "读一下当前目录里的项目，讲讲它是做什么的、代码怎么组织、入口在哪，以及怎么在本地跑起来。",
+  "agentSuggestFix": "找个 bug 修掉",
+  "agentSuggestFixHint": "复现、修好再验证",
+  "agentSuggestFixPrompt": "在这个项目里找一个真实存在的 bug：先说明怎么复现，再修好它，最后跑相关的测试或检查，确认已经修好。",
+  "agentSuggestTests": "补几个测试",
+  "agentSuggestTestsHint": "挑最缺测试的地方",
+  "agentSuggestTestsPrompt": "找出这个项目里最重要、又最缺测试的一处逻辑，给它补上测试并跑通。",
+  "agentSuggestChanges": "看看最近的改动",
+  "agentSuggestChangesHint": "提交和本地修改",
+  "agentSuggestChangesPrompt": "看看这个仓库最近的提交和还没提交的改动，概括一下在做什么，指出明显的问题。",
   "androidShellTitle": "Android Shell",
   "androidShellEntryHint": "独立的系统命令通道，默认关闭",
   "androidShellSubtitle": "经 Shizuku 或自连 ADB 执行本机 Android 系统命令（独立于 Ubuntu 里的 bash）。",
@@ -2784,6 +2877,25 @@
   },
   "chatBackToBottom": "回到底部",
   "chatCreateFailed": "新建对话失败",
+  "chatPresetFallback": "预设「{missing}」没有加载，这次新对话先用「{used}」",
+  "@chatPresetFallback": {
+    "placeholders": {
+      "missing": {
+        "type": "String"
+      },
+      "used": {
+        "type": "String"
+      }
+    }
+  },
+  "chatPresetFallbackNoDefault": "没有设默认预设，这次新对话先用「{used}」",
+  "@chatPresetFallbackNoDefault": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      }
+    }
+  },
   "chatSendMode": "发送方式",
   "chatSteer": "插话",
   "chatSteerHint": "不打断，AI 下一步会看到",
@@ -5647,7 +5759,8 @@
   "engineProvidersTitle": "模型",
   "engineProvidersNotConnected": "没有连上引擎",
   "engineProvidersStartEngine": "引擎运行后可添加渠道",
-  "engineProvidersUnsupported": "这台主机不支持自定义渠道",
+  "engineProvidersUnsupported": "暂时读不到自定义渠道",
+  "engineProvidersUnavailableBody": "主机没有提供自定义渠道的设置。常见原因是模型插件没有启动成功，比如导入的模型配置有误；也可能是主机上的 DSH 低于 0.2.1。可以到插件页看看哪个插件没加载成功，或重启引擎后再试。",
   "engineProvidersNotConfiguredHere": "未在这台主机上配置",
   "engineProvidersSigningIn": "正在登录…",
   "engineProvidersSignInOrKey": "登录账号或填写 API Key",
@@ -12070,7 +12183,7 @@
       }
     }
   },
-  "remoteErrNoShell": "主机上没有 sh，只支持 Linux 和 macOS",
+  "remoteErrNoShell": "主机上没有可用的 sh。Windows 主机要先装 Git for Windows",
   "remoteErrFingerprintChanged": "主机指纹和上次不一致，已断开",
   "remoteErrFingerprintUnconfirmed": "还没有确认主机指纹",
   "remoteHostTrustCancelled": "已取消信任主机",
@@ -15118,6 +15231,16 @@
   "stateChatModelUnavailable": "这个模型现在用不了",
   "stateChatAttachmentInvalid": "这个附件发不了",
   "stateChatForkUnavailable": "这里不能分叉",
+  "stateChatPresetBroken": "当前预设里有插件没加载成功",
+  "stateChatPresetMissing": "找不到当前预设",
+  "stateChatPresetGone": "找不到预设「{preset}」，提供它的插件可能已移除，或和当前引擎版本不兼容",
+  "@stateChatPresetGone": {
+    "placeholders": {
+      "preset": {
+        "type": "String"
+      }
+    }
+  },
   "stateChatImagesTooLarge": "图片太大，少选几张再发",
   "stateChatSyncInterrupted": "对话同步中断",
   "stateChatSynchronizing": "正在同步对话",

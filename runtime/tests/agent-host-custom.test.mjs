@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { serve } from '../agent-host/lib/agents/routes.js';
+import { AgentHub as BridgeAgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 
 class Socket extends EventEmitter {
   pending = new Map();
@@ -24,7 +25,7 @@ class Socket extends EventEmitter {
   }
 }
 
-function fixture(t) {
+function fixture(t, Hub = AgentHub) {
   const root = mkdtempSync(join(tmpdir(), 'custom-acp-'));
   const hubs = [], specs = [], opened = [], detected = [];
   const backend = (id, label = id) => ({
@@ -47,7 +48,7 @@ function fixture(t) {
     createAcpBackend(spec) { specs.push(spec); return backend(`acp:${spec.key}`, spec.label); },
   };
   const makeHub = (load = async () => module) => {
-    const hub = new AgentHub({ dataRoot: root, load });
+    const hub = new Hub({ dataRoot: root, load });
     hubs.push(hub);
     return hub;
   };
@@ -114,6 +115,27 @@ test('invalid persisted configuration is reported and never replaced with an emp
   await assert.rejects(hub.addCustomAgent(spec('A')), { code: 'custom-agents-invalid' });
   assert.equal(readFileSync(path, 'utf8'), '{broken');
 });
+
+for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeAgentHub]]) {
+  test(`${name}: invalid persisted structures reject the whole file without replacing it`, async t => {
+    const { hub, root } = fixture(t, Hub);
+    const path = join(root, 'custom-acp.json');
+    const stored = { key: 'custom-persisted', ...spec('Saved agent') };
+    for (const raw of [null, {}, [null], [spec('Missing key')], [{ ...stored, key: 'agy' }],
+      [{ ...stored, key: 'custom-' }], [{ ...stored, key: 'custom-bad\0key' }],
+      [{ ...stored, args: 'acp' }], [stored, { ...stored, label: 'Duplicate' }],
+      [stored, { ...stored, key: 'custom-second', command: 'bad\0command' }]]) {
+      const original = `${JSON.stringify(raw)}\n`;
+      writeFileSync(path, original);
+      await assert.rejects(hub.customAgents(), { code: 'custom-agents-invalid' });
+      await assert.rejects(hub.addCustomAgent(spec('New agent')), { code: 'custom-agents-invalid' });
+      assert.equal(readFileSync(path, 'utf8'), original);
+    }
+    // A rejected file is not cached: fixing it takes effect on the next read.
+    writeFileSync(path, `${JSON.stringify([stored])}\n`);
+    assert.deepEqual(await hub.customAgents(), [{ id: 'acp:custom-persisted', ...spec('Saved agent') }]);
+  });
+}
 
 test('the owner channel exposes custom configuration through add, list and remove', async t => {
   const { hub } = fixture(t);

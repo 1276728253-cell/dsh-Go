@@ -12,6 +12,7 @@ import '../../../state/agent_backend_state.dart';
 import '../../common/app_sheet.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../settings/settings_widgets.dart' show SettingsTile;
+import 'agent_mark.dart';
 
 Future<void> showAgentHandoffSheet(BuildContext context) =>
     showAppSheet<void>(context, isScrollControlled: true, builder: (_) => const _HandoffSheet());
@@ -112,6 +113,7 @@ class _HandoffSheetState extends ConsumerState<_HandoffSheet> {
                   children: [
                     for (final b in targets)
                       SettingsTile(
+                        leading: AgentMark(id: b.id, label: b.label),
                         title: b.label,
                         subtitle: b.signInMissing ? l10n.agentBackendNeedsLogin : b.version,
                         onTap: () => _pick(b, source),

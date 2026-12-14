@@ -39,6 +39,13 @@ DSH Go 的外部 agent 协议。输入不会自动重发。
 agent-host 可以在没有安装或启动 DSH 的主机上独立使用。DSH 是可选对端，
 不负责 agent-host 的启动、鉴权或数据目录。
 
+## 诊断日志
+
+后端 debug/warn/stderr 和安装输出去掉已知密钥格式及 URL 路径、查询后，
+同时写到 stderr 和数据目录的 `logs/agent-host.log`（0600）。文件满 2 MiB
+轮转，只留一个 `.1` 副本；写得太快时多出的记录整条丢弃并记下条数。
+写入失败只在 stderr 报一次错误码，之后不再写文件，不影响服务和安装。
+
 ## 可选的 DSH 对端
 
 每次打开新的 agent 进程时，host 读取 `$DSH_HOME/dsh-go/ask.json`；未设置
