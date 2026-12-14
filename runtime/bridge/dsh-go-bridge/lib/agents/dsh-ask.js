@@ -75,9 +75,9 @@ async function turnEnd(controller, sessionId, cursor, throughSeq, signal) {
 export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {}) {
   const token = randomBytes(24).toString('hex');
   const server = createServer((req, res) => void handle(req, res));
-  const sessions = new Map(); // MCP scope key -> the DSH session it talks to
-  const pending = new Map(); // MCP scope key -> unfinished { sessionId, cursor, requestId }
-  const queues = new Map(); // MCP scope key -> its calls, one after another
+  const sessions = new Map(); // hub key alias -> the DSH session it talks to
+  const pending = new Map(); // hub key alias -> unfinished { sessionId, cursor, requestId }
+  const queues = new Map(); // hub key alias -> its calls, one after another
   let listening, closing, published;
 
   function serial(key, run) {

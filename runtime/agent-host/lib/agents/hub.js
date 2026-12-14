@@ -78,9 +78,10 @@ export class AgentHub {
   #reaper;
   #load;
   #mcpServers;
+  #mcpKeys = new Map();
   #disposed = false;
 
-  /** `mcpServers(cwd, context)`: `context.key` isolates this process's MCP calls before open; `context.signal` ends with it. */
+  /** `context.key` is a stable alias for the public hub key in this hub lifetime; only its signal belongs to one process. */
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
@@ -241,7 +242,8 @@ export class AgentHub {
 
   async #start({ backendId, target, locale }) {
     // Removing a registration only prevents future processes, not reattachment.
-    if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
+    const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
+    if (this.#live.has(requestedKey)) return requestedKey;
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     // A closing process keeps its slot until its dispose resolves.
@@ -258,7 +260,7 @@ export class AgentHub {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const mcpScope = new AbortController();
-    const context = { key: randomUUID(), signal: mcpScope.signal };
+    const context = { key: this.#mcpKeys.get(requestedKey) ?? randomUUID(), signal: mcpScope.signal };
     let session;
     try {
       session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, context)));
@@ -298,6 +300,7 @@ export class AgentHub {
     live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     this.#live.set(key, live);
+    this.#mcpKeys.set(key, context.key);
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
       if (fresh.length) this.#receive(live, fresh);

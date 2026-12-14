@@ -42,9 +42,9 @@ open/attach 的新观察者先暂存增量，通道发送含快照的成功回�
 
 ## ask_dsh 分次等待
 
-Hub 只在打开新 agent 进程时读取 `$DSH_HOME/dsh-go/ask.json`（未设置时为 `~/.dsh/dsh-go/ask.json`）。描述可用时借出 stdio MCP 服务，转发到 DSH 桥的随机回环端口；令牌和提前分配的 MCP scope key 标识调用来源。读不到就正常打开会话，不借出工具。DSH 晚启动后，新会话可发现它，已有会话不补借。DSH 会话使用宿主默认预设与策略，审批和回答问题仍在普通 DSH 会话里完成。
+Hub 只在打开新 agent 进程时读取 `$DSH_HOME/dsh-go/ask.json`（未设置时为 `~/.dsh/dsh-go/ask.json`）。描述可用时借出 stdio MCP 服务，转发到 DSH 桥的随机回环端口；令牌验证调用权限，稳定的 MCP key 关联外部会话。读不到就正常打开会话，不借出工具。DSH 晚启动后，新会话可发现它，已有会话不补借。DSH 会话使用宿主默认预设与策略，审批和回答问题仍在普通 DSH 会话里完成。
 
-同一 MCP scope key 的调用依次执行，并默认续用上次 DSH 会话；显式 session_id 改变后续默认值。scope 在打开后端前生成，与公开会话 key 分开；重开 agent 进程会取得新 scope，需要显式 session_id 接回原 DSH 会话。新问题先检查 running、queue 和 pendingInput；仍有工作时返回 busy，空 prompt 继续等待。桥按请求的 key 排队，不依赖 agent-host 的进程内生命周期。
+同一 Hub 会话的调用依次执行，并默认续用上次 DSH 会话；显式 session_id 改变后续默认值。MCP 的 wire key 在打开后端前分配，成功后绑定到返回的公开 hub key；同一 Hub 内关闭后再恢复会复用它，因此默认 DSH 会话及未完成问题的 cursor/requestId 保持连续。每个进程仍有独立取消信号；host 重启不保留这张内存映射。新问题先检查 running、queue 和 pendingInput；仍有工作时返回 busy，空 prompt 继续等待。桥按请求的 key 排队，不依赖 agent-host 的进程内生命周期。
 
 一次调用默认等 150 秒，到点正常返回 still-running 并提示使用同 session_id、空 prompt 再等，DSH 回合继续执行。外部工具的等待预算与 DSH 任务生命周期分开，长任务通过多次读取取得结果，无需重发问题。
 

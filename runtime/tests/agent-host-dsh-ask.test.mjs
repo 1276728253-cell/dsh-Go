@@ -222,7 +222,8 @@ test('empty continuation retains its cursor and cancellation target until a term
 });
 
 test('resuming an agent retains its unfinished DSH question and default conversation', { timeout: 10_000 }, async t => {
-  for (const explicit of [false, true]) await t.test(explicit ? 'explicit session_id' : 'default conversation', async t => {
+  for (const mode of ['default conversation', 'explicit session_id', 'cancel pending question']) await t.test(mode, async t => {
+    const cancelling = mode === 'cancel pending question';
     const f = dshHome(t), dsh = longTask(t), hosts = [];
     await f.start(dsh, { maxWaitMs: 25 });
     const backend = { id: 'codex', async open(_target, host) {
@@ -241,19 +242,32 @@ test('resuming an agent retains its unfinished DSH question and default conversa
     first.child.stdin.end();
     await firstClosed;
     await hub.close(key);
-    dsh.finish();
+    if (!cancelling) dsh.finish();
     assert.equal(await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 'saved', cwd: f.home } }), key);
     const resumed = mcpClient(hosts[1].mcpServers[0], t);
     await resumed.call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
-    const result = (await resumed.call(2, 'tools/call', {
-      name: 'ask_dsh', arguments: { prompt: '', ...(explicit ? { session_id: 's1' } : {}) },
-    })).result;
-    assert.notEqual(result.isError, true);
-    assert.equal(result.content[0].text, 'finished during the gap\n\n(DSH session_id: s1)');
+    const request = { name: 'ask_dsh', arguments: { prompt: '', ...(mode !== 'default conversation' ? { session_id: 's1' } : {}) } };
+    if (cancelling) {
+      const bus = new EventEmitter(), reading = once(bus, 'state', { signal: t.signal }), removed = once(bus, 'remove', { signal: t.signal });
+      let waiting = true;
+      dsh.state = async (_request, signal) => {
+        if (waiting) { waiting = false; bus.emit('state'); return never(signal); }
+        return { queue: [{ id: 'original', rpcId: dsh.requestId }] };
+      };
+      dsh.updateQueue = async request => { dsh.calls.push(['remove', request.itemId]); bus.emit('remove'); };
+      void resumed.call(2, 'tools/call', request);
+      await reading;
+      resumed.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } })}\n`);
+      await removed;
+    } else {
+      const result = (await resumed.call(2, 'tools/call', request)).result;
+      assert.notEqual(result.isError, true);
+      assert.equal(result.content[0].text, 'finished during the gap\n\n(DSH session_id: s1)');
+    }
     assert.equal(dsh.calls.filter(call => call[0] === 'create').length, 1);
     assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
-    assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait'), [['wait', 4], ['wait', 4]]);
-    assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+    assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait'), cancelling ? [['wait', 4]] : [['wait', 4], ['wait', 4]]);
+    assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), cancelling ? [['remove', 'original']] : []);
     const resumedClosed = once(resumed.child, 'close');
     resumed.child.stdin.end();
     await resumedClosed;

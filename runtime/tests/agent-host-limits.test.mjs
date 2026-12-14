@@ -17,9 +17,9 @@ function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-host-limits-'));
   const sessions = [];
   const hosts = [];
-  const backend = { id: 'codex', async open(_target, host) {
+  const backend = { id: 'codex', async open(target, host) {
     hosts.push(host);
-    const id = `s${sessions.length + 1}`;
+    const id = target.kind === 'resume' ? target.sessionId : `s${sessions.length + 1}`;
     const session = {
       ref: { backendId: 'codex', sessionId: id }, cwd: '/isolated', status, capabilities: {},
       history: async () => [{ type: 'session.ready', sessionId: id, cwd: '/isolated' }],
@@ -81,7 +81,7 @@ test('explicit limits override the phone defaults', async t => {
   assert.equal(sessions.length, 3);
 });
 
-test('MCP scope keys are ready before open and stay fixed until their session ends', async t => {
+test('MCP keys survive session reopens while each process gets its own lifetime', async t => {
   const contexts = [];
   const { hub } = fixture(t, { options: { mcpServers: async (_cwd, context) => {
     assert.equal(typeof context.key, 'string');
@@ -96,4 +96,8 @@ test('MCP scope keys are ready before open and stay fixed until their session en
   assert.equal(contexts[0].context.signal.aborted, true);
   await hub.start(create);
   assert.notEqual(contexts[1].key, contexts[0].key);
+  assert.equal(await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1' } }), key);
+  assert.equal(contexts[2].key, contexts[0].key);
+  assert.notEqual(contexts[2].context.signal, contexts[0].context.signal);
+  assert.equal(contexts[2].context.signal.aborted, false);
 });
