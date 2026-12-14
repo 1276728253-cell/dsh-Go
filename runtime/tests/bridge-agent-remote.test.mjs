@@ -1,0 +1,153 @@
+// Node-only Remote handler and iterator behavior. The actual Cordis/Gateway
+// boundary is tested separately in bridge-agent-remote-engine.test.mjs.
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import test from 'node:test';
+import { serve, createAgentRoutes, AGENTS_ROOT } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { gate, hubSink, ownerContext, tick } from './agent-remote-fixture.mjs';
+
+const load = () => import('../bridge/dsh-go-bridge/lib/agents/remote.js');
+const opened = async remote => (await remote.call({ op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/work' } })).result;
+async function fixture() {
+  const { createAgentRemote } = await load();
+  const hub = hubSink(), ctx = ownerContext();
+  return { hub, ctx, remote: createAgentRemote(ctx, { getHub: () => hub }) };
+}
+
+test('Remote call lists, opens without a lingering observer, and executes submit exactly once', async () => {
+  const { hub, remote } = await fixture();
+  assert.equal((await remote.call({ op: 'list' })).result.backends[0].id, 'codex');
+  assert.equal((await remote.call({ op: 'sessions', backend: 'codex' })).result.sessions[0].id, 'saved');
+  const view = await opened(remote);
+  assert.equal(view.key, 'codex/s1');
+  assert.deepEqual(view.events, [{ type: 'session.ready', sessionId: 's1' }]);
+  assert.equal(hub.observers(view.key), 0);
+  assert.deepEqual(await remote.call({ op: 'submit', key: view.key, input: { text: 'once', clientMessageId: 'input-1' } }),
+    { ok: true, result: { accepted: true } });
+  assert.equal(hub.starts.length, 1);
+  assert.deepEqual(hub.submissions, [{ key: view.key, input: { text: 'once', clientMessageId: 'input-1' }, placement: 'turn' }]);
+  assert.equal((await remote.call({ op: 'submit', key: view.key, input: { text: 'missing id' } })).error.code, 'bad-request');
+  assert.equal((await remote.call({ op: 'not-an-operation' })).error.code, 'unknown-op');
+  assert.equal(hub.submissions.length, 1);
+});
+
+test('Remote owner checks use invocation authority before lazy hub access, never wire principal', async () => {
+  const { createAgentRemote } = await load();
+  for (const ctx of [{}, ownerContext('guest'), ownerContext()]) {
+    if (ctx.invocation?.peer.principal.kind === 'owner') ctx.lifetime.abort();
+    let touched = 0;
+    const remote = createAgentRemote(ctx, { getHub() { touched++; throw new Error('must not touch a hub'); } });
+    const result = await remote.call({ op: 'open', principal: { kind: 'owner' }, target: { kind: 'create', cwd: '/work' } });
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, 'owner-required');
+    assert.throws(() => remote.watch({ key: 'codex/s1', principal: { kind: 'owner' } }), { code: 'owner-required' });
+    assert.equal(touched, 0);
+  }
+});
+
+test('watch publishes its retained snapshot before later deltas and abort only detaches', async () => {
+  const { hub, remote } = await fixture(), view = await opened(remote), release = gate(), abort = new AbortController();
+  hub.beforeCapabilities = () => release.promise;
+  const stream = remote.watch({ key: view.key }, abort.signal)[Symbol.asyncIterator]();
+  const first = stream.next();
+  hub.emit(view.key, [{ type: 'notice', text: 'during capabilities' }]);
+  release.resolve();
+  const snapshot = (await first).value;
+  assert.equal(snapshot.op, 'attached');
+  assert.deepEqual(snapshot.events.map(event => event.type), ['session.ready', 'notice']);
+  hub.emit(view.key, [{ type: 'turn.start', turn: 1 }]);
+  assert.deepEqual((await stream.next()).value, { op: 'events', key: view.key, events: [{ type: 'turn.start', turn: 1 }] });
+  const pending = stream.next();
+  abort.abort();
+  assert.deepEqual(await pending, { value: undefined, done: true });
+  assert.equal(hub.observers(view.key), 0);
+  assert.equal(hub.starts.length, 1);
+  assert.deepEqual(hub.closes, []);
+  assert.equal(hub.disposed, 0);
+});
+
+test('aborting or returning during capabilities cannot create a late attachment', async () => {
+  for (const finish of ['abort', 'return']) {
+    const { hub, remote } = await fixture(), view = await opened(remote), release = gate(), abort = new AbortController();
+    hub.beforeCapabilities = () => release.promise;
+    const before = hub.attaches;
+    const stream = remote.watch({ key: view.key }, abort.signal)[Symbol.asyncIterator]();
+    const pending = stream.next();
+    if (finish === 'abort') abort.abort(); else await stream.return();
+    assert.deepEqual(await pending, { value: undefined, done: true });
+    release.resolve(); await tick();
+    assert.equal(hub.attaches, before);
+    assert.equal(hub.observers(view.key), 0);
+  }
+});
+
+test('watch is isolated by key and observer, and close is terminal exactly once', async () => {
+  const { hub, remote } = await fixture(), a = await opened(remote), b = await opened(remote);
+  const first = remote.watch({ key: a.key })[Symbol.asyncIterator]();
+  const second = remote.watch({ key: a.key })[Symbol.asyncIterator]();
+  const other = remote.watch({ key: b.key })[Symbol.asyncIterator]();
+  await Promise.all([first.next(), second.next(), other.next()]);
+  await first.return();
+  hub.emit(a.key, [{ type: 'notice', text: 'only a' }]);
+  assert.equal((await second.next()).value.key, a.key);
+  assert.deepEqual(await first.next(), { value: undefined, done: true });
+  hub.emit(b.key, [{ type: 'notice', text: 'only b' }]);
+  assert.equal((await other.next()).value.events[0].text, 'only b');
+  hub.end(a.key);
+  assert.deepEqual((await second.next()).value, { op: 'closed', key: a.key, reason: 'ended' });
+  assert.equal((await second.next()).done, true);
+  assert.equal(hub.observers(b.key), 1);
+  await other.return();
+  assert.equal(hub.detaches, hub.attaches);
+});
+
+test('slow watch overflow fails only that observer and never closes its session', async () => {
+  const { hub, remote } = await fixture(), view = await opened(remote);
+  const stream = remote.watch({ key: view.key })[Symbol.asyncIterator]();
+  await stream.next();
+  hub.emit(view.key, [{ type: 'notice', text: 'x'.repeat(4 * 1024 * 1024) }]);
+  await assert.rejects(stream.next(), { code: 'watch-overflow' });
+  assert.equal(hub.observers(view.key), 0);
+  assert.equal(hub.liveSessions().length, 1);
+  assert.deepEqual(hub.closes, []);
+});
+
+test('an already aborted call is not dispatched; an abort after dispatch does not retry', async () => {
+  const { hub, remote } = await fixture(), view = await opened(remote), abort = new AbortController();
+  abort.abort();
+  const rejected = await remote.call({ op: 'submit', key: view.key, input: { text: 'never', clientMessageId: 'input-1' } }, abort.signal);
+  assert.equal(rejected.error.code, 'cancelled');
+  assert.equal(hub.submissions.length, 0);
+  const pendingAbort = new AbortController(), entered = gate(), release = gate();
+  hub.submit = async () => { hub.submissions.push('once'); entered.resolve(); await release.promise; return { accepted: true }; };
+  const pending = remote.call({ op: 'submit', key: view.key, input: { text: 'once', clientMessageId: 'input-2' } }, pendingAbort.signal);
+  await entered.promise; pendingAbort.abort(); release.resolve(); await pending;
+  assert.deepEqual(hub.submissions, ['once']);
+});
+
+test('WebSocket and Remote use the same command validation and shared hub', async () => {
+  const { hub, remote } = await fixture();
+  class Socket extends EventEmitter {
+    sent = [];
+    send(text) { this.sent.push(JSON.parse(text)); }
+    async request(frame) { this.emit('message', JSON.stringify(frame)); await tick(); return this.sent.find(item => item.id === frame.id); }
+  }
+  const socket = new Socket(); serve(socket, hub);
+  const view = await opened(remote);
+  assert.equal((await socket.request({ id: 1, op: 'attach', key: view.key })).result.key, view.key);
+  await remote.call({ op: 'submit', key: view.key, input: { text: 'both see', clientMessageId: 'same' } });
+  assert.equal(socket.sent.find(item => item.op === 'events').events[0].id, 'same');
+  const invalid = { op: 'permission', key: view.key, requestId: 'p', decision: { kind: 'invalid' } };
+  assert.deepEqual((await socket.request({ id: 2, ...invalid })).error, (await remote.call(invalid)).error);
+  socket.emit('close');
+  assert.equal(hub.observers(view.key), 0);
+});
+
+test('disposing borrowed HTTP routes does not dispose the plugin lifetime hub', async () => {
+  const hub = hubSink(), responses = [];
+  const routes = createAgentRoutes({}, { send: (...args) => responses.push(args), hub, getHub: () => hub });
+  await routes.handle({ method: 'GET' }, {}, AGENTS_ROOT, new URL(`http://localhost${AGENTS_ROOT}`));
+  assert.equal(responses[0][2].backends[0].id, 'codex');
+  await routes.dispose();
+  assert.equal(hub.disposed, 0);
+});
