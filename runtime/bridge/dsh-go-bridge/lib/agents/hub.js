@@ -208,6 +208,7 @@ export class AgentHub {
       signal: this.#stopInstall.signal,
       verify: () => this.#detect(backend, this.#host(backend.id, process.cwd())),
       onProgress: progress => {
+        if (progress.stage === 'output') this.#logger?.debug?.(`agents[${backend.id}] install: ${cleanAgentDiagnostic(progress.text)}`);
         job.progress = progress;
         for (const listener of job.listeners) listener(progress);
       },
