@@ -27,6 +27,7 @@ const CONDITIONS = [
   [[82], '强阵雨', 'Violent showers', true],
   [[85, 86], '阵雪', 'Snow showers', false],
   [[95], '雷阵雨', 'Thunderstorm', true],
+  [[97], '强雷暴', 'Heavy thunderstorm', true],
   [[96, 99], '雷阵雨伴冰雹', 'Thunderstorm with hail', true],
 ]
 
