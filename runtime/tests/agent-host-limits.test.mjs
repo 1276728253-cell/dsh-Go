@@ -9,10 +9,13 @@ import { AgentHub } from '../agent-host/lib/agents/hub.js';
 const MINUTE = 60_000;
 const create = { backendId: 'codex', target: { kind: 'create', cwd: '/isolated' } };
 
-function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
-  const saved = process.env.DSH_GO_RUNTIME_ROOT;
-  if (phone) process.env.DSH_GO_RUNTIME_ROOT = '/host/runtime';
-  else delete process.env.DSH_GO_RUNTIME_ROOT;
+function fixture(t, { phone = false, marker = phone ? 'DSH_GO_RUNTIME_ROOT' : undefined, status = 'idle', options = {} } = {}) {
+  const markers = ['DSH_GO_RUNTIME_ROOT', 'DSH_GO_OHOS_NATIVE_LIBRARY_DIR'];
+  const saved = Object.fromEntries(markers.map(name => [name, process.env[name]]));
+  for (const name of markers) {
+    if (name === marker) process.env[name] = '/host/phone';
+    else delete process.env[name];
+  }
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 0 });
   const root = mkdtempSync(join(tmpdir(), 'agent-host-limits-'));
   const sessions = [];
@@ -34,8 +37,10 @@ function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
   t.after(async () => {
     await hub.dispose();
     rmSync(root, { recursive: true, force: true });
-    if (saved === undefined) delete process.env.DSH_GO_RUNTIME_ROOT;
-    else process.env.DSH_GO_RUNTIME_ROOT = saved;
+    for (const name of markers) {
+      if (saved[name] === undefined) delete process.env[name];
+      else process.env[name] = saved[name];
+    }
   });
   return { hub, sessions, hosts };
 }
