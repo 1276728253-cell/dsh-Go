@@ -137,6 +137,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const recovered = await f.auth({ action: 'status' });
     assert.equal(recovered.loginId, started.loginId);
     assert.equal(recovered.methodId, 'oauth-personal');
+    assert.deepEqual(recovered.methods.map(method => method.id), ['oauth-personal', 'gemini-api-key', 'agent-platform']);
     assert.equal(recovered.state, 'starting');
     assert.equal(recovered.url, undefined);
     assert.equal(recovered.code, undefined);
@@ -210,6 +211,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       const recovered = await f.auth({ action: 'status' });
       assert.equal(recovered.loginId, started.loginId);
       assert.equal(recovered.state, 'starting');
+      if (phase === 'initialize') assert.deepEqual(recovered.methods, []);
       await assert.rejects(f.auth({ action: 'login' }), { code: 'auth-busy' });
       let cancelled = false;
       const cancelling = f.auth({ action: 'cancel', loginId: recovered.loginId }).then(view => { cancelled = true; return view; });
@@ -326,7 +328,9 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
         assert.deepEqual(f.calls(), [], 'the deferred provider must precede spawn');
         return requested;
       });
-      assert.equal((await f.auth({ action: 'status' })).loginId, started.loginId);
+      const recovered = await f.auth({ action: 'status' });
+      assert.equal(recovered.loginId, started.loginId);
+      assert.deepEqual(recovered.methods, []);
       let answer, failure;
       f.auth({ action: 'cancel', loginId: started.loginId }).then(value => { answer = value; }, error => { failure = error; });
       await reached(() => { if (failure) throw failure; return answer; });

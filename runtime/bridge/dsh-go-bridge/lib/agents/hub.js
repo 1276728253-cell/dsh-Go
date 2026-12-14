@@ -78,7 +78,9 @@ export class AgentHub {
   #closing = new Set();
   #installing = new Map();
   #stopInstall = new AbortController();
-  #login = new AgentLogin({ onComplete: id => this.#detected.delete(id) });
+  #login = new AgentLogin({ onComplete: id => this.#detected.delete(id),
+    agyEnv: async () => agyApiKeyEnv((await this.#backends()).module, this.#dataDir('acp:agy'), this.#debug),
+  });
   #reaper;
   #load;
   #mcpServers;

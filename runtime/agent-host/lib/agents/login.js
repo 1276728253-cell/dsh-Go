@@ -16,7 +16,7 @@ const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code li
 const MAX_OUTPUT = 64 * 1024;
 const CODEX = { backend: 'codex', method: 'device-code', command: 'codex login --device-auth', login: true };
 const CLAUDE = { backend: 'claude', method: 'host', command: 'claude login', login: false };
-const AGY = { backend: 'acp:agy', method: 'acp', command: 'agy acp', login: true };
+const AGY = { backend: 'acp:agy', method: 'acp', command: 'agy acp', login: true, methods: [] };
 const outputTail = output => output.split(/\r?\n/).map(cleanAgentDiagnostic)
   .filter(line => line.trim()).slice(-20);
 

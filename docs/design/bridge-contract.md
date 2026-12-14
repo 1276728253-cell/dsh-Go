@@ -132,8 +132,16 @@ agy 从 `https://antigravity.google/cli/install.sh` 下载到临时文件，下�
 `auth` 带 `backend` 时登录宿主上的 CLI，不需要会话；带 `key` 时仍是会话自己的登录。
 
 - Codex：`{op:'auth',backend:'codex',action:'status'}` 跑 `codex login status`，回 `auth:'ok'|'missing'|'unknown'`；环境里有 `OPENAI_API_KEY` / `CODEX_API_KEY` 算 `ok`。`action:'login'` 在未登录时启动一次 `codex login --device-auth`，立即回 `{loginId,state:'starting'}`；之后用 `status` + `loginId` 轮询，识别出官方提示后为 `state:'waiting'`，带 `url`（只会是 `https://auth.openai.com/codex/device`）和 `code`。结束时 `state` 为 `completed`、`failed`、`cancelled` 或 `timed-out`（15 分钟），完成后清掉 Codex 的检测缓存。已登录时 `login` 报 `auth-already-signed-in`（设备登录会先清掉现有登录）；同时只有一个登录，第二个报 `auth-busy`。`cancel` + `loginId` 结束这次登录。
-- agy：只能在终端里交互登录。`status` 回 `{method:'paste-code',command:'agy acp --login',requiresTerminal:true,auth:'unknown'}`，`login` 报 `auth-interactive-required`。
+- agy（`backend:'acp:agy'`）：使用短命 `agy acp` 进程执行 ACP v1 认证，不创建会话。`status` 回 `{method:'acp',command:'agy acp',login,auth,methods}`；只有 agent 声明 `agentCapabilities.auth.status` 时才发 `auth/status`，否则 `auth:'unknown'`，不会通过 `authenticate` 或 `session/new` 探测登录。
 - 链接和验证码只在内存里，不进会话日志、事件或安装进度。
+
+agy 的 `methods` 为 `[{id,label,kind:'oauth'|'api-key'|'terminal'}]`，`id/label` 来自 ACP 广告的 `id/name`。可由 agent 完成的 `oauth-personal` 标为 `oauth`，`gemini-api-key` 标为 `api-key`；terminal 方法及其他方法标为 `terminal`。这是主机 UI 的呈现分类：例如 `agent-platform` 需要主机上的 ADC/project/location 配置，不表示其 ACP `type` 就是 terminal，也不把 ADC 当作 OAuth。初始化尚未完成时，作业的 `methods` 为 `[]`；初始化后保留本次声明的列表。
+
+`{op:'auth',backend:'acp:agy',action:'login',methodId?}` 立即给出 `{loginId,state:'starting',methodId,methods}`。省略 `methodId` 只选择已声明的 `oauth-personal`，不会自动选第一个方法。显式方法必须被当前进程声明，且允许 agent-owned `authenticate`；terminal/legacy terminal-auth 方法不调用 `authenticate`。不支持的选择使作业以 `error:'auth-method-unsupported'` 失败。只有显式 `force:true` 才尝试退出已有认证：先验证方法和 `agentCapabilities.auth.logout`，再发 wire `logout`，成功后才 `authenticate({methodId})`；缺少能力时作业报 `auth-logout-unsupported`，退出失败不继续登录。普通登录不发 `logout`。
+
+作业通过 `status` + `loginId` 轮询；省略 `loginId` 也会找回当前未完成作业，不再起一个认证进程。`cancel` + `loginId` 取消该作业；取消与 Hub 关闭都会等待已创建的自有子进程实际 `close`。若尚在等凭据 provider、没有子进程，取消可以先完成，迟到 provider 不得启动进程。收到匹配的 `authenticate` 成功响应并收尾后才是 `completed`；仅 CLI 退出码 0 不证明认证成功，取消也不承诺回滚已发生的凭据变化。失败作业返回稳定 `error` 与清理过的有限 `tail`。
+
+状态查询的 `authenticated/not_required` 映射为现有 `auth:'ok'`，`unauthenticated` 映射 `missing`，未知状态映射 `unknown`；其中 `not_required` 不代表某个账号已登录。查询/初始化预算为 10 秒，登录交互预算为 15 分钟，这是 Host 的等待策略，不是 agy 凭据有效期；停止后仍等待子进程收尾。未取得可靠的 ACP 授权链接合同前不返回臆造的 `url/code`，也不进入设备码式的 `waiting`；CLI 的 `login --no-browser` 粘码流程不等于 ACP `authenticate` 或设备码轮询。方法语义参见 [agy ACP 文档](https://antigravity.google/docs/ide/extensions/acp/) 和 [ACP v1 authentication](https://agentclientprotocol.com/protocol/v1/authentication)。
 
 ## 外部 Agent API Key
 
@@ -148,7 +156,7 @@ Claude Code 和 Codex 可以不登录账号，改用 API Key（官方，或兼�
 
 参数叫 `keyId` 不叫 `id`：`id` 是 channel 请求自己的。Claude/Codex 的 Key 是 dsh-TUI 的中转渠道：该后端数据目录下 `channels.json` 的一行（`id` 由 `name` 派生，同名覆盖），Key 本身写进 DSH 凭据库 `~/.dsh/.credentials.yaml`（0600，引用名 `CHANNEL_DSH_GO_<后端>_<ID>_TOKEN`，不与 dsh-TUI 自己的渠道共用）。后端每次起进程都读当前渠道，所以只影响之后新开的会话，已开会话保持原样；没有当前渠道时 CLI 用自己的账号登录。切换时清掉记住的模型：Claude Code 的模型写进渠道 env（`ANTHROPIC_MODEL` 与各档位、`CLAUDE_CODE_SUBAGENT_MODEL`），Codex 的写进记住的模型并列进模型表。
 
-`acp:agy` 只接受 `name/key`，非空 `baseUrl/model` 报 `bad-request`。它的 `backends/acp-agy/api-keys.json`（新文件 0600）仅存 `active` 与 `{id,name,tokenRef}`，不使用中转渠道或模型配置；Key 同样存 DSH 凭据库，引用前缀为 `CHANNEL_DSH_GO_ACP_AGY_`。新 ACP 会话和目录查询进程在启动时读取所选 Key，按 [agy 官方 ACP 文档](https://antigravity.google/docs/ide/extensions/acp/) 注入 `GEMINI_API_KEY`；已有进程保持启动环境。无 active 时保留父进程的 `GEMINI_API_KEY`，所以解除覆盖不等于强制账号登录；已选凭据不可用时拒绝启动。这里提供认证材料，不自动调用 `authenticate`，也不代表已经核实真实 agy 的认证持久性或账单路由。
+`acp:agy` 只接受 `name/key`，非空 `baseUrl/model` 报 `bad-request`。它的 `backends/acp-agy/api-keys.json`（新文件 0600）仅存 `active` 与 `{id,name,tokenRef}`，不使用中转渠道或模型配置；Key 同样存 DSH 凭据库，引用前缀为 `CHANNEL_DSH_GO_ACP_AGY_`。新 ACP 会话、目录查询及主机登录/状态检查进程在启动时读取所选 Key，按 [agy 官方 ACP 文档](https://antigravity.google/docs/ide/extensions/acp/) 注入 `GEMINI_API_KEY`；已有进程保持启动环境。无 active 时保留父进程的 `GEMINI_API_KEY`，所以解除覆盖不等于强制账号登录；已选凭据不可用时拒绝启动；主机登录/状态路径的该错误码为 `api-key-store-failed`。Key 保存/切换本身不调用 `authenticate`，`force` 登录也不移除所选 Key 或父环境。这提供认证材料，不代表已经核实真实 agy 的认证持久性或账单路由。
 
 Key 只上行一次：回执、后端列表和日志都只有末四位 `keyTail`。后端列表的 `claude` / `codex` / `acp:agy` 行在有当前 Key 时带 `apiKey:{id,name}`，列表不读凭据库。Claude/Codex 的地址按适配器规则校验（https，仅 localhost 可 http；不带账号、查询、片段或像 Key 的路径段），不合格报 `api-key-url-invalid`；Key 须为可打印 ASCII，否则 `api-key-invalid`；写不进去报 `api-key-store-failed`；没有该 Key 报 `unknown-api-key`；其他后端报 `unsupported`。
 

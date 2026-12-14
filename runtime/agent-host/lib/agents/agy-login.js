@@ -93,23 +93,26 @@ export async function agyAuth({ action, methodId, force, signal, env, onMethods 
       if (method && typeof method.id === 'string' && method.id && typeof method.name === 'string'
           && method.name && !methods.some(existing => existing.id === method.id)) methods.push(method);
     }
-    const authMethods = methods.map(({ id, name, description, type }) => ({ id, name,
-      ...(typeof description === 'string' ? { description } : {}), ...(typeof type === 'string' ? { type } : {}) }));
+    const choices = methods.map(method => ({ id: method.id, label: method.name,
+      // This is a Host UI category; ADC and unknown methods need host configuration.
+      kind: !agentMethod(method) ? 'terminal' : method.id === 'oauth-personal' ? 'oauth'
+        : method.id === 'gemini-api-key' ? 'api-key' : 'terminal',
+    }));
     if (action === 'status') {
       const status = advertised(init.agentCapabilities?.auth?.status) ? await request('auth/status', {}) : undefined;
       const auth = status?.state === 'authenticated' || status?.state === 'not_required' ? 'ok'
         : status?.state === 'unauthenticated' ? 'missing' : 'unknown';
-      return { auth, authMethods, login: methods.some(agentMethod) };
+      return { auth, methods: choices, login: methods.some(agentMethod) };
     }
     const selected = methods.find(method => method.id === (methodId ?? 'oauth-personal'));
+    onMethods?.({ methodId: methodId ?? 'oauth-personal', methods: choices });
     if (!selected || !agentMethod(selected)) throw new AgentError('auth-method-unsupported', 'choose an advertised agent authentication method');
-    onMethods?.({ methodId: selected.id, authMethods });
     if (force) {
       if (!advertised(init.agentCapabilities?.auth?.logout)) throw new AgentError('auth-logout-unsupported', 'agy did not advertise logout support');
       await request('logout', {});
     }
     await request('authenticate', { methodId: selected.id });
-    return { methodId: selected.id, authMethods };
+    return { methodId: selected.id, methods: choices };
   } catch (error) {
     const result = error instanceof AgentError ? error : failed(String(error?.message ?? error));
     result.tail = output.split(/\r?\n/).map(cleanAgentDiagnostic).filter(line => line.trim()).slice(-20);
