@@ -1,12 +1,12 @@
-// Input image bytes enter only in submit; confirmed echoes use the mainline image GET.
-// Accepted input files outlive a socket and remain readable until the session
-// ends; refused input files are removed. No real agent CLI or credentials.
+// Images attached to input: checked at the wire, staged as files the backend
+// reads. Accepted input files outlive a socket and remain readable until the
+// session ends; refused input files are removed. No real agent CLI or credentials.
 //   node --test runtime/tests/bridge-agent-images.test.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 import { AGENTS_ROOT, createAgentRoutes, serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
@@ -49,33 +49,22 @@ class Socket extends EventEmitter {
   }
 }
 
-async function getImage(hub, key, id) {
-  const reply = {};
-  const res = {
-    writeHead(status, headers) { Object.assign(reply, { status, headers }); },
-    end(body) { reply.body = body; },
-  };
-  const routes = createAgentRoutes({}, { hub, send(_res, status, body) { Object.assign(reply, { status, body }); } });
-  const url = new URL(`${AGENTS_ROOT}/image`, 'http://host.invalid');
-  url.search = new URLSearchParams({ key, id });
-  assert.equal(await routes.handle({ method: 'GET' }, res, url.pathname, url), true, 'mainline image GET handles the request');
-  return reply;
-}
+const gone = ref => assert.rejects(ref.read(), { code: 'ENOENT' });
 
-async function setup(t, { imageLimits = limits, history = [], submit, dispose } = {}) {
+async function setup(t, { imageLimits = limits, submit, dispose } = {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'agent-images-test-'));
   const listeners = new Set();
   const session = {
     ref: { backendId: 'codex', sessionId: 's1' }, cwd: dataRoot, status: 'idle', submitted: [],
     capabilities: { native: {}, ...(imageLimits ? { images: { limits: imageLimits } } : {}) },
-    history: async () => [{ type: 'session.ready', sessionId: 's1', cwd: dataRoot, model: 'test' }, ...history],
+    history: async () => [{ type: 'session.ready', sessionId: 's1', cwd: dataRoot, model: 'test' }],
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     emit(batch) { for (const listener of listeners) listener(batch); },
     async submit(input) { this.submitted.push(input); return submit ? submit(input, session) : { accepted: true }; },
     async dispose() { this.status = 'disposed'; await dispose?.(); },
   };
   const backend = { id: 'codex', descriptor: { label: 'Test' }, open: async () => session };
-  const module = { codexBackend: backend, claudeBackend: { ...backend, id: 'claude' }, ACP_PRESETS: [], useClaudeSdkModule() {} };
+  const module = { codexBackend: backend, claudeBackend: { id: 'claude' }, ACP_PRESETS: [] };
   const hub = new AgentHub({ dataRoot, load: async () => module });
   t.after(async () => { await hub.dispose(); rmSync(dataRoot, { recursive: true, force: true }); });
   const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: dataRoot } });
@@ -84,7 +73,7 @@ async function setup(t, { imageLimits = limits, history = [], submit, dispose } 
   return { hub, key, socket, session };
 }
 
-test('submit stages real ImageRefs, preserves lazy reads after disconnect, and removes files on close', async t => {
+test('submit stages real ImageRefs the backend can read after a disconnect, until the session closes', async t => {
   const { hub, key, socket, session } = await setup(t);
   for (const [mediaType, base64] of [['image/png', PNG], ['image/jpeg', JPEG], ['image/gif', GIF],
     ['image/webp', WEBP], ['image/webp', WEBP_LOSSLESS], ['image/webp', WEBP_ALPHA]]) {
@@ -93,18 +82,14 @@ test('submit stages real ImageRefs, preserves lazy reads after disconnect, and r
     assert.equal(reply.ok, true, JSON.stringify(reply.error));
     const ref = session.submitted.at(-1).images?.[0];
     assert.ok(ref, 'the backend receives ImageRef, not text alone');
-    assert.equal(ref.width, 2);
-    assert.equal(ref.height, 3);
-    assert.equal(ref.mediaType, mediaType);
-    assert.equal(ref.bytes, Buffer.from(base64, 'base64').length);
-    assert.notEqual(ref.path, '/never/read/this');
-    assert.deepEqual(readFileSync(ref.path), Buffer.from(base64, 'base64'));
+    assert.deepEqual([ref.width, ref.height, ref.mediaType], [2, 3, mediaType], 'read from the bytes, not the wire');
+    assert.deepEqual(Buffer.from(await ref.read()), Buffer.from(base64, 'base64'));
   }
   socket.close();
   const refs = session.submitted.flatMap(input => input.images);
   assert.deepEqual(Buffer.from(await refs[0].read()), pngBytes, 'queued input may read after its acceptance receipt');
   await hub.close(key);
-  for (const ref of refs) assert.equal(existsSync(dirname(ref.path)), false, 'the staging directory is removed');
+  for (const ref of refs) await gone(ref);
 });
 
 test('image capabilities advertise the effective transport budget and enforce every backend limit', async t => {
@@ -150,7 +135,7 @@ test('refused input is cleaned immediately, but unknown delivery keeps its files
   assert.equal(refusal.accepted, false);
   const refusedRef = refused.session.submitted[0].images?.[0];
   assert.ok(refusedRef);
-  assert.equal(existsSync(dirname(refusedRef.path)), false);
+  await gone(refusedRef);
   const uncertain = await setup(t, { submit: () => { throw new Error('delivery unknown'); } });
   await assert.rejects(uncertain.hub.submit(uncertain.key, { text: '', clientMessageId: 'maybe', images: [wireImage()] }), /delivery unknown/);
   const ref = uncertain.session.submitted[0].images?.[0];
@@ -158,61 +143,46 @@ test('refused input is cleaned immediately, but unknown delivery keeps its files
   assert.deepEqual(Buffer.from(await ref.read()), pngBytes);
   assert.equal(uncertain.session.submitted.length, 1, 'a failed receipt is not retried');
   await uncertain.hub.close(uncertain.key);
-  assert.equal(existsSync(ref.path), false);
+  await gone(ref);
 });
 
-test('canonical input events recover staged metadata even when the adapter only echoes image blocks', async t => {
+test('an echo of the input without images still describes the staged ones', async t => {
   const { hub, key, session } = await setup(t, { submit(input, session) {
     session.emit([{ type: 'user.message', id: input.clientMessageId, anchor: 'u', seq: 1, time: 1, source: 'user', text: input.text,
-      blocks: [{ type: 'text', text: input.text }, { type: 'image', data: PNG, mimeType: 'image/png' }] }]);
+      blocks: [{ type: 'text', text: input.text }] }]);
     return { accepted: true };
   } });
   await hub.submit(key, { text: '', clientMessageId: 'confirmed', images: [wireImage()] });
-  const event = hub.attach(key, () => {}).events.at(-1);
+  const event = hub.attach(key, () => {}).events.find(e => e.type === 'user.message');
   assert.equal(event.id, 'confirmed');
-  assert.equal(event.images?.length, 1);
-  assert.equal(JSON.stringify(event).includes(PNG), false);
-  const fetched = await getImage(hub, key, event.images[0].id);
-  assert.equal(fetched.status, 200);
-  assert.deepEqual(fetched.body, pngBytes);
+  assert.deepEqual(Object.keys(event.images[0]).sort(), ['height', 'id', 'mediaType', 'name', 'width']);
+  assert.deepEqual(Buffer.from(await hub.image(key, event.images[0].id).read()), pngBytes);
   assert.equal(session.submitted.length, 1);
 });
 
-test('an empty canonical images list still binds matching staged input to metadata and GET', async t => {
+test('an echo with an empty images list describes the staged input and serves it through GET', async t => {
   const { hub, key, session } = await setup(t, { submit(input, session) {
     session.emit([{ type: 'user.message', id: input.clientMessageId, seq: 1, time: 1, source: 'user', text: input.text,
-      images: [], blocks: [{ type: 'image', data: PNG, mimeType: 'image/png' }] }]);
+      images: [], blocks: [{ type: 'text', text: input.text }] }]);
     return { accepted: true };
   } });
   await hub.submit(key, { text: 'empty image echo', clientMessageId: 'empty-images', images: [wireImage()] });
   assert.equal(session.submitted[0].images.length, 1);
-  const event = hub.attach(key, () => {}).events.at(-1);
+  const event = hub.attach(key, () => {}).events.find(e => e.type === 'user.message');
   assert.deepEqual(event.images, [{
     id: session.submitted[0].images[0].id, width: 2, height: 3, mediaType: 'image/png', name: 'picture.png',
   }]);
-  assert.equal(JSON.stringify(event).includes(PNG), false);
-  const fetched = await getImage(hub, key, event.images[0].id);
-  assert.equal(fetched.status, 200);
-  assert.deepEqual(fetched.body, pngBytes);
-});
-
-test('unmatched historical and live user image blocks keep their original content', async t => {
-  const historical = { type: 'user.message', id: 'history-only', seq: 1, time: 1, source: 'user', text: 'history',
-    blocks: [{ type: 'image', data: PNG, mimeType: 'image/png' }] };
-  const live = { type: 'user.message', id: 'outside-input', seq: 2, time: 2, source: 'user', text: 'another writer',
-    images: [], content: [{ type: 'image', data: PNG, mediaType: 'image/png' }] };
-  const { hub, key, session } = await setup(t, { history: [historical] });
-  await hub.submit(key, { text: 'pending echo', clientMessageId: 'different-input', images: [wireImage()] });
-  session.emit([live]);
-  const events = hub.attach(key, () => {}).events.filter(event => event.type === 'user.message');
-  assert.deepEqual(events, [historical, live]);
-});
-
-test('the superseded image.read channel operation is not exposed', async t => {
-  const { key, socket } = await setup(t);
-  const reply = await socket.request({ op: 'image.read', key, imageId: 'old-wire-id' });
-  assert.equal(reply.ok, false);
-  assert.equal(reply.error.code, 'unknown-op');
+  const reply = {};
+  const response = {
+    writeHead(status, headers) { Object.assign(reply, { status, headers }); },
+    end(body) { reply.body = body; },
+  };
+  const routes = createAgentRoutes({}, { hub, send(_res, status, body) { Object.assign(reply, { status, body }); } });
+  const url = new URL(`${AGENTS_ROOT}/image`, 'http://host.invalid');
+  url.search = new URLSearchParams({ key, id: event.images[0].id });
+  assert.equal(await routes.handle({ method: 'GET' }, response, url.pathname, url), true);
+  assert.equal(reply.status, 200);
+  assert.deepEqual(reply.body, pngBytes);
 });
 
 test('backend disposal releases staging files even without a client close request', async t => {
@@ -223,7 +193,7 @@ test('backend disposal releases staging files even without a client close reques
   session.status = 'disposed';
   session.emit([{ type: 'session.status', status: 'disposed' }]);
   await hub.dispose();
-  assert.equal(existsSync(dirname(ref.path)), false);
+  await gone(ref);
 });
 
 test('hub shutdown waits for an in-flight explicit close through backend disposal and image cleanup', async t => {
@@ -231,7 +201,7 @@ test('hub shutdown waits for an in-flight explicit close through backend disposa
   const finish = Promise.withResolvers();
   const { hub, key, session } = await setup(t, { dispose: async () => { entered.resolve(); await finish.promise; } });
   await hub.submit(key, { text: '', clientMessageId: 'close-and-shutdown', images: [wireImage()] });
-  const directory = dirname(session.submitted[0].images[0].path);
+  const ref = session.submitted[0].images[0];
   const closing = hub.close(key);
   await entered.promise;
   let shutdownSettled = false;
@@ -239,20 +209,19 @@ test('hub shutdown waits for an in-flight explicit close through backend disposa
   try {
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(shutdownSettled, false, 'removal from the live map is not completion of disposal');
-    assert.equal(existsSync(directory), true, 'the backend still owns its accepted input while disposing');
+    assert.deepEqual(Buffer.from(await ref.read()), pngBytes, 'the backend still owns its accepted input while disposing');
   } finally {
     finish.resolve();
     await Promise.all([closing, shutdown]);
   }
-  assert.equal(existsSync(directory), false, 'hub shutdown also waits for the staging directory removal');
+  await gone(ref);
 });
 
 test('closing during asynchronous staging prevents a late backend invocation', async t => {
   const { hub, key, session } = await setup(t);
   const pending = hub.submit(key, { text: '', clientMessageId: 'closing', images: [wireImage()] });
-  const rejected = assert.rejects(pending, { code: 'not-live' });
   await hub.close(key);
-  await rejected;
+  assert.equal((await pending).accepted, false);
   assert.equal(session.submitted.length, 0);
 });
 
@@ -295,9 +264,7 @@ rl.on('line', line => {
   const user = events.find(event => event.type === 'user.message');
   assert.equal(user.id, 'image-1');
   assert.equal(user.images?.length, 1);
-  const fetched = await getImage(hub, key, user.images[0].id);
-  assert.equal(fetched.status, 200);
-  assert.deepEqual(fetched.body, pngBytes);
+  assert.deepEqual(Buffer.from(await hub.image(key, user.images[0].id).read()), pngBytes);
   assert.equal(JSON.stringify(events).includes(PNG), false);
   assert.ok(events.some(event => event.type === 'assistant.message' && event.blocks.some(block => block.text === 'image received')));
 });

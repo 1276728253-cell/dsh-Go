@@ -90,6 +90,16 @@ class AgentBackendInfo {
 }
 
 /// A session running on the Host.
+/// The running turn a client saw, which a cancel names so it cannot stop a
+/// later one.
+typedef AgentTurnTarget = ({String instanceId, int turnToken});
+
+AgentTurnTarget? _turnOf(JsonMap map) {
+  final instanceId = asString(map['instanceId']);
+  final token = asInt(asMap(map['activeTurn'])?['turnToken']);
+  return instanceId == null || token == null ? null : (instanceId: instanceId, turnToken: token);
+}
+
 class AgentLiveSession {
   const AgentLiveSession({
     required this.key,
@@ -99,6 +109,7 @@ class AgentLiveSession {
     required this.status,
     this.model,
     this.title,
+    this.turn,
   });
 
   factory AgentLiveSession.fromJson(Object? json) {
@@ -111,8 +122,12 @@ class AgentLiveSession {
       status: asString(map['status']) ?? 'idle',
       model: asString(map['model']),
       title: asString(map['title']),
+      turn: _turnOf(map),
     );
   }
+
+  /// The turn running when this was read.
+  final AgentTurnTarget? turn;
 
   /// `<backendId>/<sessionId>`: the handle the channel addresses it by.
   final String key;
@@ -262,24 +277,29 @@ class AgentSessionCapabilities {
 
   bool get canSwitchModel => models.isNotEmpty;
 
-  AgentSessionCapabilities copyWith({String? model, String? mode, String? effort, List<AgentCommand>? commands}) =>
-      AgentSessionCapabilities(
-        permissions: permissions,
-        questions: questions,
-        images: images,
-        model: model ?? this.model,
-        models: models,
-        mode: mode ?? this.mode,
-        modes: modes,
-        effort: effort ?? this.effort,
-        efforts: efforts,
-        commands: commands ?? this.commands,
-        compact: compact,
-        init: init,
-        context: context,
-        tasks: tasks,
-        account: account,
-      );
+  /// [effort] null clears it (the backend's default); omitted keeps it.
+  AgentSessionCapabilities copyWith({
+    String? model,
+    String? mode,
+    Object? effort = _keep,
+    List<AgentCommand>? commands,
+  }) => AgentSessionCapabilities(
+    permissions: permissions,
+    questions: questions,
+    images: images,
+    model: model ?? this.model,
+    models: models,
+    mode: mode ?? this.mode,
+    modes: modes,
+    effort: identical(effort, _keep) ? this.effort : effort as String?,
+    efforts: efforts,
+    commands: commands ?? this.commands,
+    compact: compact,
+    init: init,
+    context: context,
+    tasks: tasks,
+    account: account,
+  );
 }
 
 /// How full the context is, by category when the backend can tell.
@@ -348,9 +368,12 @@ sealed class AgentChannelPush {
 
 /// New events of an attached session.
 final class AgentEventsPush extends AgentChannelPush {
-  const AgentEventsPush(this.key, this.events);
+  const AgentEventsPush(this.key, this.events, {this.turn});
   final String key;
   final List<JsonMap> events;
+
+  /// The turn running after these events (null: none).
+  final AgentTurnTarget? turn;
 }
 
 /// The session ended on the Host (`ended`) or was closed (`closed`).
@@ -382,14 +405,14 @@ class AgentChannel {
   Future<AgentBackendsSnapshot> list({String lang = 'zh', bool refresh = false}) async =>
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
 
-  Future<AgentAttachment> create(String backend, {required String cwd, String lang = 'zh'}) async =>
-      AgentAttachment.fromJson(
-        await request('open', {
-          'backend': backend,
-          'target': {'kind': 'create', 'cwd': cwd},
-          'lang': lang,
-        }),
-      );
+  /// A null [cwd] starts in the Host's home folder.
+  Future<AgentAttachment> create(String backend, {String? cwd, String lang = 'zh'}) async => AgentAttachment.fromJson(
+    await request('open', {
+      'backend': backend,
+      'target': {'kind': 'create', 'cwd': ?cwd},
+      'lang': lang,
+    }),
+  );
 
   Future<AgentAttachment> resume(String backend, String sessionId, {String? cwd, String lang = 'zh'}) async =>
       AgentAttachment.fromJson(
@@ -422,7 +445,12 @@ class AgentChannel {
     }),
   );
 
-  Future<void> cancel(String key) => request('cancel', {'key': key});
+  /// Stops [turn] (the one this client saw running); a turn that has
+  /// already ended is left alone.
+  Future<void> cancel(String key, {AgentTurnTarget? turn}) => request('cancel', {
+    'key': key,
+    if (turn != null) 'target': {'instanceId': turn.instanceId, 'turnToken': turn.turnToken},
+  });
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
@@ -536,6 +564,7 @@ class AgentChannel {
           AgentEventsPush(
             asString(message['key']) ?? '',
             asListOrEmpty(message['events']).map(asMapOrEmpty).toList(growable: false),
+            turn: _turnOf(message),
           ),
         );
       case 'closed':
@@ -630,3 +659,5 @@ Object? _agentJson(String path, DshHttpResponse response) {
     asString(error['message']) ?? '$path answered ${response.statusCode}',
   );
 }
+
+const _keep = Object();

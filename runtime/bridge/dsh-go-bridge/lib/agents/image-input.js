@@ -1,8 +1,16 @@
+// Images a client attaches to its input: checked against the session's limits
+// at the wire boundary, then staged as private files the backend reads through
+// ImageRefs. Staged files stay until the session closes (a queued input may
+// read them late), unless the backend refused that input outright.
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { AgentError } from './errors.js';
 
 // The channel's existing 4 MiB JSON frame must also carry text and the
 // base64 expansion. This is a transport limit, not a provider limit.
-export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 const MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
 
 export function imageLimits(limits) {
@@ -88,4 +96,57 @@ export function decodeImages(raw, backendLimits) {
     }
     return { ...info, ...(image.name === undefined ? {} : { name: image.name }), bytes };
   });
+}
+
+const closed = () => new AgentError('not-live', 'this session is no longer running on the host');
+
+export class StagedImages {
+  #directories = new Set();
+  #staging = new Set();
+  #closed = false;
+  #disposal;
+
+  /** Write decoded images and return their refs; release() removes them again. */
+  async stage(images) {
+    if (this.#closed) throw closed();
+    const job = this.#write(images);
+    this.#staging.add(job);
+    try { return await job; } finally { this.#staging.delete(job); }
+  }
+
+  async #write(images) {
+    const directory = await mkdtemp(join(tmpdir(), 'dsh-agent-images-'));
+    this.#directories.add(directory);
+    const release = async () => {
+      await rm(directory, { recursive: true, force: true });
+      this.#directories.delete(directory);
+    };
+    try {
+      const refs = [];
+      for (const image of images) {
+        const id = randomUUID();
+        const path = join(directory, id);
+        await writeFile(path, image.bytes, { flag: 'wx', mode: 0o600 });
+        refs.push({ id, width: image.width, height: image.height, mediaType: image.mediaType,
+          ...(image.name === undefined ? {} : { name: image.name }), read: signal => readFile(path, { signal }) });
+      }
+      // A close that began while writing waits for this job and must find nothing left.
+      if (this.#closed) throw closed();
+      return { refs, release };
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  }
+
+  /** Remove every staged file, including those of writes still in flight. */
+  dispose() {
+    this.#closed = true;
+    this.#disposal ??= (async () => {
+      await Promise.allSettled([...this.#staging]);
+      await Promise.all([...this.#directories].map(directory => rm(directory, { recursive: true, force: true })));
+      this.#directories.clear();
+    })();
+    return this.#disposal;
+  }
 }

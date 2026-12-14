@@ -266,23 +266,79 @@ void main() {
     final transcript = AgentTranscript()
       ..reset([
         turnStart(),
-        call(2, 'agent', 'Agent', {'description': 'Explore', 'prompt': 'look'}),
+        call(2, 'call1', 'Agent', {'description': 'Explore', 'prompt': 'look'}),
+        // Claude names the lane by its call, then reports a separate task id.
         {
           'type': 'subagent.start',
-          'agentId': 'agent',
-          'parentCallId': 'agent',
+          'agentId': 'task9',
+          'parentCallId': 'call1',
           'description': 'Explore',
+          'model': 'haiku',
           'background': false,
           'time': 2,
         },
-        call(3, 'inner', 'Grep', {'pattern': 'TODO'}, parent: 'agent'),
-        {'type': 'subagent.end', 'agentId': 'agent', 'status': 'completed', 'summary': 'found 3', 'time': 4},
+        call(3, 'inner', 'Grep', {'pattern': 'TODO'}, parent: 'call1'),
+        {'type': 'subagent.progress', 'agentId': 'task9', 'parentCallId': 'call1', 'lastTool': 'Grep', 'time': 3},
+        {
+          'type': 'subagent.end',
+          'agentId': 'task9',
+          'parentCallId': 'call1',
+          'status': 'completed',
+          'summary': 'found 3',
+          'time': 4,
+        },
       ]);
     final row = only<ToolChatItem>(transcript);
-    expect((row.name, (row.meta! as Map)['subagentId']), ('subagent', 'agent'));
-    final lane = transcript.lanes['agent']!;
-    expect((lane.status, lane.summary), ('completed', 'found 3'));
+    expect((row.name, (row.meta! as Map)['subagentId']), ('subagent', 'call1'));
+    final lane = transcript.lanes['call1']!;
+    expect(
+      (lane.agentId, lane.model, lane.lastTool, lane.status, lane.summary),
+      ('task9', 'haiku', 'Grep', 'completed', 'found 3'),
+    );
     expect(lane.transcript.items.whereType<ToolChatItem>().single.name, 'grep');
+  });
+
+  test('a live session names its running turn for a cancel', () {
+    final running = AgentLiveSession.fromJson({
+      'key': 'codex/s1',
+      'instanceId': 'i1',
+      'activeTurn': {'turn': 3, 'turnToken': 7},
+    });
+    expect(running.turn, (instanceId: 'i1', turnToken: 7));
+    expect(AgentLiveSession.fromJson({'key': 'codex/s1', 'instanceId': 'i1', 'activeTurn': null}).turn, isNull);
+  });
+
+  test('an input the backend claims without a user message is recorded', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        {
+          'type': 'pending.changed',
+          'items': [],
+          'claimed': ['m1'],
+        },
+      ]);
+    expect((transcript.recorded('m1'), transcript.recorded('m2')), (true, false));
+  });
+
+  test('a full reset leaves nothing of the previous session', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        {
+          'type': 'goal.change',
+          'goal': {'objective': 'ship it', 'phase': 'active'},
+        },
+        {'type': 'context.usage', 'used': 10, 'max': 100},
+        {
+          'type': 'todo.write',
+          'items': [
+            {'content': 'a', 'status': 'pending'},
+          ],
+        },
+      ]);
+    expect(transcript.contextUsed, 10);
+    transcript.reset(const []);
+    expect((transcript.goal, transcript.contextUsed, transcript.contextMax, transcript.cost), (null, null, null, null));
+    expect(transcript.todos, isEmpty);
   });
 
   test('compaction, command output and background tasks are kept aside', () {
