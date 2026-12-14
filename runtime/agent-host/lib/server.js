@@ -5,6 +5,7 @@ import { mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createDiagnosticLog } from './diagnostic-log.js';
 import { AgentHub } from './agents/hub.js';
 import { dshMcpServers } from './agents/dsh-ask.js';
 import { AGENTS_CHANNEL_PATH, createAgentRoutes } from './agents/routes.js';
@@ -37,7 +38,8 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
       const cookie = part.trim();
       return cookie.startsWith(`${COOKIE}=`) && matches(cookie.slice(COOKIE.length + 1));
     });
-  const hub = new AgentHub({ dataRoot, logger, appVersion: VERSION, mcpServers: dshMcpServers });
+  const diagnosticLog = createDiagnosticLog(dataRoot, logger);
+  const hub = new AgentHub({ dataRoot, logger: diagnosticLog, appVersion: VERSION, mcpServers: dshMcpServers });
   const routes = createAgentRoutes({ send, getHub: () => hub });
   let closing;
 
@@ -94,7 +96,7 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
       return closing ??= (async () => {
         routes.dispose();
         const stopped = new Promise((resolve, reject) => server.close(failure => failure ? reject(failure) : resolve()));
-        await Promise.all([hub.dispose(), stopped]);
+        await Promise.all([hub.dispose().finally(() => diagnosticLog.close()), stopped]);
       })();
     },
   };

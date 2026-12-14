@@ -9,6 +9,7 @@ import { test } from 'node:test';
 
 const run = promisify(execFile);
 const hubUrl = new URL('../agent-host/lib/agents/hub.js', import.meta.url).href;
+const diagnosticLogUrl = new URL('../agent-host/lib/diagnostic-log.js', import.meta.url).href;
 const WINDOWS = process.platform === 'win32';
 const fakeManager = `
 const fs = require('node:fs');
@@ -76,6 +77,7 @@ async function fixture(body, options = {}) {
       const fs = await import('node:fs');
       const {join} = await import('node:path');
       const {AgentHub} = await import(${JSON.stringify(hubUrl)});
+      const {createDiagnosticLog} = await import(${JSON.stringify(diagnosticLogUrl)});
       const root = ${JSON.stringify(root)}, bin = ${JSON.stringify(bin)};
       const command = name => join(bin, name + (process.platform === 'win32' ? '.cmd' : ''));
       let releaseOld, enteredOld;
@@ -94,12 +96,18 @@ async function fixture(body, options = {}) {
         async open() {throw new Error('installation must not open a session');},
       });
       const diagnostics = [];
-      const hub = new AgentHub({dataRoot:join(root,'data'),logger:{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)},load:async()=>({
+      const dataRoot = join(root,'data');
+      if (${Boolean(options.logBlocked)}) {
+        fs.mkdirSync(dataRoot,{recursive:true});
+        fs.writeFileSync(join(dataRoot,'logs'),'blocked log directory');
+      }
+      const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
+      const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
         ACP_PRESETS:[{key:'pi',label:'Pi'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
         useClaudeSdkModule(){},
       })});
-      try {${body}} finally {await hub.dispose();}
+      try {${body}} finally {await hub.dispose();await diagnosticLog.close();}
     `;
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], {
       timeout: 20_000,
@@ -154,17 +162,34 @@ test('coalesced installation output reaches the diagnostic logger once without c
     const results=await Promise.all([
       hub.install('codex',event=>first.push(event)),hub.install('codex',event=>second.push(event)),
     ]);
-    console.log(JSON.stringify({results,first,second,diagnostics}));
+    await diagnosticLog.close();
+    const disk=fs.readFileSync(join(dataRoot,'logs','agent-host.log'),'utf8');
+    console.log(JSON.stringify({results,first,second,diagnostics,disk}));
   `, { output });
   assert.ok(result.results.every(value => value.ok));
   const lines = result.diagnostics.filter(line => line.includes('install detail:'));
   assert.equal(lines.length, 1, 'one install job emits each output line once, regardless of observers');
-  for (const line of [...lines, ...result.first.map(event => event.text ?? ''), ...result.second.map(event => event.text ?? '')]) {
+  assert.equal(result.disk.match(/install detail:/g)?.length, 1);
+  for (const line of [...lines, result.disk, ...result.first.map(event => event.text ?? ''), ...result.second.map(event => event.text ?? '')]) {
     for (const secret of ['synthetic-install-token', 'npm_synthetic_key', 'synthetic-url-token', '/private']) {
       assert.equal(line.includes(secret), false);
     }
   }
   assert.match(lines[0], /https:\/\/example\.invalid/);
+});
+
+test('a failed diagnostic file does not fail the installation or retry its command', async () => {
+  const { result, diagnostics, calls } = await fixture(`
+    const result=await hub.install('codex');
+    await diagnosticLog.close();
+    console.log(JSON.stringify({result,diagnostics}));
+  `, { logBlocked: true });
+  assert.equal(result.ok, true);
+  assert.equal(calls.filter(call => call.args[0] === 'install').length, 1);
+  assert.ok(diagnostics.some(line => line.includes('package:codex')));
+  const failures = diagnostics.filter(line => line.includes('diagnostic log disabled'));
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /^agent-host: diagnostic log disabled \([A-Z0-9_]+\)$/);
 });
 
 test('disposing settles every backend install after its child exits', async () => {
