@@ -57,7 +57,10 @@ export async function installAgent(id, module, dataRoot, { signal, onProgress, v
       ok = detected.installed;
       if (!ok) result.tail.push(cleanAgentDiagnostic(detected.hint ?? 'The installed command was not found on this host.'));
     }
-    if (signal?.aborted) result.tail.push('Agent installation was cancelled.');
+    if (signal?.aborted) {
+      ok = false;
+      result.tail.push('Agent installation was cancelled.');
+    }
     onProgress?.({ stage: ok ? 'complete' : 'failed', manager });
     return ok ? { ok: true } : { ok: false, tail: result.tail.slice(-20) };
   } catch (error) {

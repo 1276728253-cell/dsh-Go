@@ -723,7 +723,10 @@ class AgentTranscript {
         arguments: normal.encoded,
         status: pending != null ? ToolStatus.awaitingApproval : ToolStatus.running,
         seq: seq,
-        callSeq: seq,
+        // No callSeq: the row keeps the key it had while its arguments
+        // streamed in (`t<callId>`), so the list sees the same call grow up
+        // instead of one call going and another coming. A call id is one
+        // row here already.
         pendingApproval: pending,
         meta: {...?normal.meta, if (normal.name == 'subagent') 'subagentId': callId},
       ),

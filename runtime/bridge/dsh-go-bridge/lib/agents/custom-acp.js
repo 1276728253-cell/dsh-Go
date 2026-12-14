@@ -27,7 +27,17 @@ export class CustomAcpAgents {
   async #read() {
     if (this.#entries === undefined) {
       try {
-        this.#entries = JSON.parse(await readFile(this.#file, 'utf8'));
+        const entries = JSON.parse(await readFile(this.#file, 'utf8'));
+        if (!Array.isArray(entries)) throw new Error('custom agent settings must be an array');
+        const keys = new Set();
+        for (const spec of entries) {
+          agentSpec(spec);
+          if (!text(spec.key) || !spec.key.startsWith('custom-') || spec.key.length === 7 || keys.has(spec.key)) {
+            throw new Error('invalid custom agent key');
+          }
+          keys.add(spec.key);
+        }
+        this.#entries = entries;
       } catch (error) {
         if (error.code !== 'ENOENT') throw new AgentError('custom-agents-invalid', 'custom agent settings could not be read');
         this.#entries = [];

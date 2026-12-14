@@ -49,6 +49,7 @@ class AgentBackendInfo {
     this.loginInSession = false,
     this.installVersion,
     this.resumable = false,
+    this.apiKey,
   });
 
   factory AgentBackendInfo.fromJson(Object? json) {
@@ -67,6 +68,7 @@ class AgentBackendInfo {
       loginInSession: asBool(map['loginInSession']) ?? false,
       installVersion: asString(asMapOrEmpty(map['install'])['version']),
       resumable: asBool(map['resumable']) ?? false,
+      apiKey: map['apiKey'] == null ? null : AgentApiKey.fromJson(map['apiKey']),
     );
   }
 
@@ -95,7 +97,10 @@ class AgentBackendInfo {
   final String? installVersion;
   final bool resumable;
 
-  bool get signInMissing => auth == 'missing';
+  /// The API key new sessions run on instead of the account sign-in (no tail here).
+  final AgentApiKey? apiKey;
+
+  bool get signInMissing => auth == 'missing' && apiKey == null;
 }
 
 /// A session running on the Host.
@@ -575,6 +580,21 @@ class AgentChannel {
 
   Future<AgentBackendAuthView> cancelBackendLogin(String backend, String loginId) async =>
       AgentBackendAuthView.fromJson(await request('auth', {'backend': backend, 'action': 'cancel', 'loginId': loginId}));
+
+  Future<AgentApiKeys> apiKeys(String backend) async =>
+      AgentApiKeys.fromJson(await request('api-keys', {'backend': backend}));
+
+  /// Saves [key] (one already saved under [name] is replaced) and runs new sessions on it.
+  Future<AgentApiKeys> saveApiKey(String backend, {required String name, required String baseUrl, required String key,
+    String? model}) async => AgentApiKeys.fromJson(await request('api-key-save', {
+      'backend': backend, 'name': name, 'baseUrl': baseUrl, 'key': key, 'model': ?model}));
+
+  /// New sessions run on the key [id]; null goes back to the account sign-in.
+  Future<AgentApiKeys> useApiKey(String backend, String? id) async =>
+      AgentApiKeys.fromJson(await request('api-key-use', {'backend': backend, 'keyId': id}));
+
+  Future<AgentApiKeys> removeApiKey(String backend, String id) async =>
+      AgentApiKeys.fromJson(await request('api-key-remove', {'backend': backend, 'keyId': id}));
 
   Future<List<AgentCustomAgent>> customAgents() async => asListOrEmpty(asMapOrEmpty(await request('custom-agents', {}))['agents'])
       .map(AgentCustomAgent.fromJson).toList(growable: false);
