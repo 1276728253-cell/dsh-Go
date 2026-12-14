@@ -51,6 +51,7 @@ test('a week: two metrics and a temperature line', async () => {
   assert.equal(view.title, '杭州 · Next 7 days')
   const [row, chart] = view.children
   assert.equal(row.children.length, 2)
+  assert.equal(row.children[0].caption, 'Partly cloudy · 10% precipitation')
   assert.equal(chart.kind, 'line')
   assert.deepEqual(chart.categories, ['Today', 'Tomorrow', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'])
   assert.deepEqual(chart.series[0].values, [23.4, 20.1, 19.6, 21, 24.2, 22.8, 23])
@@ -84,8 +85,8 @@ test('model text is one line per day', async () => {
   assert.equal(
     forecastText(forecast),
     'Forecast for 杭州, 浙江 (source: Open-Meteo):\n' +
-      '2026-10-25: Partly cloudy, high 23°C, low 15°C, 10% chance of rain\n' +
-      '2026-10-26: Light rain, high 20°C, low 15°C, 65% chance of rain',
+      '2026-10-25: Partly cloudy, high 23°C, low 15°C, 10% chance of precipitation\n' +
+      '2026-10-26: Light rain, high 20°C, low 15°C, 65% chance of precipitation',
   )
 })
 
