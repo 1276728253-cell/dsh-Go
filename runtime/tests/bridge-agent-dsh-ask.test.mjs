@@ -46,28 +46,34 @@ test('an empty prompt only waits on the named session', async () => {
   assert.deepEqual(waiting.calls, [['wait', 4]]);
 });
 
-for (const timing of ['pending', 'already claimed', 'claimed before removal']) {
-  test(`cancelling an ask with its input ${timing} preserves other work`, async () => {
+for (const timing of ['pending', 'already claimed', 'claimed before removal', 'accepted before prompt abort', 'accepted before prompt response failure']) {
+  test(`an interrupted ask with its input ${timing} preserves other work`, async () => {
     const entered = Promise.withResolvers(), abort = new AbortController();
+    const failure = new Error(timing === 'accepted before prompt response failure' ? 'prompt receipt unavailable' : 'caller cancelled');
     const content = [{ type: 'text', text: 'same text' }];
     const queue = [{ id: 'other-before', rpcId: 'other-request-before', placement: 'queued', content }];
     let promptCalls = 0, activeTurn = 'other-turn';
+    const waitForAbort = signal => {
+      const waiting = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+      entered.resolve();
+      return waiting;
+    };
     const dsh = {
       async state(_request, signal) {
         signal.throwIfAborted();
         return { cursor: 4, active: true, running: true, pendingInput: [], queue: structuredClone(queue) };
       },
-      async prompt(request) {
+      async prompt(request, signal) {
         promptCalls++;
         queue.push({ id: 'own-item', rpcId: request.requestId, placement: 'queued', content: request.content });
         queue.push({ id: 'other-after', rpcId: 'other-request-after', placement: 'queued', content });
+        if (timing === 'accepted before prompt abort') return waitForAbort(signal);
+        if (timing === 'accepted before prompt response failure') { entered.resolve(); throw failure; }
         return { accepted: true };
       },
       async wait(_request, signal) {
         if (timing === 'already claimed') queue.splice(1, 1);
-        const waiting = new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-        entered.resolve();
-        return waiting;
+        return waitForAbort(signal);
       },
       async updateQueue(request) {
         assert.equal(request.sessionId, 's1');
@@ -81,15 +87,29 @@ for (const timing of ['pending', 'already claimed', 'claimed before removal']) {
       cancel() { activeTurn = null; return { accepted: true }; },
     };
     const asking = askDsh(dsh, { prompt: 'same text', sessionId: 's1' }, abort.signal);
-    const rejected = assert.rejects(asking, { message: 'caller cancelled' });
+    const rejected = assert.rejects(asking, error => error === failure);
     await entered.promise;
-    abort.abort(new Error('caller cancelled'));
+    if (timing !== 'accepted before prompt response failure') abort.abort(failure);
     await rejected;
     assert.deepEqual(queue.map(row => row.id), ['other-before', 'other-after']);
     assert.equal(activeTurn, 'other-turn');
     assert.equal(promptCalls, 1);
   });
 }
+
+test('an abort before prompt dispatch does not clean up another input', async () => {
+  const abort = new AbortController(), failure = new Error('cancelled before dispatch');
+  let reads = 0, prompts = 0, removals = 0, cancels = 0;
+  const dsh = {
+    async state() { reads++; abort.abort(failure); return { cursor: 4 }; },
+    async prompt() { prompts++; return { accepted: true }; },
+    async wait(_request, signal) { signal.throwIfAborted(); },
+    async updateQueue() { removals++; return { accepted: true }; },
+    cancel() { cancels++; return { accepted: true }; },
+  };
+  await assert.rejects(askDsh(dsh, { prompt: 'never dispatched', sessionId: 's1' }, abort.signal), error => error === failure);
+  assert.deepEqual({ reads, prompts, removals, cancels }, { reads: 1, prompts: 0, removals: 0, cancels: 0 });
+});
 
 test('the lent MCP server answers ask_dsh through the loopback endpoint, which wants its token', async t => {
   const dsh = controller([{ reason: 'idle', state: { cursor: 6 }, output: { records: [reply('done')] } }]);
