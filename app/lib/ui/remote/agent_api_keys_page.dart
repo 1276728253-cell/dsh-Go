@@ -24,7 +24,7 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'agent_api_key_form_page.dart';
-import 'agent_sign_in_page.dart' show AgentRowSpinner;
+import 'agent_sign_in_page.dart' show AgentRowSpinner, agentApiKeyHint;
 
 class AgentApiKeysPage extends ConsumerStatefulWidget {
   const AgentApiKeysPage({super.key, required this.backendId});
@@ -32,7 +32,7 @@ class AgentApiKeysPage extends ConsumerStatefulWidget {
   static Route<void> route(String backendId) =>
       MaterialPageRoute<void>(builder: (_) => AgentApiKeysPage(backendId: backendId));
 
-  /// `claude` or `codex`.
+  /// `claude`, `codex` or `acp:agy`.
   final String backendId;
 
   @override
@@ -182,11 +182,7 @@ class _AgentApiKeysPageState extends ConsumerState<AgentApiKeysPage> {
               icon: AppIcons.add,
               iconColor: idle ? Theme.of(context).colorScheme.primary : null,
               title: l10n.agentApiKeysAdd,
-              subtitle: keys.keys.isNotEmpty
-                  ? null
-                  : _id == 'claude'
-                  ? l10n.agentApiKeyClaudeHint
-                  : l10n.agentApiKeyCodexHint,
+              subtitle: keys.keys.isNotEmpty ? null : agentApiKeyHint(l10n, _id),
               chevron: false,
               onTap: idle ? () => unawaited(_edit(keys)) : null,
             ),

@@ -1,6 +1,7 @@
-// 添加 / 编辑 API Key for Claude Code or Codex, laid out as 添加渠道 is: the
+// 添加 / 编辑 API Key for Claude, Codex or agy, laid out as 添加渠道 is: the
 // service (official, a compatible vendor, or a custom endpoint) and model,
-// then the address and the key; one pinned 「保存」. The Host keeps the key;
+// then the address and the key; one pinned 「保存」. agy takes a Gemini key
+// alone: no address, no model. The Host keeps the key;
 // nothing here stores it, and after saving only its last characters come back.
 
 import 'dart:async';
@@ -25,7 +26,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 
 /// Where a key can point. Base URLs and models are the ones each vendor's own
-/// Claude Code / Codex guide sets; [name] is how the Host lists the key.
+/// Claude / Codex guide sets; [name] is how the Host lists the key.
 typedef _Preset = ({String name, String baseUrl, String model});
 
 const _claudeOfficial = (name: 'Anthropic', baseUrl: 'https://api.anthropic.com', model: '');
@@ -36,12 +37,14 @@ const _claudeVendors = <_Preset>[
 ];
 // Codex only speaks the Responses API, which few relays serve.
 const _codexOfficial = (name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: '');
+// Reaches agy as GEMINI_API_KEY; the Host keeps no address for it.
+const _gemini = (name: 'Gemini', baseUrl: '', model: '');
 
 /// Pops with the Host's keys once saved; the saved key is the one new chats use.
 class AgentApiKeyFormPage extends ConsumerStatefulWidget {
   const AgentApiKeyFormPage({super.key, required this.backend, required this.saved, this.existing});
 
-  /// `claude` or `codex`.
+  /// `claude`, `codex` or `acp:agy`.
   final String backend;
 
   /// What the Host already has: a key saved under the same name is replaced.
@@ -55,7 +58,13 @@ class AgentApiKeyFormPage extends ConsumerStatefulWidget {
 }
 
 class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with FieldPaste<AgentApiKeyFormPage> {
-  late final _official = widget.backend == 'claude' ? _claudeOfficial : _codexOfficial;
+  /// agy: a Gemini key, with no address or model to fill.
+  late final _keyOnly = widget.backend == 'acp:agy';
+  late final _official = switch (widget.backend) {
+    'claude' => _claudeOfficial,
+    'acp:agy' => _gemini,
+    _ => _codexOfficial,
+  };
   late final _vendors = widget.backend == 'claude' ? _claudeVendors : const <_Preset>[];
 
   /// Null: 自定义.
@@ -81,7 +90,7 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
     if (existing == null) {
       _fill(_official);
     } else {
-      _fill([_official, ..._vendors].where((p) => p.baseUrl == existing.baseUrl).firstOrNull);
+      _fill(_keyOnly ? _official : [_official, ..._vendors].where((p) => p.baseUrl == existing.baseUrl).firstOrNull);
       _url.text = existing.baseUrl ?? '';
       _model.text = existing.model ?? '';
     }
@@ -134,21 +143,21 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
     final model = _model.text.trim();
     setState(() {
       _keyError = key.isEmpty ? l10n.agentApiKeyMissing : null;
-      _urlError = url.isEmpty ? l10n.agentApiKeyUrlInvalid : null;
+      _urlError = url.isEmpty && !_keyOnly ? l10n.agentApiKeyUrlInvalid : null;
       _error = null;
     });
     final connection = ref.read(activeConnectionProvider).value;
-    if (key.isEmpty || url.isEmpty || connection == null) return;
+    if (key.isEmpty || _urlError != null || connection == null) return;
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _saving = true);
     final channel = connection.client.openAgentChannel();
     try {
       final saved = await channel.saveApiKey(
         widget.backend,
-        name: _name,
-        baseUrl: url,
+        name: _keyOnly ? _gemini.name : _name,
+        baseUrl: _keyOnly ? null : url,
         key: key,
-        model: model.isEmpty ? null : model,
+        model: model.isEmpty || _keyOnly ? null : model,
       );
       Feel.finished();
       if (mounted) Navigator.of(context).pop(saved);
@@ -198,7 +207,7 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
                         runSpacing: 8,
                         children: [
                           CapsuleChoiceChip(
-                            label: l10n.agentApiKeyOfficial,
+                            label: _keyOnly ? _gemini.name : l10n.agentApiKeyOfficial,
                             selected: _preset == _official,
                             onSelected: () => _pick(_official),
                           ),
@@ -208,27 +217,29 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
                               selected: _preset == vendor,
                               onSelected: () => _pick(vendor),
                             ),
-                          CapsuleChoiceChip(
-                            label: l10n.agentApiKeyCustom,
-                            selected: custom,
-                            onSelected: () => _pick(null),
-                          ),
+                          if (!_keyOnly)
+                            CapsuleChoiceChip(
+                              label: l10n.agentApiKeyCustom,
+                              selected: custom,
+                              onSelected: () => _pick(null),
+                            ),
                         ],
                       ),
                     ),
-                    FormFieldBlock(
-                      label: l10n.agentApiKeyModel,
-                      helper: l10n.agentApiKeyModelHint,
-                      child: TextField(
-                        controller: _model,
-                        enabled: !_saving,
-                        style: mono,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        textInputAction: TextInputAction.next,
-                        decoration: const InputDecoration(hintText: '—'),
+                    if (!_keyOnly)
+                      FormFieldBlock(
+                        label: l10n.agentApiKeyModel,
+                        helper: l10n.agentApiKeyModelHint,
+                        child: TextField(
+                          controller: _model,
+                          enabled: !_saving,
+                          style: mono,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          textInputAction: TextInputAction.next,
+                          decoration: const InputDecoration(hintText: '—'),
+                        ),
                       ),
-                    ),
                   ],
                 ),
               ],
@@ -238,38 +249,41 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
               children: [
                 FormFieldGroup(
                   children: [
-                    FormFieldBlock(
-                      label: 'Base URL',
-                      error: _urlError,
-                      helper: custom
-                          ? (widget.backend == 'codex'
-                                ? l10n.agentApiKeyCustomCodexHint
-                                : l10n.agentApiKeyCustomClaudeHint)
-                          : null,
-                      child: TextField(
-                        controller: _url,
-                        readOnly: !custom,
-                        enabled: !_saving,
-                        style: custom ? mono : mono.copyWith(color: scheme.onSurfaceVariant),
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.next,
-                        onChanged: (_) => setState(() => _urlError = null),
-                        decoration: InputDecoration(
-                          hintText: widget.backend == 'codex'
-                              ? 'https://api.example.com/v1'
-                              : 'https://api.example.com',
-                          error: _urlError == null ? null : const SizedBox.shrink(),
+                    if (!_keyOnly)
+                      FormFieldBlock(
+                        label: 'Base URL',
+                        error: _urlError,
+                        helper: custom
+                            ? (widget.backend == 'codex'
+                                  ? l10n.agentApiKeyCustomCodexHint
+                                  : l10n.agentApiKeyCustomClaudeHint)
+                            : null,
+                        child: TextField(
+                          controller: _url,
+                          readOnly: !custom,
+                          enabled: !_saving,
+                          style: custom ? mono : mono.copyWith(color: scheme.onSurfaceVariant),
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.next,
+                          onChanged: (_) => setState(() => _urlError = null),
+                          decoration: InputDecoration(
+                            hintText: widget.backend == 'codex'
+                                ? 'https://api.example.com/v1'
+                                : 'https://api.example.com',
+                            error: _urlError == null ? null : const SizedBox.shrink(),
+                          ),
                         ),
                       ),
-                    ),
                     FormFieldBlock(
                       label: 'API Key',
                       error: _keyError,
-                      helper: replaces == null
-                          ? l10n.agentApiKeyStaysOnHost
-                          : l10n.agentApiKeyReplaces('…${replaces.keyTail}'),
+                      helper: replaces != null
+                          ? l10n.agentApiKeyReplaces('…${replaces.keyTail}')
+                          : _keyOnly
+                          ? l10n.agentApiKeyGeminiHelper
+                          : l10n.agentApiKeyStaysOnHost,
                       trailing: FormSmallButton(
                         label: l10n.commonPaste,
                         onPressed: _saving ? null : () => unawaited(_paste()),
@@ -290,7 +304,7 @@ class _AgentApiKeyFormPageState extends ConsumerState<AgentApiKeyFormPage> with 
                           if (!_saving) unawaited(_save());
                         },
                         decoration: InputDecoration(
-                          hintText: 'sk-…',
+                          hintText: _keyOnly ? 'AIza…' : 'sk-…',
                           error: _keyError == null ? null : const SizedBox.shrink(),
                           suffixIcon: IconButton(
                             tooltip: _obscure ? l10n.engineFieldShow : l10n.commonHide,

@@ -1760,6 +1760,15 @@ class L10nZh extends L10n {
   String get agentApiKeyCodexHint => 'OpenAI 官方，或兼容 Responses 接口的服务';
 
   @override
+  String get agentApiKeyUseGemini => '用 Gemini API Key';
+
+  @override
+  String get agentApiKeyGeminiHint => '在 Google AI Studio 创建的 Key';
+
+  @override
+  String get agentApiKeyGeminiHelper => '在 Google AI Studio 创建；只保存在主机上，保存后不会再显示';
+
+  @override
   String get agentApiKeyNewChatsOnly => '换了以后，新开的对话才会用；已经开着的对话不变。';
 
   @override
@@ -2047,9 +2056,6 @@ class L10nZh extends L10n {
   String get agentSlashLoginLabel => '登录';
 
   @override
-  String get agentSlashModeLabel => '模式';
-
-  @override
   String get agentSlashModeHint => '切换这个 Agent 的工作模式';
 
   @override
@@ -2065,16 +2071,7 @@ class L10nZh extends L10n {
   String get agentSlashContextHint => '看看上下文用了多少';
 
   @override
-  String get agentSlashStatusLabel => '会话';
-
-  @override
-  String get agentSlashStatusHint => '模型、账号和用量';
-
-  @override
   String get agentHandoffTitle => '换个 Agent 接着做';
-
-  @override
-  String get agentHandoffHint => '把这次的进展带过去，你看过再发';
 
   @override
   String get agentHandoffIntro => '选一个接手的 Agent。会先给你看要带过去的内容，你确认后才发出去。';
@@ -2257,9 +2254,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get agentControlInitHint => '读一遍项目，写下构建方式和约定';
-
-  @override
   String get agentControlTasks => '后台任务';
 
   @override
@@ -2377,6 +2371,100 @@ class L10nZh extends L10n {
 
   @override
   String get agentCustomEntryHint => '加一个支持 ACP 的命令行 agent';
+
+  @override
+  String get agentInventoryGroup => '扩展与指令';
+
+  @override
+  String get agentInventoryMcp => 'MCP 服务器';
+
+  @override
+  String get agentInventorySkills => '技能与子代理';
+
+  @override
+  String get agentInventoryInstructions => '指令文件';
+
+  @override
+  String get agentInventoryAll => 'MCP 服务器、技能和指令文件';
+
+  @override
+  String get agentInventoryLater => '开一次对话后可看';
+
+  @override
+  String get agentInventoryUpdateHost => '需要更新主机';
+
+  @override
+  String get agentInventoryUpdateHostHint => '更新主机上的 DSH Go 后就能看到';
+
+  @override
+  String get agentInventoryFailed => '没读到';
+
+  @override
+  String agentInventoryCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个');
+    return '$_temp0';
+  }
+
+  @override
+  String get agentInventoryNone => '没有';
+
+  @override
+  String get agentInventoryNoMcp => '没有连上 MCP 服务器';
+
+  @override
+  String get agentInventoryNoSkills => '没有技能和子代理';
+
+  @override
+  String get agentInventoryNoInstructions => '没有指令文件';
+
+  @override
+  String agentInventoryNote(String name) {
+    return '这次对话里 $name 加载的内容。';
+  }
+
+  @override
+  String get agentMcpConnected => '已连接';
+
+  @override
+  String get agentMcpFailed => '连接失败';
+
+  @override
+  String get agentMcpPending => '连接中';
+
+  @override
+  String get agentMcpNeedsAuth => '需要登录';
+
+  @override
+  String get agentMcpDisabled => '已停用';
+
+  @override
+  String agentMcpTools(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count 个工具');
+    return '$_temp0';
+  }
+
+  @override
+  String get agentScopeProject => '项目';
+
+  @override
+  String get agentScopeUser => '用户';
+
+  @override
+  String get agentScopeLocal => '本地';
+
+  @override
+  String get agentInstructionNew => '还没有，保存后创建';
+
+  @override
+  String get agentInstructionPlaceholder => '写给 Agent 的说明，比如构建方式和约定';
+
+  @override
+  String get agentInstructionLoadFailed => '没读到这个文件';
+
+  @override
+  String agentInstructionSaveFailed(String error) {
+    return '没保存上：$error';
+  }
 
   @override
   String get agentSettingsTitle => 'Agent 设置';
@@ -2524,10 +2612,160 @@ class L10nZh extends L10n {
   String get agentApiKeysUnsupported => '这台主机还不支持 API Key，更新主机上的 DSH Go 后再试';
 
   @override
-  String get agentWelcomeSubtitle => '在主机上运行，离开这里也会接着做完';
+  String get agentSlashGroupApp => 'App';
+
+  @override
+  String get agentSlashModelHint => '换模型和思考深度';
+
+  @override
+  String get agentSlashDetailsLabel => '详情';
+
+  @override
+  String get agentSlashDetailsHint => '进度、子代理和改动';
+
+  @override
+  String get agentSlashHistoryHint => '接着做之前的会话';
+
+  @override
+  String get agentCmdCost => '花费';
+
+  @override
+  String get agentCmdCostHint => '看看这次会话花了多少';
+
+  @override
+  String get agentCmdUsage => '用量';
+
+  @override
+  String get agentCmdUsageHint => '看看额度用了多少';
+
+  @override
+  String get agentCmdReview => '审查';
+
+  @override
+  String get agentCmdReviewHint => '审查改动，找出问题';
+
+  @override
+  String get agentCmdSecurityReview => '安全审查';
+
+  @override
+  String get agentCmdSecurityReviewHint => '检查改动里的安全问题';
+
+  @override
+  String get agentCmdPrComments => 'PR 评论';
+
+  @override
+  String get agentCmdPrCommentsHint => '读一下 PR 上的评论';
+
+  @override
+  String get agentCmdMcp => 'MCP';
+
+  @override
+  String get agentCmdMcpHint => '看看连上的 MCP 服务器';
+
+  @override
+  String get agentCmdAgents => '子代理';
+
+  @override
+  String get agentCmdAgentsHint => '看看派出去的子代理';
+
+  @override
+  String get agentCmdMemory => '记忆';
+
+  @override
+  String get agentCmdMemoryHint => '编辑写给它的长期说明';
+
+  @override
+  String get agentCmdTodos => '待办';
+
+  @override
+  String get agentCmdTodosHint => '看看现在的待办';
+
+  @override
+  String get agentCmdExport => '导出';
+
+  @override
+  String get agentCmdExportHint => '把这次对话导出成文本';
+
+  @override
+  String get agentCmdHooks => '钩子';
+
+  @override
+  String get agentCmdHooksHint => '工具调用前后自动跑的命令';
+
+  @override
+  String get agentCmdPlugin => '插件';
+
+  @override
+  String get agentCmdPluginHint => '安装和管理插件';
+
+  @override
+  String get agentCmdAddDir => '添加目录';
+
+  @override
+  String get agentCmdAddDirHint => '再给它一个能访问的目录';
+
+  @override
+  String get agentCmdDiff => '改动';
+
+  @override
+  String get agentCmdDiffHint => '看看工作区里还没提交的改动';
+
+  @override
+  String get agentCmdPlan => '计划';
+
+  @override
+  String get agentCmdPlanHint => '先出方案，再动手';
+
+  @override
+  String get agentCmdMention => '提及文件';
+
+  @override
+  String get agentCmdMentionHint => '把一个文件加进对话';
+
+  @override
+  String get agentCmdUndo => '撤销';
+
+  @override
+  String get agentCmdUndoHint => '撤回上一轮的改动';
+
+  @override
+  String get agentCmdGoal => '目标';
+
+  @override
+  String get agentCmdGoalHint => '定个目标，一直做到完成';
+
+  @override
+  String get agentCmdSchedule => '定时';
+
+  @override
+  String get agentCmdScheduleHint => '安排一个定时任务';
+
+  @override
+  String get agentCmdBrowser => '浏览器';
+
+  @override
+  String get agentCmdBrowserHint => '用浏览器打开和查看网页';
 
   @override
   String get agentWelcomeStarting => '正在启动…';
+
+  @override
+  String get agentIntroClaude => '由 Claude 驱动的编程 Agent';
+
+  @override
+  String get agentIntroCodex => 'OpenAI 的编程 Agent';
+
+  @override
+  String get agentIntroAgy => 'Google 的编程 Agent';
+
+  @override
+  String get agentIntroPi => '轻量的开源编程 Agent';
+
+  @override
+  String get agentTipDetails => '点顶部的标题，看进度、子代理和改动';
+
+  @override
+  String get agentTipHistory => '之前的会话在侧栏里，点一下就能接着做';
 
   @override
   String get agentSuggestExplain => '讲讲这个项目';

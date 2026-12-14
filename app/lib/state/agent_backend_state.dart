@@ -82,6 +82,16 @@ final activeAgentBackendProvider = Provider<String?>((ref) {
   return connection?.client.canReachAgentBackends == true ? choice : null;
 });
 
+/// The folder a new agent session starts in: the drawer's workspace, else the
+/// Host's default (null: the Host's home).
+final agentNewChatCwdProvider = Provider<String?>((ref) {
+  final workspace = ref.watch(selectedWorkspaceProvider);
+  if (workspace != null) return workspace.path;
+  final connection = ref.watch(activeConnectionProvider).value;
+  if (connection?.isLocal == true) return localWorkspaceDir;
+  return connection?.workingDirectory;
+});
+
 /// What [AgentChatScreen] draws: a snapshot of the session's transcript.
 @immutable
 class AgentChatView {
@@ -318,15 +328,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     error: identical(error, _same) ? null : error as String?,
   );
 
-  /// The folder a new session starts in: the drawer's workspace, else the
-  /// Host's default (null: the Host's home).
-  String? _cwd() {
-    final workspace = ref.read(selectedWorkspaceProvider);
-    if (workspace != null) return workspace.path;
-    final connection = ref.read(activeConnectionProvider).value;
-    if (connection?.isLocal == true) return localWorkspaceDir;
-    return connection?.workingDirectory;
-  }
+  String? _cwd() => ref.read(agentNewChatCwdProvider);
 
   /// Sends [text]. While a turn runs it waits for that turn ([steer]: told
   /// at its next step instead).
@@ -510,6 +512,20 @@ class AgentChatController extends Notifier<AgentChatView> {
       return null;
     }
   }
+
+  /// What the open session has loaded; null without one. Throws what the
+  /// Host answers (an older one: `agent-backends/unknown-op`).
+  Future<AgentInventory?> inventory() async {
+    final key = state.session?.key;
+    if (key == null || _channel == null) return null;
+    return _channel!.inventory(key);
+  }
+
+  /// One of [inventory]'s instruction files, as the Host reads it.
+  Future<String> instructionFile(String path) => _channel!.instructionFile(state.session!.key, path);
+
+  Future<void> saveInstructionFile(String path, String text) =>
+      _channel!.saveInstructionFile(state.session!.key, path, text);
 
   Future<List<int>?> image(String id) async {
     final key = state.session?.key;

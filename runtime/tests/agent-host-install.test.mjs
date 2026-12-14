@@ -1,9 +1,11 @@
-// Real hub and child processes with fake npm/curl/bash; no downloads or agents.
+// Real hub and child processes with fake npm and a local agy release server; no downloads or agents.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
 
@@ -12,6 +14,9 @@ const hubUrl = new URL('../agent-host/lib/agents/hub.js', import.meta.url).href;
 const bridgeHubUrl = new URL('../bridge/dsh-go-bridge/lib/agents/hub.js', import.meta.url).href;
 const diagnosticLogUrl = new URL('../agent-host/lib/diagnostic-log.js', import.meta.url).href;
 const WINDOWS = process.platform === 'win32';
+// The system tar the installer runs; GNU tar also needs gzip on the fixture PATH.
+const systemTools = WINDOWS ? [join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe')]
+  : ['tar', 'gzip'].map(name => process.env.PATH.split(delimiter).map(dir => join(dir, name)).find(existsSync));
 const fakeManager = `
 const fs = require('node:fs');
 const path = require('node:path');
@@ -61,17 +66,9 @@ async function fixture(body, options = {}) {
     const node = join(nodeBin, WINDOWS ? 'node.exe' : 'node');
     symlinkSync(process.execPath, node);
     writeFileSync(join(cli, 'npm-cli.js'), fakeManager);
-    if (!WINDOWS) {
-      for (const name of ['curl', 'bash']) {
-        const source = `#!${process.execPath}\nconst fs=require('node:fs');const path=require('node:path');const args=process.argv.slice(2);const root=process.env.FIXTURE_ROOT;
-          fs.appendFileSync(path.join(root,'calls'),JSON.stringify({name:${JSON.stringify(name)},args})+'\\n');
-          if (${JSON.stringify(name)}==='curl') {
-            if(process.env.FAIL_DOWNLOAD) process.exit(22);
-            fs.writeFileSync(args[args.indexOf('-o')+1],'#!/bin/bash\\n');
-          } else if(process.env.SKIP_COMMAND!=='agy') {fs.writeFileSync(path.join(root,'bin','agy'),'',{mode:0o755});}
-        `;
-        writeFileSync(join(bin, name), source, { mode: 0o755 });
-      }
+    if (options.agy) {
+      for (const tool of systemTools) symlinkSync(tool, join(bin, tool.split(/[\\/]/).at(-1)));
+      mkdirSync(join(root, 'tmp'));
     }
     const script = `
       process.execPath = ${JSON.stringify(node)};
@@ -79,7 +76,9 @@ async function fixture(body, options = {}) {
       const {join} = await import('node:path');
       const {AgentHub} = await import(${JSON.stringify(options.bridge ? bridgeHubUrl : hubUrl)});
       const {createDiagnosticLog} = await import(${JSON.stringify(diagnosticLogUrl)});
-      const root = ${JSON.stringify(root)}, bin = ${JSON.stringify(bin)};
+      const root = ${JSON.stringify(root)}, bin = ${JSON.stringify(bin)}, agyDir = join(root,'install');
+      ${options.agy ? `const {agyRelease} = await import(${JSON.stringify(new URL('agent-install.js', options.bridge ? bridgeHubUrl : hubUrl).href)});
+        Object.assign(agyRelease,{manifests:${JSON.stringify(`${options.agy}/manifests`)},platform:'test',dir:agyDir});` : ''}
       const command = name => join(bin, name + (process.platform === 'win32' ? '.cmd' : ''));
       let releaseOld, enteredOld;
       const oldEntered = new Promise(resolve => { enteredOld = resolve; });
@@ -92,7 +91,7 @@ async function fixture(body, options = {}) {
             return new Promise(resolve => { releaseOld = resolve; enteredOld(); });
           }
           const name = id.startsWith('acp:') ? id === 'acp:pi' ? 'pi-acp' : 'agy' : id;
-          return {installed:fs.existsSync(command(name)), ...(id === 'codex' ? {version:'0.177.4'} : {})};
+          return {installed:fs.existsSync(name === 'agy' ? join(agyDir,'agy') : command(name)), ...(id === 'codex' ? {version:'0.177.4'} : {})};
         },
         async open() {throw new Error('installation must not open a session');},
       });
@@ -112,8 +111,9 @@ async function fixture(body, options = {}) {
         ...Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toUpperCase() !== 'PATH')),
         PATH: bin, FIXTURE_ROOT: root,
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
-        STUBBORN: options.stubborn ? '1' : '', FAIL_DOWNLOAD: options.failDownload ? '1' : '', OLD_DETECT: options.oldDetect ? '1' : '',
+        STUBBORN: options.stubborn ? '1' : '', OLD_DETECT: options.oldDetect ? '1' : '',
         EXTRA_OUTPUT: options.output ?? '',
+        ...(options.agy ? Object.fromEntries(['TMPDIR', 'TMP', 'TEMP'].map(name => [name, join(root, 'tmp')])) : {}),
       },
     });
     const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -212,48 +212,102 @@ for (const bridge of [false, true]) {
 }
 
 for (const bridge of [false, true]) {
-  test(`${bridge ? 'bridge' : 'host'} agy download failure never runs its script or switches download sources`, { skip: process.platform !== 'linux' }, async () => {
-    const { result, stages, directoryExists, calls } = await fixture(`
+  test(`${bridge ? 'bridge' : 'host'}: a successful install still fails when detection cannot find the command`, async () => {
+    const { result, stages } = await fixture(`
       const stages=[];
-      const result=await hub.install('acp:agy',event=>stages.push(event.stage));
-      const calls=fs.readFileSync(join(root,'calls'),'utf8').trim().split('\\n').map(JSON.parse);
-      const args=calls.find(call=>call.name==='curl').args;
-      console.log(JSON.stringify({result,stages,directoryExists:fs.existsSync(join(args[args.indexOf('-o')+1],'..'))}));
-    `, { failDownload: true, bridge });
-    assert.equal(result.ok, false);
-    assert.equal(stages.at(-1), 'failed');
-    assert.equal(directoryExists, false);
-    assert.deepEqual(calls.map(call => call.name), ['curl']);
-  });
-
-  test(`${bridge ? 'bridge' : 'host'} agy runs the official downloaded file with the fixed install directory and removes it`, { skip: process.platform !== 'linux' }, async () => {
-    const { result, stages, directoryExists, calls } = await fixture(`
-      const stages=[];
-      const result=await hub.install('acp:agy',event=>stages.push(event.stage));
-      const calls=fs.readFileSync(join(root,'calls'),'utf8').trim().split('\\n').map(JSON.parse);
-      const args=calls.find(call=>call.name==='curl').args;
-      console.log(JSON.stringify({result,stages,directoryExists:fs.existsSync(join(args[args.indexOf('-o')+1],'..'))}));
-    `, { bridge });
-    assert.equal(result.ok, true);
-    assert.equal(stages.at(-1), 'complete');
-    assert.equal(directoryExists, false);
-    assert.deepEqual(calls.map(call => call.name), ['curl', 'bash']);
-    const curl = calls.find(call => call.name === 'curl');
-    const bash = calls.find(call => call.name === 'bash');
-    assert.ok(curl.args.includes('https://antigravity.google/cli/install.sh'));
-    assert.equal(bash.args[0], curl.args[curl.args.indexOf('-o') + 1]);
-    assert.deepEqual(bash.args.slice(-2), ['-d', '/usr/local/bin']);
-  });
-
-  test(`${bridge ? 'bridge' : 'host'} agy script success still fails when detection cannot find the command`, { skip: process.platform !== 'linux' }, async () => {
-    const { result, stages, calls } = await fixture(`
-      const stages=[];
-      const result=await hub.install('acp:agy',event=>stages.push(event.stage));
+      const result=await hub.install('codex',event=>stages.push(event.stage));
       console.log(JSON.stringify({result,stages}));
-    `, { skipCommand: 'agy', bridge });
+    `, { skipCommand: 'codex', bridge });
     assert.equal(result.ok, false);
     assert.equal(stages.at(-1), 'failed');
     assert.match(result.tail.join('\n'), /not found/i);
-    assert.deepEqual(calls.map(call => call.name), ['curl', 'bash']);
+  });
+}
+
+const AGY_BODY = '#!/bin/sh\necho agy\n';
+let agyArchive;
+/** A .tar.gz holding `antigravity`, as the release archives do. */
+function agyFixtureArchive() {
+  if (agyArchive) return agyArchive;
+  const dir = mkdtempSync(join(tmpdir(), 'agy-archive-'));
+  try {
+    writeFileSync(join(dir, 'antigravity'), AGY_BODY);
+    execFileSync(systemTools[0], ['-czf', 'agy.tar.gz', 'antigravity'], { cwd: dir });
+    return agyArchive = readFileSync(join(dir, 'agy.tar.gz'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+/** Serves the test platform's manifest; `archive` answers the download. */
+async function agyServer(t, { sha512, archive = (response, bytes) => response.end(bytes) } = {}) {
+  const bytes = agyFixtureArchive();
+  const server = createServer((request, response) => {
+    if (request.url === '/manifests/test.json') {
+      response.end(JSON.stringify({ version: '9.9.9', url: `${base}/cli_test.tar.gz`, sha512: sha512 ?? createHash('sha512').update(bytes).digest('hex') }));
+    } else if (request.url === '/cli_test.tar.gz') archive(response, bytes);
+    else response.writeHead(404).end();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  return base;
+}
+
+const installAgy = `
+  const stages=[], lines=[];
+  const result=await hub.install('acp:agy',event=>{stages.push(event.stage);if(event.text)lines.push(event.text);});
+  const installed=fs.existsSync(agyDir)?fs.readdirSync(agyDir):[];
+  const file=installed.includes('agy')?{body:fs.readFileSync(join(agyDir,'agy'),'utf8'),mode:fs.statSync(join(agyDir,'agy')).mode&0o777}:undefined;
+  const row=(await hub.list()).find(row=>row.id==='acp:agy');
+  console.log(JSON.stringify({result,stages,lines,installed,file,row,temp:fs.readdirSync(join(root,'tmp'))}));
+`;
+
+for (const bridge of [false, true]) {
+  const name = bridge ? 'bridge' : 'host';
+
+  test(`${name} agy installs the checked release binary and detection finds it`, async t => {
+    const r = await fixture(installAgy, { bridge, agy: await agyServer(t) });
+    assert.deepEqual(r.result, { ok: true });
+    assert.equal(r.stages.at(-1), 'complete');
+    assert.match(r.lines[0], /^Downloading agy 9\.9\.9 /);
+    assert.deepEqual(r.installed, ['agy']);
+    assert.equal(r.file.body, AGY_BODY);
+    if (!WINDOWS) assert.equal(r.file.mode, 0o755);
+    assert.deepEqual(r.temp, []);
+    assert.equal(r.row.installed, true);
+  });
+
+  test(`${name} agy installs nothing when the download does not match the manifest checksum`, async t => {
+    const r = await fixture(installAgy, { bridge, agy: await agyServer(t, { sha512: '0'.repeat(128) }) });
+    assert.equal(r.result.ok, false);
+    assert.equal(r.stages.at(-1), 'failed');
+    assert.match(r.result.tail.join('\n'), /checksum/);
+    assert.deepEqual([r.installed, r.temp], [[], []]);
+  });
+
+  test(`${name} agy download HTTP error fails with its status`, async t => {
+    const r = await fixture(installAgy, { bridge, agy: await agyServer(t, { archive: response => response.writeHead(503).end() }) });
+    assert.equal(r.result.ok, false);
+    assert.equal(r.stages.at(-1), 'failed');
+    assert.match(r.result.tail.at(-1), /^Download failed: HTTP 503 from 127\.0\.0\.1:\d+$/);
+    assert.deepEqual([r.installed, r.temp], [[], []]);
+  });
+
+  test(`${name} agy cancelled mid-download installs nothing and removes the download`, async t => {
+    const agy = await agyServer(t, { archive: (response, bytes) => {
+      response.writeHead(200, { 'content-length': bytes.length }).write(bytes.subarray(0, 16));
+    } });
+    const r = await fixture(`
+      let downloading; const started=new Promise(resolve=>{downloading=resolve;});
+      const stages=[];
+      const installing=hub.install('acp:agy',event=>{stages.push(event.stage);if(event.text?.startsWith('Downloading'))downloading();});
+      await started;
+      await hub.dispose();
+      const result=await installing;
+      console.log(JSON.stringify({result,stages,installed:fs.existsSync(agyDir),temp:fs.readdirSync(join(root,'tmp'))}));
+    `, { bridge, agy });
+    assert.equal(r.result.ok, false);
+    assert.equal(r.stages.at(-1), 'failed');
+    assert.match(r.result.tail.join('\n'), /cancelled/);
+    assert.deepEqual([r.installed, r.temp], [false, []]);
   });
 }

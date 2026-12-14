@@ -31,6 +31,7 @@ class SlashCommand {
     this.hint,
     this.kind = SlashCommandKind.host,
     this.acceptsAttachments = false,
+    this.group,
   });
 
   /// Registered name without the slash (`compact`); what gets executed.
@@ -44,6 +45,9 @@ class SlashCommand {
   final String? hint;
   final SlashCommandKind kind;
   final bool acceptsAttachments;
+
+  /// The heading the bare "/" list shows it under; null for one plain list.
+  final String? group;
 
   /// Commands without an input descriptor run as soon as they are picked.
   bool get takesInput => hint != null;

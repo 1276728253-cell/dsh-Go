@@ -117,13 +117,13 @@ stdin 的 ACK 允许早于整帧发完；发送方逐帧等待 ACK，使 SSH 上
 | Claude | agents 数据目录内的 Claude Agent SDK，沿用 npm/pnpm 选择 | vendor 公布的 SDK 版本 |
 | Codex | `npm install --global @openai/codex`，包含 optional 平台包 | 0.177.4 |
 | Pi | 同一次 npm global 安装 Pi 和 pi-acp | `@earendil-works/pi-coding-agent` 1.10.0、`pi-acp` 0.0.36 |
-| agy | Linux 上用官方安装脚本，装到 `/usr/local/bin` | `latest`（由脚本决定） |
+| agy | Linux x64/arm64 上照官方 `install.sh` 装发布版，放到 `/usr/local/bin/agy` | `latest`（由发布清单决定） |
 
 全局 npm 沿用宿主 prefix、registry、HOME、PATH 和代理环境，不改写用户环境或认证配置。手机 rootfs 的 prefix 是 `/usr/local`，该目录已在启动 PATH；新增包与命令会跨 APK 引擎升级保留，完整重置 rootfs 仍会丢失。只有公共默认 registry 的明确下载失败允许一次 npmmirror 下载尝试；各包作用域的私有 registry、鉴权或 lifecycle 错误不切源。Codex 不省略 optional 依赖。
 
 安装命令成功后再探测一次该后端，探测到才算装好；安装结束会清掉该后端的检测缓存。
 
-agy 从 `https://antigravity.google/cli/install.sh` 下载到临时文件，下载成功后才执行 `bash <file> -d /usr/local/bin`；下载失败不执行、不换来源，结束后删掉临时文件。只在 Linux 上提供；版本由官方脚本决定。
+agy 不用 curl 和 bash（手机 rootfs 没有 curl），由桥用 Node 照官方 `install.sh` 的 Linux 分支做：按 `linux_{amd64|arm64}`（有 musl 加载器时加 `_musl`）取发布清单 `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json`，读 `version`、`url`、`sha512`；把包流式下到临时目录，SHA-512 与清单不符就失败、什么都不装；`.tar.gz` 用系统 `tar` 只取出 `antigravity`，在 `/usr/local/bin` 里写临时文件、设 755 后改名为 `agy`。下载失败不换来源，临时目录无论成败都删掉，取消会中止下载。官方脚本最后的 `agy install`（往 shell 配置加 PATH、清理旧别名）不跑，`/usr/local/bin` 已在 PATH。下载用进程的 `fetch`：桥在 DSH 进程里，跟随 DSH 启动时按环境（含 `$DSH_HOME/.env`）装好的代理；独立 agent-host 要设 `NODE_USE_ENV_PROXY=1` 才认 `HTTP(S)_PROXY`。
 
 安装成功不等于已登录、沙箱可用或模型请求成功。安装器不自动 open、login、submit，不改 backend/host，不修改用户模型或权限选择。PRoot/tawcroot 中原生二进制、Pi 后续工具下载和真实登录仍需单独验证。
 
@@ -137,18 +137,20 @@ agy 从 `https://antigravity.google/cli/install.sh` 下载到临时文件，下�
 
 ## 外部 Agent API Key
 
-Claude Code 和 Codex 可以不登录账号，改用 API Key（官方，或兼容的第三方地址）。owner 在 Agent channel 发：
+Claude Code 和 Codex 可以不登录账号，改用 API Key（官方，或兼容的第三方地址）；`acp:agy` 支持向子进程提供官方 Gemini Key。owner 在 Agent channel 发：
 
 | op | 输入 | result |
 |---|---|---|
-| `api-keys` | `backend:'claude'\|'codex'` | `{backend,active:id\|null,keys:[{id,name,baseUrl?,model?,keyTail?}]}` |
-| `api-key-save` | `backend,name,baseUrl,key,model?` | 同上；保存后即为 `active` |
-| `api-key-use` | `backend,keyId:id\|null` | 同上；`null` 回到账号登录 |
+| `api-keys` | `backend:'claude'\|'codex'\|'acp:agy'` | `{backend,active:id\|null,keys:[{id,name,baseUrl?,model?,keyTail?}]}` |
+| `api-key-save` | `backend,name,key,baseUrl?,model?` | 同上；保存后即为 `active`；Claude/Codex 仍必填 `baseUrl` |
+| `api-key-use` | `backend,keyId:id\|null` | 同上；`null` 解除主机 Key 覆盖，使用 CLI 自身环境和登录 |
 | `api-key-remove` | `backend,keyId` | 同上 |
 
-参数叫 `keyId` 不叫 `id`：`id` 是 channel 请求自己的。一个 Key 就是 dsh-TUI 的中转渠道：该后端数据目录下 `channels.json` 的一行（`id` 由 `name` 派生，同名覆盖），Key 本身写进 DSH 凭据库 `~/.dsh/.credentials.yaml`（0600，引用名 `CHANNEL_DSH_GO_<后端>_<ID>_TOKEN`，不与 dsh-TUI 自己的渠道共用）。后端每次起进程都读当前渠道，所以只影响之后新开的会话，已开会话保持原样；没有当前渠道时 CLI 用自己的账号登录。切换时清掉记住的模型：Claude Code 的模型写进渠道 env（`ANTHROPIC_MODEL` 与各档位、`CLAUDE_CODE_SUBAGENT_MODEL`），Codex 的写进记住的模型并列进模型表。
+参数叫 `keyId` 不叫 `id`：`id` 是 channel 请求自己的。Claude/Codex 的 Key 是 dsh-TUI 的中转渠道：该后端数据目录下 `channels.json` 的一行（`id` 由 `name` 派生，同名覆盖），Key 本身写进 DSH 凭据库 `~/.dsh/.credentials.yaml`（0600，引用名 `CHANNEL_DSH_GO_<后端>_<ID>_TOKEN`，不与 dsh-TUI 自己的渠道共用）。后端每次起进程都读当前渠道，所以只影响之后新开的会话，已开会话保持原样；没有当前渠道时 CLI 用自己的账号登录。切换时清掉记住的模型：Claude Code 的模型写进渠道 env（`ANTHROPIC_MODEL` 与各档位、`CLAUDE_CODE_SUBAGENT_MODEL`），Codex 的写进记住的模型并列进模型表。
 
-Key 只上行一次：回执、后端列表和日志都只有末四位 `keyTail`。后端列表的 `claude` / `codex` 行在有当前 Key 时带 `apiKey:{id,name}`，列表不读凭据库。地址按适配器的规则校验（https，仅 localhost 可 http；不带账号、查询、片段或像 Key 的路径段），不合格报 `api-key-url-invalid`；Key 须为可打印 ASCII，否则 `api-key-invalid`；写不进去报 `api-key-store-failed`；没有该 Key 报 `unknown-api-key`；其他后端报 `unsupported`。
+`acp:agy` 只用 `name/key`，忽略 `baseUrl/model`。它的 `backends/acp-agy/api-keys.json`（新文件 0600）仅存 `active` 与 `{id,name,tokenRef}`，不使用中转渠道或模型配置；Key 同样存 DSH 凭据库，引用前缀为 `CHANNEL_DSH_GO_ACP_AGY_`。新 ACP 会话和目录查询进程在启动时读取所选 Key，按 [agy 官方 ACP 文档](https://antigravity.google/docs/ide/extensions/acp/) 注入 `GEMINI_API_KEY`；已有进程保持启动环境。无 active 时保留父进程的 `GEMINI_API_KEY`，所以解除覆盖不等于强制账号登录；已选凭据不可用时拒绝启动。这里提供认证材料，不自动调用 `authenticate`，也不代表已经核实真实 agy 的认证持久性或账单路由。
+
+Key 只上行一次：回执、后端列表和日志都只有末四位 `keyTail`。后端列表的 `claude` / `codex` / `acp:agy` 行在有当前 Key 时带 `apiKey:{id,name}`，列表不读凭据库。Claude/Codex 的地址按适配器规则校验（https，仅 localhost 可 http；不带账号、查询、片段或像 Key 的路径段），不合格报 `api-key-url-invalid`；Key 须为可打印 ASCII，否则 `api-key-invalid`；写不进去报 `api-key-store-failed`；没有该 Key 报 `unknown-api-key`；其他后端报 `unsupported`。
 
 ## 外部 Agent 调用 DSH
 

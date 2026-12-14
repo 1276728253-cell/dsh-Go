@@ -1024,6 +1024,9 @@
   "agentApiKeyUse": "用 API Key",
   "agentApiKeyClaudeHint": "Anthropic 官方，或 DeepSeek、Kimi、智谱等兼容服务",
   "agentApiKeyCodexHint": "OpenAI 官方，或兼容 Responses 接口的服务",
+  "agentApiKeyUseGemini": "用 Gemini API Key",
+  "agentApiKeyGeminiHint": "在 Google AI Studio 创建的 Key",
+  "agentApiKeyGeminiHelper": "在 Google AI Studio 创建；只保存在主机上，保存后不会再显示",
   "agentApiKeyNewChatsOnly": "换了以后，新开的对话才会用；已经开着的对话不变。",
   "agentApiKeySwitched": "之后新开的对话会用 {name} 的 API Key",
   "@agentApiKeySwitched": {
@@ -1243,16 +1246,12 @@
   "agentSlashLoginHint": "登录这个 Agent 的账号",
   "agentSlashClearLabel": "清空",
   "agentSlashLoginLabel": "登录",
-  "agentSlashModeLabel": "模式",
   "agentSlashModeHint": "切换这个 Agent 的工作模式",
   "agentSlashInitLabel": "初始化",
   "agentSlashInitHint": "让 Agent 读一遍项目，写下给自己的说明",
   "agentSlashContextLabel": "上下文",
   "agentSlashContextHint": "看看上下文用了多少",
-  "agentSlashStatusLabel": "会话",
-  "agentSlashStatusHint": "模型、账号和用量",
   "agentHandoffTitle": "换个 Agent 接着做",
-  "agentHandoffHint": "把这次的进展带过去，你看过再发",
   "agentHandoffIntro": "选一个接手的 Agent。会先给你看要带过去的内容，你确认后才发出去。",
   "agentHandoffNone": "这台主机上还没有别的可用 Agent。",
   "agentHandoffTo": "交给 {name}",
@@ -1373,7 +1372,6 @@
       }
     }
   },
-  "agentControlInitHint": "读一遍项目，写下构建方式和约定",
   "agentControlTasks": "后台任务",
   "agentControlTasksRunning": "{count} 个后台任务运行中",
   "@agentControlTasksRunning": {
@@ -1461,6 +1459,62 @@
     }
   },
   "agentCustomEntryHint": "加一个支持 ACP 的命令行 agent",
+  "agentInventoryGroup": "扩展与指令",
+  "agentInventoryMcp": "MCP 服务器",
+  "agentInventorySkills": "技能与子代理",
+  "agentInventoryInstructions": "指令文件",
+  "agentInventoryAll": "MCP 服务器、技能和指令文件",
+  "agentInventoryLater": "开一次对话后可看",
+  "agentInventoryUpdateHost": "需要更新主机",
+  "agentInventoryUpdateHostHint": "更新主机上的 DSH Go 后就能看到",
+  "agentInventoryFailed": "没读到",
+  "agentInventoryCount": "{count, plural, other{{count} 个}}",
+  "@agentInventoryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentInventoryNone": "没有",
+  "agentInventoryNoMcp": "没有连上 MCP 服务器",
+  "agentInventoryNoSkills": "没有技能和子代理",
+  "agentInventoryNoInstructions": "没有指令文件",
+  "agentInventoryNote": "这次对话里 {name} 加载的内容。",
+  "@agentInventoryNote": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentMcpConnected": "已连接",
+  "agentMcpFailed": "连接失败",
+  "agentMcpPending": "连接中",
+  "agentMcpNeedsAuth": "需要登录",
+  "agentMcpDisabled": "已停用",
+  "agentMcpTools": "{count, plural, other{{count} 个工具}}",
+  "@agentMcpTools": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentScopeProject": "项目",
+  "agentScopeUser": "用户",
+  "agentScopeLocal": "本地",
+  "agentInstructionNew": "还没有，保存后创建",
+  "agentInstructionPlaceholder": "写给 Agent 的说明，比如构建方式和约定",
+  "agentInstructionLoadFailed": "没读到这个文件",
+  "agentInstructionSaveFailed": "没保存上：{error}",
+  "@agentInstructionSaveFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "agentSettingsTitle": "Agent 设置",
   "agentSettingsEntryHint": "登录、API Key 和新对话默认值",
   "agentSettingsSignInGroup": "账号与登录",
@@ -1566,8 +1620,58 @@
   },
   "agentApiKeysLoadFailed": "读不到保存的 Key",
   "agentApiKeysUnsupported": "这台主机还不支持 API Key，更新主机上的 DSH Go 后再试",
-  "agentWelcomeSubtitle": "在主机上运行，离开这里也会接着做完",
+  "agentSlashGroupApp": "App",
+  "agentSlashModelHint": "换模型和思考深度",
+  "agentSlashDetailsLabel": "详情",
+  "agentSlashDetailsHint": "进度、子代理和改动",
+  "agentSlashHistoryHint": "接着做之前的会话",
+  "agentCmdCost": "花费",
+  "agentCmdCostHint": "看看这次会话花了多少",
+  "agentCmdUsage": "用量",
+  "agentCmdUsageHint": "看看额度用了多少",
+  "agentCmdReview": "审查",
+  "agentCmdReviewHint": "审查改动，找出问题",
+  "agentCmdSecurityReview": "安全审查",
+  "agentCmdSecurityReviewHint": "检查改动里的安全问题",
+  "agentCmdPrComments": "PR 评论",
+  "agentCmdPrCommentsHint": "读一下 PR 上的评论",
+  "agentCmdMcp": "MCP",
+  "agentCmdMcpHint": "看看连上的 MCP 服务器",
+  "agentCmdAgents": "子代理",
+  "agentCmdAgentsHint": "看看派出去的子代理",
+  "agentCmdMemory": "记忆",
+  "agentCmdMemoryHint": "编辑写给它的长期说明",
+  "agentCmdTodos": "待办",
+  "agentCmdTodosHint": "看看现在的待办",
+  "agentCmdExport": "导出",
+  "agentCmdExportHint": "把这次对话导出成文本",
+  "agentCmdHooks": "钩子",
+  "agentCmdHooksHint": "工具调用前后自动跑的命令",
+  "agentCmdPlugin": "插件",
+  "agentCmdPluginHint": "安装和管理插件",
+  "agentCmdAddDir": "添加目录",
+  "agentCmdAddDirHint": "再给它一个能访问的目录",
+  "agentCmdDiff": "改动",
+  "agentCmdDiffHint": "看看工作区里还没提交的改动",
+  "agentCmdPlan": "计划",
+  "agentCmdPlanHint": "先出方案，再动手",
+  "agentCmdMention": "提及文件",
+  "agentCmdMentionHint": "把一个文件加进对话",
+  "agentCmdUndo": "撤销",
+  "agentCmdUndoHint": "撤回上一轮的改动",
+  "agentCmdGoal": "目标",
+  "agentCmdGoalHint": "定个目标，一直做到完成",
+  "agentCmdSchedule": "定时",
+  "agentCmdScheduleHint": "安排一个定时任务",
+  "agentCmdBrowser": "浏览器",
+  "agentCmdBrowserHint": "用浏览器打开和查看网页",
   "agentWelcomeStarting": "正在启动…",
+  "agentIntroClaude": "由 Claude 驱动的编程 Agent",
+  "agentIntroCodex": "OpenAI 的编程 Agent",
+  "agentIntroAgy": "Google 的编程 Agent",
+  "agentIntroPi": "轻量的开源编程 Agent",
+  "agentTipDetails": "点顶部的标题，看进度、子代理和改动",
+  "agentTipHistory": "之前的会话在侧栏里，点一下就能接着做",
   "agentSuggestExplain": "讲讲这个项目",
   "agentSuggestExplainHint": "结构、入口和运行",
   "agentSuggestExplainPrompt": "读一下当前目录里的项目，讲讲它是做什么的、代码怎么组织、入口在哪，以及怎么在本地跑起来。",

@@ -37,7 +37,6 @@
   "agentControlAccountSignIn": "Signed in via",
   "agentControlAccountApiKey": "API key from",
   "agentControlInit": "Generate {file}",
-  "agentControlInitHint": "Reads the project and notes how to build it and its conventions",
   "agentControlTasks": "Background tasks",
   "agentControlTasksRunning": "{count, plural, =1{1 background task running} other{{count} background tasks running}}",
   "agentControlTasksEnded": "{count, plural, =1{1 background task finished} other{{count} background tasks finished}}",

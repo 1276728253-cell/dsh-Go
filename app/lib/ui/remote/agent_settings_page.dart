@@ -1,9 +1,9 @@
 // Agent 设置: one external agent on the active Host, laid out as a 模型渠道
 // detail page. How it signs in and the API keys it can run on, what new chats
-// with it start with, and its version.
+// with it start with, what its open conversation has loaded, and its version.
 //
 // ```
-//   [✳]  Claude Code
+//   [✳]  Claude Agent
 //        ● 可用 · 2.0.30
 //     账号与登录
 //   ╭ ◯ 登录            API Key …wxyz · DeepSeek ● › ╮
@@ -12,6 +12,10 @@
 //   ╭ ▣ 模型                                   默认 › ╮
 //   │ ◌ 思考深度                                 高 › │
 //   ╰ ⛨ 权限模式                             计划模式 › ╯
+//     扩展与指令                    (agent_inventory_pages.dart)
+//   ╭ ⧉ MCP 服务器                             3 个 › ╮
+//   │ ✦ 技能与子代理                             5 个 › │
+//   ╰ ▤ 指令文件                                1 个 › ╯
 //   ╭ ⓘ 版本                                 2.0.30 ╮
 //   ╰ ↻ 检查更新                                      ╯
 // ```
@@ -28,7 +32,8 @@ import '../../state/agent_backend_state.dart';
 import '../../state/agent_settings_state.dart';
 import '../../state/connection_state.dart';
 import '../chat/agent/agent_mark.dart';
-import '../chat/agent/agent_session_sheet.dart' show agentModeHint, agentShortModel;
+import '../chat/agent/agent_mode_sheet.dart' show agentModeHint;
+import '../chat/agent/agent_model_sheet.dart' show agentShortModel;
 import '../chat/model_sheet.dart' show effortLabel;
 import '../common/list_page_row.dart';
 import '../common/page_hero.dart';
@@ -42,6 +47,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'agent_api_keys_page.dart';
 import 'agent_custom_page.dart';
+import 'agent_inventory_pages.dart';
 import 'agent_sign_in_page.dart';
 
 /// The host sheet's dot and word for [backend].
@@ -154,7 +160,7 @@ class _AgentSettingsPageState extends ConsumerState<AgentSettingsPage> {
     final keys = agentTakesKeys(_id) ? ref.watch(agentApiKeysProvider(_id)).value : null;
     final signIn = agentSignInSummary(l10n, backend, keys: keys);
     final (tone, state) = agentBackendStatus(l10n, backend, installing: _installing);
-    final keyHint = _id == 'claude' ? l10n.agentApiKeyClaudeHint : l10n.agentApiKeyCodexHint;
+    final keyHint = agentApiKeyHint(l10n, _id);
     const gap = SizedBox(height: 24);
 
     return AppPage(
@@ -203,6 +209,7 @@ class _AgentSettingsPageState extends ConsumerState<AgentSettingsPage> {
             ),
             gap,
             _NewChatDefaults(backendId: _id, label: backend.label),
+            AgentInventoryCard(backendId: _id),
             ListPageCard(
               children: [
                 ListPageRow(icon: AppIcons.info, title: l10n.commonVersion, value: backend.version ?? '—'),
