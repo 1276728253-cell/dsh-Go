@@ -45,6 +45,38 @@ test('three days: one metric per day, credit line', async () => {
   assert.deepEqual(credit, { type: 'text', text: '数据：Open-Meteo', tone: 'muted' })
 })
 
+test('daily weather code 97 keeps its text and warning', async () => {
+  const fixtureFetch = fakeFetch()
+  const forecast = await fetchForecast({ city: '杭州', days: 1, language: 'en' }, {
+    fetch: async (...args) => {
+      const json = await (await fixtureFetch(...args)).json()
+      if (json.daily) {
+        json.daily.weather_code = [97]
+        json.daily.precipitation_probability_max = [null]
+      }
+      return Response.json(json)
+    },
+  })
+  const english = forecastView(forecast).children[0].children[0]
+  const chinese = forecastView({ ...forecast, language: 'zh' }).children[0].children[0]
+  assert.deepEqual({
+    code: forecast.days[0].code,
+    probability: forecast.days[0].rain,
+    english: english.caption,
+    chinese: chinese.caption,
+    tones: [english.tone, chinese.tone],
+    text: forecastText(forecast),
+  }, {
+    code: 97,
+    probability: null,
+    english: 'Heavy thunderstorm',
+    chinese: '强雷暴',
+    tones: ['warn', 'warn'],
+    text: 'Forecast for 杭州, 浙江 (source: Open-Meteo):\n' +
+      '2026-10-25: Heavy thunderstorm, high 23°C, low 15°C',
+  })
+})
+
 test('a week: two metrics and a temperature line', async () => {
   const forecast = await fetchForecast({ city: '杭州', days: 7, language: 'en' }, { fetch: fakeFetch() })
   const view = forecastView(forecast)
