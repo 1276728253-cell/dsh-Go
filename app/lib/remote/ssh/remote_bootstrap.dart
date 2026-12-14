@@ -95,6 +95,19 @@ class RemoteDshBootstrap {
 
   bool get _defaultCommand => launchCommand == defaultDshLaunchCommand;
 
+  bool get _windows => switch (shell) {
+    RemotePlatformShell(windowsHost: true) => true,
+    _ => false,
+  };
+
+  /// The working directory is resolved against this home and opened by DSH
+  /// itself, which on Windows needs `C:/Users/me`, not Git Bash's `/c/Users/me`.
+  String get _homeLine => _windows
+      ? r'''printf 'DSHAPP home %s\n' "$(cygpath -m "$HOME" 2>/dev/null || printf '%s' "$HOME")"'''
+            '\n'
+      : r'''printf 'DSHAPP home %s\n' "$HOME"'''
+            '\n';
+
   /// Reuses the running instance when it's healthy, otherwise starts one.
   /// [onDetail] receives short progress notes for the UI.
   Future<RemoteDshEndpoint> ensureRunning({bool forceRestart = false, void Function(String)? onDetail}) async {
@@ -183,8 +196,7 @@ ours() {
   }
 
   String probeScript() {
-    return '${_prelude()}'
-        'printf \'$_tag home %s\\n\' "\$HOME"\n'
+    return '${_prelude()}$_homeLine'
         'if [ -f "\$D/web.pid" ]; then\n'
         '  P=\$(cat "\$D/web.pid" 2>/dev/null)\n'
         '  if [ -n "\$P" ] && ours "\$P"; then\n'
@@ -233,7 +245,7 @@ printf 'DSHAPP dsh %s\n' "$(command -v dsh)"
     final seconds = startTimeout.inSeconds.clamp(5, 600);
     final cwd = workingDirectory?.trim();
     final b = StringBuffer(_prelude())
-      ..writeln('printf \'$_tag home %s\\n\' "\$HOME"')
+      ..write(_homeLine)
       ..writeln('mkdir -p "\$D" || { printf \'$_tag nodir\\n\'; exit 70; }')
       ..writeln('chmod 700 "\$D" 2>/dev/null');
     if (forceRestart) {
@@ -395,8 +407,10 @@ fi''');
 
   static bool _missingShell(RemoteExecResult result) =>
       !result.stdout.contains(_tag) &&
-      RegExp(r"'sh' is not recognized|sh: (command )?not found|command not found: sh|No such file or directory.*\bsh\b")
-          .hasMatch(result.stderr);
+      RegExp(
+        r"'sh' is not recognized|sh: (command )?not found|command not found: sh|No such file or directory.*\bsh\b"
+        '|found no Git Bash',
+      ).hasMatch(result.stderr);
 
   static HostLinkError _noShell(RemoteExecResult result) =>
       HostLinkError(HostLinkErrorKind.noShell, appL10n.remoteErrNoShell, detail: result.stderr.trim());
