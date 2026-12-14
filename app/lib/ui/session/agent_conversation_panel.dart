@@ -53,6 +53,7 @@ import '../common/list_page_row.dart';
 import '../common/page_hero.dart' show HeroStat;
 import '../common/status_dot.dart' show StatusTone;
 import '../common/think_glyph.dart';
+import '../remote/agent_settings_page.dart';
 import '../shell/drawer/drawer_destination.dart';
 import '../shell/quick_panel.dart' show DrawerDestinationLook;
 import '../theme/app_icons.dart';
@@ -441,8 +442,8 @@ class _Figures extends StatelessWidget {
 }
 
 /// Where and how it runs: workspace, host, model, thinking depth, permission mode,
-/// usage limits, cost and the agent's version; then handing it to another agent.
-/// The settable ones open the agent's session sheet there.
+/// usage limits, cost and the agent's version, its settings page; then handing it
+/// to another agent. The settable ones open the agent's session sheet there.
 class _Basics extends ConsumerWidget {
   const _Basics({required this.view, required this.version, required this.started, required this.onHandOff});
 
@@ -556,6 +557,12 @@ class _Basics extends ConsumerWidget {
                 title: l10n.commonVersion,
                 value: version,
               ),
+            setting(
+              key: const ValueKey('agent-overview-settings'),
+              icon: AppIcons.settings,
+              title: l10n.agentSettingsTitle,
+              onTap: () => unawaited(Navigator.of(context).push(AgentSettingsPage.route(view.backendId))),
+            ),
             if (view.session != null)
               setting(
                 key: const ValueKey('agent-overview-handoff'),

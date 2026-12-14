@@ -295,13 +295,15 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
       ),
     );
     final controller = _controller;
+    // As short as DSH's own: the pill has room for a few words beside the
+    // title, and the agent's name is what tells this chat apart.
     final status = !view.connected
-        ? HeaderStatus(StatusTone.warn, l10n.agentBackendOffline)
+        ? HeaderStatus(StatusTone.warn, l10n.chatReconnecting)
         : view.opening
-        ? HeaderStatus(StatusTone.busy, l10n.agentBackendStarting(label))
+        ? HeaderStatus(StatusTone.busy, l10n.chatStarting)
         : view.running
         ? HeaderStatus(StatusTone.busy, l10n.agentBackendRunning)
-        : HeaderStatus(StatusTone.ok, connection == null ? label : '${connection.label} · $label');
+        : HeaderStatus(StatusTone.ok, label);
     // A phone on its side typing: the header and the bars step aside.
     final typing = ChatChrome.typingOf(context);
     final headerHeight = ChatChrome.headerHeightOf(context, typing: typing);

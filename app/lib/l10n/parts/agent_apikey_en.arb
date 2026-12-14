@@ -1,29 +1,10 @@
 {
   "agentApiKeyUseAccount": "Sign in with an account",
   "agentApiKeyAccountSignedIn": "Signed in",
-  "agentApiKeyAccountOnHost": "Run claude login on the Host",
   "agentApiKeyAccountBrowser": "Sign in to ChatGPT in a browser",
   "agentApiKeyUse": "Use an API key",
-  "agentApiKeyAdd": "Add another API key",
   "agentApiKeyClaudeHint": "Anthropic, or a compatible provider such as DeepSeek, Kimi or Zhipu",
   "agentApiKeyCodexHint": "OpenAI, or a service compatible with the Responses API",
-  "agentApiKeyChoose": "{name} isn't signed in. Sign in with an account, or use an API key.",
-  "@agentApiKeyChoose": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "agentApiKeyInUse": "Using API key {key}",
-  "@agentApiKeyInUse": {
-    "placeholders": {
-      "key": {
-        "type": "String"
-      }
-    }
-  },
-  "agentApiKeyAccountInUse": "Using the account sign-in",
   "agentApiKeyNewChatsOnly": "Changes apply to new chats; chats already open keep theirs.",
   "agentApiKeySwitched": "New chats will use the {name} API key",
   "@agentApiKeySwitched": {

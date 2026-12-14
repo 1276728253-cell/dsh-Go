@@ -60,6 +60,24 @@ void main() {
     expect((terminal.canLogin, terminal.requiresTerminal, terminal.auth), (false, true, 'unknown'));
   });
 
+  test('switching accounts forces a new login; a failed one carries the Host\'s cleaned output', () async {
+    final (socket, channel) = fixture();
+    const base = {'backend': 'codex', 'method': 'device-code', 'command': 'codex login --device-auth', 'login': true};
+    socket.result = {...base, 'loginId': 'job', 'state': 'failed', 'error': 'auth-command-failed', 'tail': ['Error: logout failed', 'exit 1']};
+    final failed = await channel.loginBackend('codex', force: true);
+    expect((failed.state, failed.error), ('failed', 'auth-command-failed'));
+    expect(failed.tail, ['Error: logout failed', 'exit 1']);
+    socket.result = {...base, 'loginId': 'job2', 'state': 'starting'};
+    expect((await channel.loginBackend('codex')).tail, isEmpty);
+    expect(socket.sent.map((r) => {...r}..remove('id')), [
+      {'op': 'auth', 'backend': 'codex', 'action': 'login', 'force': true},
+      {'op': 'auth', 'backend': 'codex', 'action': 'login'},
+    ]);
+    socket.result = {'backend': 'claude', 'method': 'host', 'command': 'claude login', 'login': false, 'auth': 'unknown'};
+    final claude = await channel.backendAuthStatus('claude');
+    expect((claude.method, claude.command, claude.canLogin, claude.requiresTerminal), ('host', 'claude login', false, false));
+  });
+
   test('a session with its own sign-in offers login, which runs on that session', () async {
     expect(AgentSessionCapabilities.fromJson({'auth': {'login': true}}).login, true);
     expect(AgentSessionCapabilities.fromJson({'auth': {'login': false}}).login, false);

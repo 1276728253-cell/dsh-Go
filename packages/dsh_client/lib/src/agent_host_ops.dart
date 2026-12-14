@@ -3,7 +3,7 @@ part of 'agent_backends_api.dart';
 /// A Host CLI login, independent of any live agent session.
 class AgentBackendAuthView {
   const AgentBackendAuthView({required this.backend, required this.method, required this.command, required this.canLogin,
-    this.requiresTerminal = false, this.auth, this.loginId, this.state, this.url, this.code, this.error});
+    this.requiresTerminal = false, this.auth, this.loginId, this.state, this.url, this.code, this.error, this.tail = const []});
 
   factory AgentBackendAuthView.fromJson(Object? json) {
     final map = asMapOrEmpty(json);
@@ -11,7 +11,7 @@ class AgentBackendAuthView {
       backend: asString(map['backend']) ?? '', method: asString(map['method']) ?? '', command: asString(map['command']) ?? '',
       canLogin: asBool(map['login']) ?? false, requiresTerminal: asBool(map['requiresTerminal']) ?? false,
       auth: asString(map['auth']), loginId: asString(map['loginId']), state: asString(map['state']),
-      url: asString(map['url']), code: asString(map['code']), error: asString(map['error']),
+      url: asString(map['url']), code: asString(map['code']), error: asString(map['error']), tail: asStringList(map['tail']),
     );
   }
 
@@ -27,6 +27,9 @@ class AgentBackendAuthView {
   final String? code;
   /// The login job's error code, separate from a failed channel request.
   final String? error;
+
+  /// A failed login's last output lines, cleaned of credentials by the Host.
+  final List<String> tail;
 }
 
 /// An API key Claude Code or Codex can run on instead of an account sign-in.

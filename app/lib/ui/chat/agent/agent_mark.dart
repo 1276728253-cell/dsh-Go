@@ -6,6 +6,7 @@
 
 import 'package:flutter/material.dart';
 
+import '../../shell/brand_mark.dart';
 import '../../theme/theme.dart';
 import '../empty_actions.dart' show quietCardRim, quietChipFill;
 
@@ -33,8 +34,15 @@ class AgentMark extends StatelessWidget {
   const AgentMark({super.key, required String this.id, required String this.label, this.size = 30, this.quiet = false})
     : icon = null;
 
-  /// The same tile around an app icon (DSH, 「更多」, 自定义 Agent).
+  /// DSH itself: its own fish mark on the same tile, so it sits in the list
+  /// beside the agents as one of them.
+  const AgentMark.dsh({super.key, this.size = 30, this.quiet = false}) : id = dshId, label = null, icon = null;
+
+  /// The same tile around an app icon (「更多」, 自定义 Agent).
   const AgentMark.icon(IconData this.icon, {super.key, this.size = 30, this.quiet = false}) : id = null, label = null;
+
+  /// The id [AgentMark.dsh] stands for.
+  static const dshId = 'dsh';
 
   final String? id;
   final String? label;
@@ -62,7 +70,13 @@ class AgentMark extends StatelessWidget {
         : BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5), width: 0.5);
     final mark = id == null ? null : agentMarkOf(id!, label: label ?? '');
     final Widget child;
-    if (icon != null) {
+    if (id == dshId) {
+      final height = size * 0.62 / BrandMark.aspect;
+      child = Transform.translate(
+        offset: BrandMark.opticalShift(height),
+        child: BrandMark(size: height),
+      );
+    } else if (icon != null) {
       child = Icon(icon, size: size * 0.57, color: scheme.onSurfaceVariant);
     } else if (mark != null) {
       child = Image.asset(
