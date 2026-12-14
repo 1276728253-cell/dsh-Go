@@ -2,10 +2,12 @@
 """Runtime identity follows Android inputs, independent of platform-only overlays."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 RUNTIME = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("android_recipe", RUNTIME / "lib/android_recipe.py")
@@ -64,6 +66,33 @@ class AndroidRecipe(unittest.TestCase):
         self.assertEqual(self.inputs(), before)
         lock.write_text('{"lockfileVersion": 3, "changed": true}\n')
         self.assertNotEqual(self.inputs(), before)
+
+    def test_file_hashing_batches_without_changing_input_records(self):
+        names = ["plain.mjs", "space name.mjs", "line\nbreak.mjs", "slash\\name.mjs",
+                 "carriage\rreturn.mjs", "next\u0085line.mjs", "模型.mjs"]
+        files = ["patches/common.diff", "patches/companion/extension.diff",
+                 "session-deletion/core.mjs", "lib/android_recipe.py"]
+        for name in names:
+            path = "boot/" + name
+            (self.runtime / path).write_text("// recipe input\n")
+            files.append(path)
+
+        # GNU's individual records are the reference, including filename escaping.
+        check_output = recipe.subprocess.check_output
+        records = {name: check_output(["sha256sum", "--", name], cwd=self.runtime).decode()
+                   for name in files}
+        active = self.names[:2]
+        records["patches/pins.json"] = recipe.canonical({"version": VERSION, "patches": {
+            name: self.pins["patches"][name][VERSION] for name in active}}) + "  patches/pins.json\n"
+        records["patches/series"] = recipe.canonical(active) + "  patches/series\n"
+        expected = (recipe.digest(self.runtime / "build-runtime.sh") + "\n"
+                    + recipe.digest(self.runtime / "lib/rtbuild.py") + "\n"
+                    + "".join(records[name] for name in sorted(records, key=os.fsencode)))
+
+        with patch.object(recipe.subprocess, "check_output", wraps=check_output) as hashes:
+            actual = self.inputs()
+        self.assertEqual(actual, expected)
+        self.assertEqual(hashes.call_count, 1)
 
     def test_common_companion_seam_and_helper_changes_rebuild_android(self):
         for name in ("patches/common.diff", "patches/companion/extension.diff",
