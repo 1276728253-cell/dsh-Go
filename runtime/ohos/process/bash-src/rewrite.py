@@ -464,6 +464,9 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
            'let e=t.replace(/\\/+$/,"")||t.slice(0,1)')
     change('chunks/chunk-FX4RBUYU.js', 'let a=n.replace(/\\/+$/,"")',
            'let a=n.replace(/\\/+$/,"")||n.slice(0,1)')
+    # File EOF ends a record even when its decoded text has no trailing LF.
+    change('chunks/chunk-VDJ53ESK.js', 'a=f.join("")',
+           r'a=f.map(p=>p&&!p.endsWith("\n")?p+"\n":p).join("")')
     # Keep each record's LF when reversing; an unterminated record gets none.
     tac = 'chunks/chunk-LI6PTSPD.js'
     change(tac, 'async function c(t,e){',
