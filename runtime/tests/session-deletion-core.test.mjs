@@ -280,7 +280,7 @@ async function addGoalChild({ inherited = true, own = [] } = {}) {
   await addSession('c1', { origin: 'subagent', parentSession: 's1', ...(inherited ? { isSeeded: true } : {}) });
   inheritedCounts.c1 = inherited ? inheritedGoal.length : 0;
   storedEvents = (id) => id === 's1' ? [...inheritedGoal, completedGoal] : [
-    ...(inherited ? [...inheritedGoal, { type: 'session/end-seed', data: { inherited: inheritedGoal.length } }] : []),
+    ...(inherited ? [...inheritedGoal, { type: 'session/end-seed', data: { inherited: true } }] : []),
     ...own,
   ];
 }
@@ -321,7 +321,7 @@ for (const operation of ['complete', 'clear']) {
 test('an ordinary fork keeps its existing inherited active-goal refusal', async () => {
   headers.s1.isSeeded = true;
   inheritedCounts.s1 = inheritedGoal.length;
-  storedEvents = [...inheritedGoal, { type: 'session/end-seed', data: { inherited: inheritedGoal.length } }];
+  storedEvents = [...inheritedGoal, { type: 'session/end-seed', data: { inherited: true } }];
   await assert.rejects(seam.delete('s1', hooks()), { code: 'session-active' });
   assert.equal(seam.deleted('s1'), false);
   assert.deepEqual(await readdir(directory('s1')), ['session.jsonl']);
