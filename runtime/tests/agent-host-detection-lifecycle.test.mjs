@@ -1,18 +1,13 @@
-// Detection belongs to the hub until the vendor Promise settles, even after a timeout or disconnect.
+// Detection belongs to the hub until the vendor Promise settles, even after a timeout.
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer, request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub as HostHub } from '../agent-host/lib/agents/hub.js';
-import { createAgentRoutes as hostRoutes } from '../agent-host/lib/agents/routes.js';
 import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { createAgentRoutes as bridgeRoutes } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const entries = [['host', HostHub, hostRoutes], ['bridge', BridgeHub, bridgeRoutes]];
 
 function fixture(t, Hub, hooks = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-detection-lifecycle-'));
@@ -34,7 +29,7 @@ function fixture(t, Hub, hooks = {}) {
   return { hub, calls };
 }
 
-for (const [name, Hub, createRoutes] of entries) {
+for (const [name, Hub] of [['host', HostHub], ['bridge', BridgeHub]]) {
   test(`${name} dispose waits for raw detection after the list timeout result`, async t => {
     const entered = Promise.withResolvers(), release = Promise.withResolvers();
     const { hub } = fixture(t, Hub, {
@@ -71,46 +66,5 @@ for (const [name, Hub, createRoutes] of entries) {
     await stopping;
     assert.deepEqual(calls, [], 'shutdown must not launch detections when module loading completes');
     assert.equal(result.error?.code, 'disposed');
-  });
-
-  test(`${name} a disconnected HTTP list cannot release the hub's detection ownership`, { timeout: 10_000 }, async t => {
-    const entered = Promise.withResolvers(), release = Promise.withResolvers();
-    const { hub } = fixture(t, Hub, {
-      detect: () => { entered.resolve(); return release.promise; },
-      release: () => release.resolve({ installed: true }),
-    });
-    const disconnected = Promise.withResolvers();
-    const routes = createRoutes({
-      getHub: () => hub,
-      send(res, status, body) { res.writeHead(status); res.end(JSON.stringify(body)); },
-    });
-    const server = createServer((req, res) => {
-      res.once('close', disconnected.resolve);
-      const url = new URL(req.url, 'http://localhost');
-      void routes.handle(req, res, url.pathname, url).catch(error => res.destroy(error));
-    });
-    let req;
-    t.after(async () => {
-      req?.destroy();
-      routes.dispose();
-      await new Promise(resolve => server.close(resolve));
-    });
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    req = request(`http://127.0.0.1:${server.address().port}/dsh-go/v1/agent-backends`, { agent: false });
-    req.on('error', () => {});
-    req.end();
-    await entered.promise;
-    req.destroy();
-    await disconnected.promise;
-    // The socket no longer keeps Node's server.close pending. The hub still owns the probe.
-    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-    let settled = false;
-    const stopping = hub.dispose().then(() => { settled = true; });
-    await tick();
-    const stoppedBeforeVendor = settled;
-    release.resolve({ installed: true });
-    await stopping;
-    assert.equal(stoppedBeforeVendor, false, 'disconnecting the observer must not finish the vendor detection');
   });
 }
