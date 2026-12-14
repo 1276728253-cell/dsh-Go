@@ -29,7 +29,7 @@ export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
       if (reason === 'timeout') continue;
       const message = output.records[0]?.event.data.message;
       const text = (message?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
-      if (reason === 'idle' && prompt && !text) {
+      if (reason === 'idle' && prompt) {
         const ended = await turnEnd(controller, id, cursor, signal);
         // The queued prompt has not started a turn yet.
         if (ended === undefined) {
