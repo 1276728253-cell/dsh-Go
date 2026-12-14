@@ -472,6 +472,17 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
            'return{stdout:ohosTacRecords(await e.fs.readFile(i))')
     change(tac, 'let n=e.stdin.split(`\n`);n[n.length-1]===""&&n.pop();let o=n.reverse();return{stdout:o.length>0?`${o.join(`\n`)}\n`:""',
            'return{stdout:ohosTacRecords(e.stdin)')
+    # uniq's second operand is an output destination. Empty input must still
+    # truncate it, with the same byte/text distinction as stdout delivery.
+    uniq = 'chunks/chunk-B3NGH6KE.js'
+    change(uniq, 'x=o.result.positional,r=await m(h,x,{cmdName:"uniq"});',
+           'x=o.result.positional;if(x.length>2)return{stdout:"",stderr:`uniq: extra operand \'${x[2]}\'\n`,exitCode:1};let r=await m(h,x.slice(0,1),{cmdName:"uniq"});')
+    change(uniq, 'if(!r.ok)return r.error;let t=',
+           'if(!r.ok)return r.error;let ohosUniqFinish=async e=>{if(x.length<2||x[1]==="-")return e;await h.fs.writeFile(h.fs.resolvePath(h.cwd,x[1]),e.stdout,a?"utf8":"binary");return{...e,stdout:""}};let t=')
+    change(uniq, 'return{stdout:"",stderr:"",exitCode:0};let n=[]',
+           'return ohosUniqFinish({stdout:"",stderr:"",exitCode:0});let n=[]')
+    change(uniq, 'return a?{stdout:l,stderr:"",exitCode:0}:{stdout:l,stderr:"",exitCode:0,stdoutKind:"bytes",stdoutEncoding:"binary"}',
+           'return ohosUniqFinish(a?{stdout:l,stderr:"",exitCode:0}:{stdout:l,stderr:"",exitCode:0,stdoutKind:"bytes",stdoutEncoding:"binary"})')
     # A true OR result must not leave valid following terms unparsed.
     change('chunks/chunk-TUQG2YRH.js', 'if(e!=="0"&&e!=="")return e;e=r',
            'if(e==="0"||e==="")e=r')
