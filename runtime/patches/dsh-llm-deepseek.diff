@@ -1,3 +1,4 @@
+# Log success only when the listing changes; rc.1 repeats unchanged background refreshes on stderr (deepseek-listing-log.test.mjs).
 # Preserve attachment error code, message and cause: 0.3 wraps missing local images as TRANSPORT; deepseek-attachment-error.test.mjs.
 # Recognize unnamed provider error frames: 0.3 loses their message behind an SSE type mismatch; deepseek-unnamed-error.test.mjs.
 # Publish observed usage before interruptions, with sparse/zero evidence and detached snapshots: 0.3 only yields final normalized totals; deepseek-refusal.test.mjs.
@@ -188,3 +189,16 @@
  				message: index + 1,
  				image: ++image
  			});
+--- a/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-llm-deepseek/lib/index.js
+@@ -2791,8 +2791,9 @@
+ 			this.listing = listing;
+ 			this.settledAt = this.dependencies.now();
+ 			this.failing = false;
++			if (!changed) return;
+ 			this.dependencies.info(`model listing from ${settings.url} loaded ${listing.entries.length} model(s), skipped ${listing.skipped} row(s)`);
+-			if (changed) this.notify();
++			this.notify();
+ 		}, (error) => {
+ 			if (generation !== this.generation) return;
+ 			if (!this.failing) {
