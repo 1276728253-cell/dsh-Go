@@ -570,7 +570,7 @@ export class AgentHub {
     let images = event.images;
     if (event.type === 'user.message' && live.inputImages.has(event.id)) {
       // An echo without images (ACP) still shows the ones its input carried.
-      images ??= live.inputImages.get(event.id);
+      if (!images?.length) images = live.inputImages.get(event.id);
       live.inputImages.delete(event.id);
     }
     if (!IMAGE_EVENTS.has(event.type) || !images?.length) return event;
