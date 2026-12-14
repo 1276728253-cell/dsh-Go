@@ -216,6 +216,48 @@ void main() {
       await tester.pump();
       expect(calls, ['setRefreshRateMode auto', 'setRefreshRateMode max', 'setRefreshRateMode system']);
     });
+
+    for (final mode in [RefreshRateMode.system, RefreshRateMode.max]) {
+      testWidgets('active auto releases before ${mode.name} and can restart after returning idle', (tester) async {
+        final calls = record();
+        final service = RefreshRateService.instance;
+        final quiet = RefreshRateService.idleAfter + cadence;
+        service.start();
+        var at = await play(tester, RefreshRateService.motionFrames + 1, cadence);
+        await tester.pump();
+        expect(calls, ['setRefreshRateMode auto', 'setFrameActive true']);
+
+        await service.setMode(mode);
+        await tester.pump();
+        final outsideAuto = [
+          'setRefreshRateMode auto',
+          'setFrameActive true',
+          'setFrameActive false',
+          'setRefreshRateMode ${mode.name}',
+        ];
+        expect(calls, outsideAuto);
+
+        // Let the old idle deadline pass while the explicit mode owns the preference.
+        await tester.pump(quiet);
+        at += quiet;
+        expect(calls, outsideAuto);
+
+        await service.setMode(RefreshRateMode.auto);
+        await tester.pump();
+        final returnedIdle = [...outsideAuto, 'setRefreshRateMode auto'];
+        expect(calls, returnedIdle);
+        // Returning with no new motion must not depend on another idle timer to release.
+        await tester.pump(quiet);
+        at += quiet;
+        expect(calls, returnedIdle);
+
+        await play(tester, RefreshRateService.motionFrames + 1, cadence, from: at);
+        await tester.pump();
+        expect(calls, [...returnedIdle, 'setFrameActive true']);
+        await tester.pump(quiet);
+        expect(calls, [...returnedIdle, 'setFrameActive true', 'setFrameActive false']);
+      });
+    }
   });
 
   group('on HarmonyOS', () {
@@ -335,11 +377,12 @@ void main() {
       expect(calls, [
         'setRefreshRateMode auto',
         'setFrameActive true',
+        'setFrameActive false',
         'setRefreshRateMode max',
         'setRefreshRateMode auto',
       ]);
       await tester.pump(RefreshRateService.idleAfter);
-      expect(calls.length, 4);
+      expect(calls.length, 5);
     });
   });
 
