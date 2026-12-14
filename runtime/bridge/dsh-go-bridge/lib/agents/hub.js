@@ -531,7 +531,7 @@ export class AgentHub {
     await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
-    loaded?.module.closeAllCodexHubs?.();
+    await loaded?.module.closeAllCodexHubs?.();
   }
 
   #describe(live) {
