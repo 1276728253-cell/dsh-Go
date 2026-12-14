@@ -154,10 +154,30 @@ export class AgentHub {
     }
     const live = { key, backendId, session, log: [], clients: new Set(), lastActive: Date.now() };
     this.#live.set(key, live);
-    // Read history and subscribe in one tick: nothing falls between them.
-    live.log.push(...await session.history());
-    live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
-    return key;
+    const buffered = [];
+    let seeding = true;
+    try {
+      // history() captures its seed synchronously; do not yield before subscribe.
+      const history = session.history();
+      live.unsubscribe = session.subscribe(batch => {
+        if (seeding) buffered.push(batch);
+        else this.#receive(live, batch);
+      });
+      const seed = await history;
+      if (this.#live.get(key) !== live) throw new AgentError('not-live', 'the session closed while its history was loading');
+      live.log.push(...seed);
+      for (const batch of buffered) this.#receive(live, batch);
+      buffered.length = 0;
+      seeding = false;
+      if (this.#live.get(key) !== live) throw new AgentError('not-live', 'the session ended while its history was loading');
+      return key;
+    } catch (error) {
+      const owned = this.#live.get(key) === live;
+      if (owned) this.#live.delete(key);
+      live.unsubscribe?.();
+      if (owned) await session.dispose().catch(() => {});
+      throw error;
+    }
   }
 
   /** Attach to a live session: its log so far, then every later batch. */
