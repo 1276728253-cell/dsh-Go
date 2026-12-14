@@ -443,6 +443,14 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(index, 'if(g){let I=Ls(e,u);',
            'if(g){if(y?.kind==="readwrite"&&(l>=0?l:a)!==0){try{y.content=await In(e.fs,y.path)}catch(ohosError){return L("",`bash: read: ${u}: ${ohosError.message}\n`,1)}}let I=Ls(e,u);')
 
+    # EOF ends a nonempty file's final record before the next file is read as
+    # another set of lines. Keep one aggregate UTF-8 conversion and its limit.
+    sort_chunk = 'chunks/chunk-6R4OQQWP.js'
+    change(sort_chunk, 'import{c as O}from"./chunk-CHHWTPDH.js"',
+           'import{b as O}from"./chunk-CHHWTPDH.js"')
+    change(sort_chunk, 'let s=await O(r,l,{cmdName:"sort"});if(!s.ok)return s.error;let n=F(s.content).split(',
+           'let s=await O(r,l,{cmdName:"sort",stopOnError:!0});if(s.exitCode!==0)return{stdout:"",stderr:s.stderr,exitCode:s.exitCode};let n=F(s.files.map(({content})=>content&&!content.endsWith("\\n")?content+"\\n":content).join("")).split(')
+
     # Plain multi-key uniqueness must include every selected key. Preserve the
     # complete legacy path for single/no keys, global -b and specialized
     # comparisons: their normalization rules differ from string equality.
