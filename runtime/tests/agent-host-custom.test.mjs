@@ -115,6 +115,50 @@ test('invalid persisted configuration is reported and never replaced with an emp
   assert.equal(readFileSync(path, 'utf8'), '{broken');
 });
 
+test('invalid persisted structures reject the whole configuration without overwriting it', async t => {
+  const stored = { key: 'custom-persisted', ...spec('Saved agent') };
+  const cases = [
+    ['null document', null],
+    ['object document', {}],
+    ['string document', 'invalid'],
+    ['null entry', [null]],
+    ['missing key', [spec('Saved agent')]],
+    ['preset key', [{ ...stored, key: 'agy' }]],
+    ['invalid arguments', [{ ...stored, args: 'acp' }]],
+    ['empty label', [{ ...stored, label: ' ' }]],
+    ['invalid command', [{ ...stored, command: 'bad\0command' }]],
+    ['duplicate key', [stored, { ...stored, label: 'Another agent' }]],
+  ];
+  for (const [name, raw] of cases) await t.test(name, async t => {
+    const { hub, root, makeHub, detected, opened } = fixture(t);
+    const path = join(root, 'custom-acp.json');
+    const original = `${JSON.stringify(raw)}\n`;
+    writeFileSync(path, original);
+    await assert.rejects(hub.customAgents(), { code: 'custom-agents-invalid' });
+    await assert.rejects(hub.addCustomAgent(spec('New agent')), { code: 'custom-agents-invalid' });
+    await assert.rejects(hub.removeCustomAgent('acp:custom-persisted'), { code: 'custom-agents-invalid' });
+    assert.equal(readFileSync(path, 'utf8'), original);
+    assert.deepEqual(detected, []);
+    assert.deepEqual(opened, []);
+
+    writeFileSync(path, `${JSON.stringify([stored])}\n`);
+    assert.deepEqual(await makeHub().customAgents(), [{ id: 'acp:custom-persisted', ...spec('Saved agent') }]);
+  });
+});
+
+test('the owner channel reports the persisted configuration error without replacing it', async t => {
+  const { hub, root } = fixture(t);
+  const path = join(root, 'custom-acp.json');
+  writeFileSync(path, '{}');
+  const socket = new Socket();
+  serve(socket, hub);
+  t.after(() => socket.emit('close'));
+  const reply = await socket.request({ id: 1, op: 'custom-agents' });
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error.code, 'custom-agents-invalid');
+  assert.equal(readFileSync(path, 'utf8'), '{}');
+});
+
 test('the owner channel exposes custom configuration through add, list and remove', async t => {
   const { hub } = fixture(t);
   const socket = new Socket();
