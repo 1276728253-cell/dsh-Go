@@ -21,9 +21,11 @@
 
 启动按顺序执行容量检查、关闭被选中的空闲会话、打开后端和接入事件。正在关闭但尚未完成 dispose 的进程仍占容量。电脑默认最多4个 live 进程、空闲30分钟；原生手机启动链用宿主写入的 DSH_GO_RUNTIME_ROOT 或 DSH_GO_OHOS_NATIVE_LIBRARY_DIR 标记选择2个进程、空闲10分钟，显式内部参数仍优先。10分钟是资源策略值，不是性能测量结论。只有没有观察者且状态为 idle/disposed 的会话可回收，扫描周期1分钟，严格超过阈值后的下一次可执行扫描才回收。运行中、等待权限或仍被观察的会话不作为空闲受害者。
 
+同一宿主判断还决定公开 `BackendHost.sandboxAvailable`：手机传 `false`，电脑省略并沿用适配器默认行为。它告诉适配器该宿主没有可用沙箱，不代表已经授予手机 MCP 或免除具体工具的审批。不能从观察者 App 的平台、Linux 或 ARM 推断这个宿主标记。
+
 ## 2. 承载与准入
 
-所有入口沿用主机的 owner 准入。HTTP/WS 由桥的 `requestAdmission` / `rejectionOf` 边界决定；Gateway 方法从可信 `ctx.invocation.peer` 读取身份，不接受请求 JSON 自称的 owner。服务通过公开 Registry、Cordis 上下文和 `typertRemote` 注册。
+agent-backends 的所有入口沿用主机的 owner 准入。HTTP/WS 由桥的 `requestAdmission` / `rejectionOf` 边界决定；Gateway 方法从可信 `ctx.invocation.peer` 读取身份，不接受请求 JSON 自称的 owner。服务通过公开 Registry、Cordis 上下文和 `typertRemote` 注册。借给外部 Agent 的 `ask_dsh` 使用独立回环服务及令牌，见第9节。
 
 | 承载 | 入口 | 行为 |
 |---|---|---|
@@ -90,7 +92,8 @@ capabilities 描述当前会话实际提供的公开能力。布尔为 false、�
 | `open`、`attach`、`detach`、`close` | target 或 key；快照或空回执 | 主机生命周期 |
 | `capabilities` | key → 当前能力快照 | 会话公开 capabilities |
 | `install` | backend；返回安装最终结果 | 以 list 的 install 声明为准 |
-| `auth` | key、action=status/login | auth.status/login |
+| `auth`（会话） | key、action=status/login | 会话 auth.status/login |
+| `auth`（主机） | backend、action，查询或取消已启动登录时带 loginId | 主机登录流程；与 key 分支互斥 |
 | `permission` | requestId、decision | permissions |
 | `question` | requestId、answers 或 null | questions |
 | `model`、`mode`、`effort` | 选择值；effort 可 null | models/modes/effort |
@@ -102,6 +105,8 @@ capabilities 描述当前会话实际提供的公开能力。布尔为 false、�
 
 离线目录为空不等于后端没有会话；不支持 catalog 的后端返回空目录且不声明 resumable。恢复依赖各自后端的原生 resume 或 ACP session/load，不通过另一个后端猜测 sessionId。
 
+### 6.1 安装
+
 未检测到安装时，list 对支持安装的后端给出 `install:{kind,version}`。CLI 存在、配套包完整、已经登录是不同事实；安装完成不会自动登录、打开会话或提交输入。
 
 | 后端 | 安装种类 | 版本与落点 |
@@ -109,15 +114,38 @@ capabilities 描述当前会话实际提供的公开能力。布尔为 false、�
 | Claude | `claude-sdk` | 当前 vendor 对应的 SDK 版本；主机 agents 数据目录 |
 | Codex | `npm-global` | `@openai/codex@0.177.4`；主机 npm global prefix |
 | Pi | `npm-global` | `@earendil-works/pi-coding-agent@1.10.0` 与 `pi-acp@0.0.36` 一起安装；主机 npm global prefix |
-| agy | `agy-script` | Linux arm64/x64 的官方脚本；`version:'latest'`，安装到 `/usr/local/bin` |
+| agy | `agy-script` | Linux 上的官方脚本；`version:'latest'`，安装到 `/usr/local/bin` |
 
 Claude CLI 与 Claude Agent SDK 是两个安装事实。包管理器优先 Node 旁的 JS 入口，再查 PATH；只有 Claude 的私有目录安装在 npm 缺失时使用 pnpm。Codex 与 Pi 使用 npm global，并明确保留 optional 包。只有公共默认 registry 的明确下载失败允许一次镜像下载尝试，鉴权失败、私有源或生命周期脚本失败不切源。这是软件包下载重试，不是 Agent 输入重试。agy 从固定官方 URL 下载脚本，成功后才执行；下载失败照实返回，没有替代源。
 
-同 backend 的并发安装调用共享一个任务和最终结果，不同 backend 分别管理进度。global 安装退出成功后，桥核对包版本、PATH 命令与公开 backend.detect；Pi 还需要实际 Pi 命令存在。用户设置的命令覆盖不被改写。安装开始和结束都使旧检测缓存失效，旧探测晚到不能写回覆盖新状态。hub 退出会取消并等待正在管理的安装子进程结束。
+同 backend 的并发安装调用共享一个任务和最终结果，不同 backend 分别管理进度。Codex、Pi 和 agy 的安装命令退出成功后，再调用该后端的公开 detect，探测到才算装好；Claude 沿用 SDK 私有目录的安装与加载判据。用户设置的命令覆盖不被改写。安装任务结束后清掉该后端的检测缓存。hub 退出会取消并等待正在管理的安装子进程结束。
 
 后端检测的主机等待窗口通常为20秒，手机 ACP 为45秒；这只结束主机等待，不等于已终止探测进程。列表当前仍等这一批各后端检测完成，没有逐条推送。手机 npm global prefix 为 `/usr/local`，普通 APK 引擎升级保留该处已安装包与命令，整棵 rootfs 重置仍会丢失。
 
 WebSocket 安装进度使用 `{op:'install-progress',requestId,backend,stage,...}`，与最终回执分开。Remote 的 unary install 目前只返回最终结果，没有安装进度流；不能借纯 attach watch 发起安装。Claude 没有可在此会话完成的登录流程时返回主机登录要求。ACP 的登录问题可由 `question.request` 的 purpose=auth 表达，仍由用户回答，不能自动替用户批准。
+
+### 6.2 登录
+
+会话 `auth` 由 key 定位，status 返回该会话的公开登录状态及是否存在 login 能力。没有 login 能力时不会替换成另一种登录流程；Claude 返回主机上的 `claude login` 提示，完成后由用户关闭并恢复会话。登录状态、CLI/SDK 安装情况和模型请求成功是不同事实。
+
+主机登录使用 `{op:'auth',backend,action,...}`，不需要先创建会话，也不自动安装、open 或 submit。不能在同一请求同时传 key 与 backend。Codex 的无 loginId `status` 会运行一次 `codex login status`，返回 `auth:'ok'|'missing'|'unknown'`；只有已识别的“未登录”结果才是 missing，其他失败和未知输出不能当作未登录。主机继承到非空 OPENAI_API_KEY、CODEX_API_KEY 或 CODEX_ACCESS_TOKEN 时也不会经此入口替换认证。
+
+显式 `login` 再做状态检查，只有 missing 才启动一次 `codex login --device-auth` 并返回新 loginId。已登录返回 `auth-already-signed-in`，状态不明返回 `auth-state-unknown`，同后端已有未结束尝试返回 `auth-busy`。该入口不负责切换账户；list、安装完成、attach 或错误恢复都不会自动启动登录。
+
+| 请求 / 状态 | 含义与后续动作 |
+|---|---|
+| `status` + backend + loginId | 只读该次尝试的内存状态，不再执行 CLI |
+| `starting` | 已尝试启动 CLI，尚未得到可转发的官方挑战 |
+| `waiting` | 返回本次 CLI 输出的 url 和 code，由用户完成登录 |
+| `completed` / `failed` / `timed-out` | CLI 已结算；completed 只表示登录命令成功，不能证明模型可用 |
+| `cancel` + backend + loginId | 只停止指定尝试，等待自有子进程结算后返回状态 |
+| `cancelled` | 本次进程已按取消路径结算，不保证撤销在竞争中已写入的凭据 |
+
+旧 loginId 返回 `auth-flow-not-found`，不会指向后来的尝试。每次尝试只保存在当前 hub 内存中；丢失 login 回执、断线或主机重启不能触发客户端自动再发 login。正常成功会清掉该后端的检测缓存，不自动替换已经运行的 Agent 会话。
+
+登录仅转发已识别的 Codex 官方设备网址、原生验证码和结构状态；原始 stdout/stderr 不进入安装进度、会话事件或诊断日志，终态清除挑战字段。状态探测和登录分别有10秒、15分钟的停止计时；清理仍等待自有进程 close，hub 退出也会等待登录清理，不能把计时值当作 Windows 所有后代进程已退出的证明。
+
+`acp:agy` 的主机 status 如实返回 `auth:'unknown'`、`method:'paste-code'`、`login:false`、`requiresTerminal:true` 和 `agy acp --login` 提示。其非 TTY 贴码流程尚未接通，login 返回 `auth-interactive-required`；没有自动输入授权码或伪造设备码。协议的 answer 请求须显式 loginId，当前有效的 Codex 尝试也不接受该操作（unsupported），不能据此宣称贴码流程已经实现。
 
 ## 7. 日志、图片与费用的不同生命周期
 
@@ -139,7 +167,37 @@ owner 可通过 `custom-agents`、`custom-agent-add`、`custom-agent-remove` 查
 
 桥不把伙伴私人记忆附加到外部 Agent 输入，也不默认注入手机能力 MCP。自定义命令注册不构成手机能力授权；未来的手机能力授权须由独立明确协议表达并保留原生审批门，不能从 backend 名称、Linux/ARM 环境或同一 sessionId 推断授权。
 
-## 9. 验证边界
+## 9. ask_dsh 与普通 DSH 会话
+
+桥在创建外部会话时，通过公开 `BackendHost.mcpServers` 借给它一个名为 `dsh` 的 stdio MCP 服务，唯一工具为 `ask_dsh`。目前 ACP 适配器会把这项配置交给 Agent；桥提供配置本身不证明 Claude 或 Codex 的原生后端已经接通。实现入口为 [dsh-ask.js](../../runtime/bridge/dsh-go-bridge/lib/agents/dsh-ask.js) 与 [dsh-ask-mcp.js](../../runtime/bridge/dsh-go-bridge/lib/agents/dsh-ask-mcp.js)。
+
+### 9.1 主机上下文与会话复用
+
+stdio 服务把工具调用转为回环 HTTP 请求：端点只监听 `127.0.0.1` 的随机端口，并要求创建服务时生成的令牌。主机还为每次外部进程打开尝试注册独立 context，在历史种子接纳后才将它绑定到实际 key。MCP 子进程从主机环境取得 contextId；工具参数只有 prompt 和可选的 session_id，不能自称另一个 key 或修改主机记录的 cwd。未绑定的 context 返回 `agent-session-not-ready`，未知或已结束的 context 返回 `agent-session-ended`。
+
+配置或打开失败、被丢弃的重复实例候选、会话关闭、后端结束和 hub 销毁都会撤销对应 context。重建同 key 不恢复旧 context；普通观察者断线不会终止进程 context。撤销 context 会中断其未结束调用，但不删除已经建立的普通 DSH 会话。
+
+每个外部 key 默认记住一个 DSH sessionId；首次非空问题创建普通 DSH 会话，后续省略 session_id 时复用。显式 session_id 优先，并成为这个 key 的后续默认。这个 ID 属于 DSH 会话，不是外部 Agent 的 key 或 sessionId。相同 key 的调用依次执行，在轮到自己时才读取默认 ID；关闭后恢复到同 key 可以继续使用 hub 生存期内记住的 ID，hub 重启后不持久化这份映射。
+
+不同 key 同时指向同一个显式 DSH 会话时，本服务只允许一个在处理，另一个返回 `dsh-session-busy`，不额外提交问题。公开 state 已有 running、queue 或 pendingInput 时，新非空问题也被拒绝；空 prompt 只等待已有工作，没有默认 ID 时不能用空 prompt 创建会话。这些检查只协调本服务内部的调用，不保证与 DSH Go 界面的并发提交形成原子互斥。
+
+### 9.2 回答、审批与取消
+
+工具调用普通 DSH SessionController，产生的会话显示在 DSH Go 列表中，审批与问题仍在 DSH Go 处理。它不自动回答问题、批准权限、复制其他会话的审批策略或直接授予外部 Agent 手机 MCP。Pi 是否实际接收临时 MCP 配置及 Claude/Codex 原生后端是否透传，须分别验证，不能由桥已经生成配置推断。
+
+非空 prompt 生成一次 requestId，并只派发一次。DSH 返回 input-required 时，工具说明正在等待用户处理；用户处理后可用同一 session_id 和空 prompt 再等。有新 prompt 的调用在 wait 返回 idle 时仍检查 turn/end：以提交前游标为下界，通过 `throughSeq` 将上界固定在同一次 wait 返回的 `state.cursor`，只读取这个事件窗口。已经出现部分文字也不能掩盖失败；非 completed 返回 failed，并转成 MCP `isError:true`，completed 才保留回答。空 prompt 只是等待既有工作，不承担这一新提交回合的失败判定。失败或结果未知都不自动重提 prompt。
+
+取消 MCP 请求、stdin 关闭或外部进程 context 撤销都会中断该次等待。收到 MCP cancellation 的调用不再输出回执，stdin 关闭后不再写 stdout；context 撤销中断回环连接时，仍在运行的 stdio 服务可以返回失败。若本次已尝试派发 prompt，异常清理只做一次公开 state 查询，按本次 requestId 匹配队列项的 rpcId，再以该项实际 id 调用 remove。没有提交身份的调用不清理队列，也不按文字、队首或最近回合猜归属。
+
+只要队列不可读、该项已经被领取，或读取后 remove 失败，就不能声明已撤回。原异常不会被改成撤回成功，也不会改用只带 sessionId 的 cancel。公开接口尚无按本次输入或目标回合原子取消的能力，已经开始的输入可能继续执行，之前的工具副作用也不会回滚。清理查询使用独立信号并等待底层结算，没有本入口另设的短超时；中断等待不等于任务已停止或立即完成清理。
+
+### 9.3 等待进度与超时
+
+等待在主机内按30秒切片继续，HTTP 仍是一次请求、一次最终响应。MCP 请求在 `params._meta.progressToken` 提供字符串或整数时，stdio 服务每30秒发送该 token 的 `notifications/progress`；0和空字符串有效，缺失或类型错误则不发。每个调用独立严格递增计数，只表示仍在等待，不表示已完成工作量；未知 total 省略。成功、失败、取消或 stdin 关闭后清理定时器，其他并发调用的计数不受影响。协议规则见 [MCP Progress](https://modelcontextprotocol.io/specification/2025-11-25/basic/utilities/progress)。
+
+[agy 当前官方 CLI MCP 文档](https://antigravity.google/docs/mcp/?tab=cli)给出的默认等待上限是工具调用180秒、连接及列工具300秒；这是文档值，不是对本机已装版本的实测。[MCP Lifecycle](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle#timeouts)允许客户端收到 progress 后选择重新计时，没有要求所有客户端如此。尚未实测 agy 是否发送 progressToken、是否据此重置180秒计时；本桥没有为 ACP 条目写入未经确认的 timeoutSeconds，30秒通知也不构成外部工具不会超时的保证。
+
+## 10. 验证边界
 
 `runtime/tests/bridge-agent-*.test.mjs` 以公开 AgentBackend/AgentSession 合同覆盖会话、订阅、输入和取消的行为；部分用真实 vendor 驱动本地假 ACP 子进程。`bridge-agent-remote-engine.test.mjs` 在提供 DSH_PREFIX 后使用实际 Registry/Cordis/Gateway；未提供时跳过，不算通过。
 

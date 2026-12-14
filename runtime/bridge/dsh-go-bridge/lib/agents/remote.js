@@ -6,6 +6,7 @@ import { AgentError, AgentHub } from './hub.js';
 import { agentFailure, agentString, createAgentCommands, runAgentCommand } from './commands.js';
 import { remoteAgentError, watchAgent } from './watch.js';
 import { readAgentImage } from './image-bytes.js';
+import { createDshAsk } from './dsh-ask.js';
 
 const SERVICE = 'dshGoAgents';
 export const AGENT_REMOTE_METADATA = {
@@ -65,14 +66,20 @@ export function createAgentRemote(ctx, { getHub }) {
 
 export function mountAgentHost(ctx, { hub: injected } = {}) {
   let hub = injected, disposed = false;
+  const ask = createDshAsk(() => ctx.get('sessionController'));
   const getHub = () => {
     if (disposed) throw new AgentError('disposed', 'agent hub is closed');
     return hub ??= new AgentHub({
       dataRoot: join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents'), logger: ctx.logger,
+      mcpServers: async cwd => [await ask.server(cwd)],
     });
   };
   ctx.provide(SERVICE, createAgentRemote(ctx, { getHub }));
   ctx.inject(['typert'], registryCtx => { registryCtx.get('typert').register(AGENT_REMOTE_METADATA); });
-  ctx.effect(() => () => { disposed = true; return hub?.dispose(); }, 'dsh-go-bridge: agent sessions');
+  ctx.effect(() => () => {
+    disposed = true;
+    ask.close();
+    return hub?.dispose();
+  }, 'dsh-go-bridge: agent sessions');
   return { getHub };
 }

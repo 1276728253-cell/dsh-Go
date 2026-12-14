@@ -16,7 +16,9 @@ function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 0 });
   const root = mkdtempSync(join(tmpdir(), 'agent-host-limits-'));
   const sessions = [];
-  const backend = { id: 'codex', async open() {
+  const hosts = [];
+  const backend = { id: 'codex', async open(_target, host) {
+    hosts.push(host);
     const id = `s${sessions.length + 1}`;
     const session = {
       ref: { backendId: 'codex', sessionId: id }, cwd: '/isolated', status, capabilities: {},
@@ -35,7 +37,7 @@ function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
     if (saved === undefined) delete process.env.DSH_GO_RUNTIME_ROOT;
     else process.env.DSH_GO_RUNTIME_ROOT = saved;
   });
-  return { hub, sessions };
+  return { hub, sessions, hosts };
 }
 
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -59,6 +61,16 @@ test('a phone retires an unobserved idle session after ten minutes, a computer a
       t.mock.timers.tick(2 * MINUTE);
       await settle();
       assert.equal(sessions[0].status, 'disposed');
+    });
+  }
+});
+
+test('a phone tells the backend its command sandbox is unavailable, a computer leaves it unknown', async t => {
+  for (const phone of [true, false]) {
+    await t.test(phone ? 'phone' : 'computer', async t => {
+      const { hub, hosts } = fixture(t, { phone });
+      await hub.start(create);
+      assert.equal(hosts[0].sandboxAvailable, phone ? false : undefined);
     });
   }
 });
