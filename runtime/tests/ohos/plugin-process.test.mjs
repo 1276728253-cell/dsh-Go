@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getEventListeners, once } from 'node:events';
@@ -184,4 +184,87 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.deepEqual(errors, []);
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
+});
+
+for (const scenario of [
+  { name: 'rebound options retain the original abort signal and reason', rebind: true, abort: true },
+  { name: 'rebound signal is detached from the original after natural close', rebind: true, abort: false },
+  { name: 'unchanged options retain the selected abort signal and reason', rebind: false, abort: true },
+  { name: 'unchanged signal is detached after natural close', rebind: false, abort: false },
+]) test(`spawn options snapshot: ${scenario.name}`, { timeout: 10000 }, async t => {
+  const f = await setup(t), original = new AbortController(), replacement = new AbortController();
+  const reason = new Error('snapshot request cancelled');
+  t.after(() => {
+    for (const signal of [original.signal, replacement.signal]) {
+      for (const listener of getEventListeners(signal, 'abort')) signal.removeEventListener('abort', listener);
+    }
+  });
+  const script = 'process.stdout.write("ready\\n");\n' + (scenario.abort ? 'setInterval(()=>{},1000);\n' : '');
+  const input = join(f.work, 'worker.cjs');
+  await writeFile(input, script);
+  const filesBefore = (await readdir(f.work)).sort();
+  const options = { cwd: f.work, signal: original.signal, killSignal: 'SIGKILL' };
+  const child = f.cp.spawn('node', ['worker.cjs'], options);
+  if (scenario.rebind) {
+    options.signal = replacement.signal;
+    if (scenario.abort) options.killSignal = 'SIGTERM';
+  }
+  const errors = [], order = [], exitEvents = [], closeEvents = [];
+  child.on('error', error => { errors.push(error); order.push('error'); });
+  child.on('spawn', () => order.push('spawn'));
+  child.on('exit', (code, signal) => { exitEvents.push({ code, signal }); order.push('exit'); });
+  child.on('close', (code, signal) => { closeEvents.push({ code, signal }); order.push('close'); });
+  const done = closed(child), ready = Promise.withResolvers();
+  const buffers = { stdout: [], stderr: [] }, ends = { stdout: 0, stderr: 0 };
+  let readySeen = false;
+  for (const label of ['stdout', 'stderr']) {
+    child[label]?.on('data', chunk => {
+      buffers[label].push(Buffer.from(chunk));
+      if (label === 'stdout' && Buffer.concat(buffers.stdout).includes(Buffer.from('ready\n'))) {
+        readySeen = true; ready.resolve(true);
+      }
+    });
+    child[label]?.on('end', () => ends[label]++);
+  }
+  child.stdin?.end();
+  if (scenario.abort && await Promise.race([ready.promise, done.then(() => false)])) original.abort(reason);
+  const termination = await done, jobOutcome = await child._job.done;
+  const streams = Object.fromEntries(['stdout', 'stderr'].map(label => {
+    const bytes = Buffer.concat(buffers[label]);
+    return [label, { text: bytes.toString('utf8'), hex: bytes.toString('hex'), bytes: bytes.length,
+      ended: child[label].readableEnded, endEvents: ends[label] }];
+  }));
+  const listeners = { original: getEventListeners(original.signal, 'abort').length,
+    replacement: getEventListeners(replacement.signal, 'abort').length };
+  const resources = { live: f.router.live.size, virtualPrepared: f.router.virtual.prepared.size,
+    nodePrepared: f.router.pluginNode.prepared.size, exitBarrier: await child._job.waitForExit(),
+    collectedKeys: Object.keys(child._job.collected) };
+  const filesAfter = (await readdir(f.work)).sort(), inputAfter = await readFile(input);
+  const temporaryEntries = (await readdir(f.router.temporaryRoot)).sort();
+  const observedErrors = errors.map(error => ({ name: error.name, code: error.code,
+    message: error.message, causeIsOriginal: error.cause === reason, causeMessage: error.cause?.message ?? null }));
+  t.diagnostic(JSON.stringify({ scenario, termination, jobOutcome, streams, order, exitEvents, closeEvents,
+    errors: observedErrors, listeners, readySeen, resources, filesBefore, filesAfter,
+    inputHex: inputAfter.toString('hex'), inputUnchanged: inputAfter.equals(Buffer.from(script)),
+    temporaryEntries, originalAborted: original.signal.aborted, replacementAborted: replacement.signal.aborted }));
+  assert.deepEqual({ streams, readySeen, resources, filesBefore, filesAfter,
+    inputUnchanged: inputAfter.equals(Buffer.from(script)), temporaryEntries }, {
+    streams: { stdout: { text: 'ready\n', hex: '72656164790a', bytes: 6, ended: true, endEvents: 1 },
+      stderr: { text: '', hex: '', bytes: 0, ended: true, endEvents: 1 } },
+    readySeen: true, resources: { live: 0, virtualPrepared: 0, nodePrepared: 0, exitBarrier: true, collectedKeys: [] },
+    filesBefore: ['worker.cjs'], filesAfter: ['worker.cjs'], inputUnchanged: true, temporaryEntries: [],
+  });
+  const expectedClose = scenario.abort ? { code: null, signal: 'SIGKILL' } : { code: 0, signal: null };
+  assert.deepEqual({ termination, jobOutcome, exitEvents, closeEvents, order, listeners,
+    child: { exitCode: child.exitCode, signalCode: child.signalCode, killed: child.killed },
+    errors: observedErrors.map(({ name, code, causeIsOriginal }) => ({ name, code, causeIsOriginal })),
+    originalAborted: original.signal.aborted, replacementAborted: replacement.signal.aborted }, {
+    termination: expectedClose, jobOutcome: { exitCode: expectedClose.code, signal: expectedClose.signal },
+    exitEvents: [expectedClose], closeEvents: [expectedClose],
+    order: scenario.abort ? ['spawn', 'error', 'exit', 'close'] : ['spawn', 'exit', 'close'],
+    listeners: { original: 0, replacement: 0 },
+    child: { exitCode: expectedClose.code, signalCode: expectedClose.signal, killed: scenario.abort },
+    errors: scenario.abort ? [{ name: 'AbortError', code: 'ABORT_ERR', causeIsOriginal: true }] : [],
+    originalAborted: scenario.abort, replacementAborted: false,
+  });
 });
