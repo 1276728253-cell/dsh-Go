@@ -144,6 +144,55 @@ static void jpeg_first_fit(void) {
   FX_REQUIRE(memcmp(copy, o.data, sizeof(copy)) == 0); release_output(&o);
   pass("jpeg-first-quality-fit-and-output-outlives-frame");
 }
+static void jpeg_icc_first_fit(void) {
+  FxConfig c = image_ndk_fixture_defaults(); c.jpeg_icc = true; image_ndk_fixture_reset(c);
+  DshImageFacts s = {0}, w = {0}; DshImageError e = {0}; DshImageFrame *f = open_ok(false, &s, &w);
+  DshImageEncoded o = {0};
+  DshImageTarget t = target(6, 4, DSH_IMAGE_CODEC_FORMAT_JPEG, image_ndk_clean_jpeg_size);
+  DshImageStatus r = backend->encode(f, &t, &o, &e);
+  const FxStats *st = image_ndk_fixture_stats();
+  if (r != DSH_IMAGE_OK)
+    fprintf(stderr, "JPEG_ICC_OBS status=%u stage=%s packs=%u verifyDecodes=%u cleanBytes=%zu\n",
+        (unsigned)r, e.stage ? e.stage : "-", st->packs, st->verification_decodes, image_ndk_clean_jpeg_size);
+  FX_REQUIRE(r == DSH_IMAGE_OK);
+  encoded_is(&o, 6, 4, t.format, 85, image_ndk_clean_jpeg_size, DSH_IMAGE_ENCODE_CAP);
+  FX_REQUIRE(st->packs == 1 && st->qualities[0] == 85 && st->verification_decodes == 1);
+  FX_REQUIRE(memcmp(o.data, image_ndk_clean_jpeg, o.size) == 0);
+  close_ok(&f); FX_REQUIRE(memcmp(o.data, image_ndk_clean_jpeg, o.size) == 0); release_output(&o);
+  pass("jpeg-generated-icc-is-removed-before-first-quality-fit");
+}
+static void jpeg_rejected_metadata(FxConfig c, const char *name) {
+  image_ndk_fixture_reset(c); DshImageFacts s = {0}, w = {0}; DshImageError e = {0};
+  DshImageFrame *f = open_ok(false, &s, &w); DshImageEncoded o = {0};
+  DshImageTarget t = target(6, 4, DSH_IMAGE_CODEC_FORMAT_JPEG, 4096);
+  DshImageStatus r = backend->encode(f, &t, &o, &e);
+  error_is(r, e, DSH_IMAGE_ENCODE_FAILED, "output-container", 0); output_empty(&o);
+  const FxStats *st = image_ndk_fixture_stats();
+  FX_REQUIRE(st->packs == 1 && st->output_sources == 0 && st->verification_decodes == 0);
+  close_ok(&f); pass(name);
+}
+static void jpeg_work_color(void) {
+  FxConfig c = image_ndk_fixture_defaults(); c.jpeg_icc = true; c.work_color = DISPLAY_P3;
+  image_ndk_fixture_reset(c); DshImageFacts s = {0}, w = {0}; DshImageError e = {0};
+  DshImageFrame *f = open_ok(false, &s, &w); DshImageEncoded o = {0};
+  DshImageTarget t = target(6, 4, DSH_IMAGE_CODEC_FORMAT_JPEG, 4096);
+  DshImageStatus r = backend->encode(f, &t, &o, &e);
+  error_is(r, e, DSH_IMAGE_TRANSFORM_FAILED, "pixel-not-srgb", 0); output_empty(&o);
+  const FxStats *st = image_ndk_fixture_stats();
+  FX_REQUIRE(st->packs == 0 && st->verification_decodes == 0);
+  close_ok(&f); pass("jpeg-work-color-mismatch-stops-before-packing");
+}
+static void jpeg_icc_output_color(void) {
+  FxConfig c = image_ndk_fixture_defaults(); c.jpeg_icc = true; c.output_color = DISPLAY_P3;
+  image_ndk_fixture_reset(c); DshImageFacts s = {0}, w = {0}; DshImageError e = {0};
+  DshImageFrame *f = open_ok(false, &s, &w); DshImageEncoded o = {0};
+  DshImageTarget t = target(6, 4, DSH_IMAGE_CODEC_FORMAT_JPEG, 4096);
+  DshImageStatus r = backend->encode(f, &t, &o, &e);
+  error_is(r, e, DSH_IMAGE_ENCODE_FAILED, "pixel-not-srgb", 0); output_empty(&o);
+  const FxStats *st = image_ndk_fixture_stats();
+  FX_REQUIRE(st->packs == 1 && st->verification_decodes == 1 && st->verification_options == FX_INDEX);
+  close_ok(&f); pass("jpeg-normalized-output-still-requires-observed-srgb");
+}
 static void webp_second_fit(void) {
   image_ndk_fixture_reset(webp_config()); DshImageFacts s = {0}, w = {0}; DshImageError e = {0};
   DshImageFrame *f = open_ok(false, &s, &w); DshImageEncoded o = {0}; DshImageTarget t = target(6, 4, DSH_IMAGE_CODEC_FORMAT_WEBP, 130);
@@ -212,7 +261,15 @@ static void normal(void) {
   output_failure(c, DSH_IMAGE_INVALID, "output-container-scan", 0, "truncated-owned-output-is-rejected-before-sdk-decode");
   c = webp_config(); c.output_alpha = PIXELMAP_ALPHA_TYPE_UNPREMULTIPLIED;
   output_failure(c, DSH_IMAGE_ENCODE_FAILED, "output-pixel-disagreement", 0, "output-alpha-is-an-observed-fact-not-an-option");
-  failed_open_owner(); FX_REQUIRE(passed == 15);
+  failed_open_owner();
+  c = image_ndk_fixture_defaults(); c.jpeg_icc = true; c.jpeg_comment = true;
+  jpeg_rejected_metadata(c, "jpeg-non-icc-metadata-is-not-stripped");
+  c = image_ndk_fixture_defaults(); c.jpeg_icc = true; c.jpeg_icc_count = 2;
+  jpeg_rejected_metadata(c, "jpeg-incomplete-icc-profile-is-not-stripped");
+  c = image_ndk_fixture_defaults(); c.jpeg_icc = true; c.jpeg_icc_duplicate = true;
+  jpeg_rejected_metadata(c, "jpeg-duplicate-icc-profile-is-not-stripped");
+  jpeg_work_color(); jpeg_icc_first_fit(); jpeg_icc_output_color();
+  FX_REQUIRE(passed == 21);
 }
 static void unconfirmed(void) {
   FxConfig c = webp_config(); c.fail_base_destroy = true; image_ndk_fixture_reset(c);

@@ -157,8 +157,8 @@
     },
     {
       "path": "runtime/tests/ohos/image-ndk-contract.c",
-      "bytes": 16961,
-      "sha256": "a3b1d9dd0292cd768ff8cb1449a00ac32bc5137a49f7485c5a2552b70a3abcd3",
+      "bytes": 20616,
+      "sha256": "292f5b27b6a9d7e324eeaec184e42529adb0543da4672d6655bf7f632a573110",
       "mode": "0644"
     },
     {
@@ -169,20 +169,20 @@
     },
     {
       "path": "runtime/tests/ohos/image-ndk-host.h",
-      "bytes": 2552,
-      "sha256": "80bbb9f64f0957082f5ba106574fc82a7fbdb4232fcb9715641c7421586344a0",
+      "bytes": 2821,
+      "sha256": "d99538fe83eb3dff6329908249cc73164eb93d84a9a9c2da104a11ca1645754c",
       "mode": "0644"
     },
     {
       "path": "runtime/tests/ohos/image-ndk-inputs.c",
-      "bytes": 2309,
-      "sha256": "e2aad4931fcb563b28aaf143c4444b0831b2695251813977b20da949a3dfc0f9",
+      "bytes": 7316,
+      "sha256": "7a71fe7e76d2add923a7a0ecb74496492b5c12bd1a5acbfb219ee622aaab9835",
       "mode": "0644"
     },
     {
       "path": "runtime/tests/ohos/image-ndk-sdk-fake.c",
-      "bytes": 22863,
-      "sha256": "2e3597d420cacd626e016ef5748089ab6acb3322dfbd109670ab208a855132cf",
+      "bytes": 24448,
+      "sha256": "df84c26dfbc8589cb17f9d5b0fd6a5e351d2a93a270cfb717dd7d238efe0bcb7",
       "mode": "0644"
     },
     {
@@ -205,8 +205,8 @@
     },
     {
       "path": "runtime/tests/ohos/image-ndk-oracle.json",
-      "bytes": 4770,
-      "sha256": "435038e1a89ffc841866620ba2a1dcc0fa7ca33d0ed38314515e2eabf84bf50d",
+      "bytes": 6019,
+      "sha256": "8e1cd2e1f20bf183a199833bd470429295aea2ae8e1831dfa581e867ebb6cf63",
       "mode": "0644"
     },
     {

@@ -22,10 +22,12 @@ typedef struct {
   Image_ErrorCode pack_error;
   bool truncate_packed_output;
   Image_ErrorCode base_decode_error, output_decode_error, output_color_error;
-  int base_color, output_color;
+  int base_color, work_color, output_color;
   int32_t base_format, output_format, base_alpha, output_alpha;
   bool base_hdr, output_hdr;
   bool fail_base_destroy;
+  bool jpeg_icc, jpeg_comment, jpeg_icc_duplicate;
+  uint8_t jpeg_icc_count;
 } FxConfig;
 typedef struct { const char *name; unsigned object_id; uint64_t a, b; } FxEvent;
 typedef struct {
@@ -57,4 +59,8 @@ extern const uint8_t image_ndk_rgb_png[];
 extern const size_t image_ndk_rgb_png_size;
 extern const uint8_t image_ndk_exif6_png[];
 extern const size_t image_ndk_exif6_png_size;
+extern const uint8_t image_ndk_clean_jpeg[];
+extern const size_t image_ndk_clean_jpeg_size;
+extern const uint8_t image_ndk_srgb_icc[];
+extern const size_t image_ndk_srgb_icc_size;
 #endif

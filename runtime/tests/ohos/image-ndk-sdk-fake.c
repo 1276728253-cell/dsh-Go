@@ -83,7 +83,8 @@ FxConfig image_ndk_fixture_defaults(void) {
   FxConfig c = {0};
   c.pack_sizes[0] = 240; c.pack_sizes[1] = 220; c.pack_sizes[2] = 200;
   c.pack_error = IMAGE_TOO_LARGE;
-  c.base_color = c.output_color = SRGB;
+  c.base_color = c.work_color = c.output_color = SRGB;
+  c.jpeg_icc_count = 1;
   c.base_format = PIXEL_FORMAT_RGBA_8888; c.output_format = PIXEL_FORMAT_RGB_888;
   c.base_alpha = c.output_alpha = PIXELMAP_ALPHA_TYPE_OPAQUE;
   return c;
@@ -223,6 +224,7 @@ Image_ErrorCode OH_PixelmapNative_Clone(OH_PixelmapNative *src, OH_PixelmapNativ
   unsigned i = stats.clones++; stats.clone_parent[i] = src->o.id;
   stats.clone_width[i] = src->width; stats.clone_height[i] = src->height;
   OH_PixelmapNative *m = NEW(maps, map_used, FX_MAP); Object own = m->o; *m = *src; m->o = own; m->role = FX_WORK;
+  m->color = config.work_color;
   *out = m; return IMAGE_SUCCESS;
 }
 Image_ErrorCode OH_PixelmapNative_ApplyRotate(OH_PixelmapNative *m, float angle) {
@@ -369,6 +371,14 @@ static void webp_packet(uint8_t *p, size_t size, uint32_t w, uint32_t h, uint32_
   p[23] = 0x9d; p[24] = 1; p[25] = 0x2a; le16(p + 26, w); le16(p + 28, h);
   p[size - 1] = (uint8_t)quality;
 }
+static size_t write_icc_segment(uint8_t *p) {
+  size_t size = image_ndk_srgb_icc_size;
+  FX_REQUIRE(size <= 65519);
+  p[0] = 0xff; p[1] = 0xe2; be16(p + 2, (unsigned)size + 16);
+  memcpy(p + 4, "ICC_PROFILE\0", 12); p[16] = 1; p[17] = config.jpeg_icc_count;
+  memcpy(p + 18, image_ndk_srgb_icc, size);
+  return size + 18;
+}
 Image_ErrorCode OH_ImagePackerNative_PackToDataFromPixelmap(OH_ImagePackerNative *p, OH_PackingOptions *o,
     OH_PixelmapNative *m, uint8_t *data, size_t *size) {
   ENTER(OH_ImagePackerNative_PackToDataFromPixelmap, p, FX_PACKER); valid(&o->o, FX_PACKING); valid(&m->o, FX_MAP);
@@ -383,13 +393,33 @@ Image_ErrorCode OH_ImagePackerNative_PackToDataFromPixelmap(OH_ImagePackerNative
   }
   unsigned qi = o->quality == 85 ? 0 : o->quality == 75 ? 1 : 2;
   size_t produced = config.pack_sizes[qi];
-  if (o->format == DSH_IMAGE_CODEC_FORMAT_JPEG) jpeg_packet(data, produced, m->width, m->height, o->quality);
-  else webp_packet(data, produced, m->width, m->height, o->quality);
-  if (config.truncate_packed_output) --produced;
   FX_REQUIRE(receipt_used < RECEIPTS);
   Receipt *receipt = &receipts[receipt_used++];
-  FX_REQUIRE(produced <= sizeof(receipt->data));
-  memcpy(receipt->data, data, produced); receipt->size = produced;
+  if (config.jpeg_icc) {
+    /* Independently construct the exact expected post-ICC bytes first. The
+     * production normalizer must not be used to manufacture this receipt. */
+    const size_t split = 20; /* After the fixed JPEG's complete JFIF APP0. */
+    static const uint8_t comment[] = {0xff, 0xfe, 0, 6, 'k', 'e', 'e', 'p'};
+    size_t kept = config.jpeg_comment ? sizeof(comment) : 0;
+    FX_REQUIRE(o->format == DSH_IMAGE_CODEC_FORMAT_JPEG && m->width == 6 && m->height == 4);
+    receipt->size = image_ndk_clean_jpeg_size + kept;
+    FX_REQUIRE(receipt->size <= sizeof(receipt->data));
+    memcpy(receipt->data, image_ndk_clean_jpeg, split);
+    if (kept) memcpy(receipt->data + split, comment, kept);
+    memcpy(receipt->data + split + kept, image_ndk_clean_jpeg + split, image_ndk_clean_jpeg_size - split);
+    memcpy(data, receipt->data, split);
+    produced = split + write_icc_segment(data + split);
+    if (config.jpeg_icc_duplicate) produced += write_icc_segment(data + produced);
+    memcpy(data + produced, receipt->data + split, receipt->size - split);
+    produced += receipt->size - split;
+    if (config.truncate_packed_output) --produced;
+  } else {
+    if (o->format == DSH_IMAGE_CODEC_FORMAT_JPEG) jpeg_packet(data, produced, m->width, m->height, o->quality);
+    else webp_packet(data, produced, m->width, m->height, o->quality);
+    if (config.truncate_packed_output) --produced;
+    FX_REQUIRE(produced <= sizeof(receipt->data));
+    memcpy(receipt->data, data, produced); receipt->size = produced;
+  }
   receipt->width = m->width; receipt->height = m->height; receipt->format = o->format;
   *size = produced; return IMAGE_SUCCESS;
 }

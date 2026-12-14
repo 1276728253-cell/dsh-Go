@@ -60,6 +60,30 @@
     {
       "name": "failed-open-retains-owner-and-borrowed-input-until-close",
       "contract": "实际 open 返回 SDK decode 错误后 frame 非空；输入由 caller 保持到成功 close，源码/选项所有权被正常释放"
+    },
+    {
+      "name": "jpeg-non-icc-metadata-is-not-stripped",
+      "contract": "真实backend编码的JPEG含ICC与COM；COM不得删去，仍output-container拒绝，未进入输出SDK解码"
+    },
+    {
+      "name": "jpeg-incomplete-icc-profile-is-not-stripped",
+      "contract": "仅有总片数2的第1片；不进入单片1/1正规化，保留原output-container拒绝"
+    },
+    {
+      "name": "jpeg-duplicate-icc-profile-is-not-stripped",
+      "contract": "两个1/1 profile不当作一个；保留原output-container拒绝"
+    },
+    {
+      "name": "jpeg-work-color-mismatch-stops-before-packing",
+      "contract": "base为SRGB但真实work getter由替身独立返回DISPLAY_P3；TRANSFORM_FAILED，无pack/verify"
+    },
+    {
+      "name": "jpeg-generated-icc-is-removed-before-first-quality-fit",
+      "contract": "fake packer向独立有效JPEG插入标准sRGB ICC；真实backend移除后85首档fit，只pack一次；receipt逐字节为预先保存的clean JPEG并进入原验证；close后输出仍有效"
+    },
+    {
+      "name": "jpeg-normalized-output-still-requires-observed-srgb",
+      "contract": "ICC正规化后进入输出解码，getter实际返回DISPLAY_P3仍ENCODE_FAILED/pixel-not-srgb，无输出"
     }
   ],
   "separateProcessCase": {
@@ -79,7 +103,7 @@
   "normalExit": 0,
   "fixtureAssertionExit": 70,
   "usageExit": 64,
-  "expectedNormalCaseCountPerPolicy": 15,
+  "expectedNormalCaseCountPerPolicy": 21,
   "expectedSeparateCaseCountPerPolicy": 1,
   "evidenceRules": [
     "normal 每条 PASS 名称恰一次，OBS 和最终 SUMMARY 各完整；正常 liveFakeObjects 全零",
