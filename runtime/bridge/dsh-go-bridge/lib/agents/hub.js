@@ -24,7 +24,9 @@
 // and a cancellation of it stays fenced until the session is closed.
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { useInstalledClaudeSdk } from './claude-sdk.js';
+import { installationOf, installAgent } from './agent-install.js';
+import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
@@ -37,6 +39,7 @@ export { AgentError };
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 const DETECT_TTL_MS = 30_000;
 const DETECT_TIMEOUT_MS = 20_000;
+const PHONE_ACP_DETECT_TIMEOUT_MS = 45_000;
 const MAX_LOG = 20_000;
 const MAX_IMAGES = 200;
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
@@ -62,37 +65,42 @@ export class AgentHub {
   #appVersion;
   #maxLive;
   #idleMs;
+  #phone;
   #module;
+  #custom;
   #detected = new Map();
   #live = new Map();
   #opening = Promise.resolve();
   #closing = new Set();
-  #installing;
-  #installListeners = new Set();
-  #installProgress;
+  #installing = new Map();
   #stopInstall = new AbortController();
   #login;
   #reaper;
   #load;
+  #mcpServers;
   #disposed = false;
 
-  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load } = {}) {
+  /** `mcpServers(cwd)`: the host's MCP servers a session opened in `cwd` gets (dsh-ask.js). */
+  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
-    const phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
+    this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
     this.#dataRoot = dataRoot;
+    this.#custom = new CustomAcpAgents(dataRoot);
     this.#logger = logger;
     this.#appVersion = appVersion;
-    this.#maxLive = maxLive ?? (phone ? 2 : 4);
-    this.#idleMs = idleMs ?? (phone ? 10 : 30) * 60_000;
+    this.#maxLive = maxLive ?? (this.#phone ? 2 : 4);
+    this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#load = load ?? (() => import(VENDOR.href));
+    this.#mcpServers = mcpServers;
     this.#reaper = setInterval(() => this.#reap(), 60_000);
     this.#reaper.unref?.();
   }
 
   async #backends() {
-    this.#module ??= this.#load().then(module => {
+    this.#module ??= this.#load().then(async module => {
       useInstalledClaudeSdk(module, this.#dataRoot);
-      const backends = [module.claudeBackend, module.codexBackend, ...module.ACP_PRESETS.map(spec => module.createAcpBackend(spec))];
+      const specs = [...module.ACP_PRESETS, ...await this.#custom.list()];
+      const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
       return { module, backends: new Map(backends.map(backend => [backend.id, backend])) };
     }).catch(error => {
       this.#module = undefined;
@@ -101,10 +109,13 @@ export class AgentHub {
     return this.#module;
   }
 
-  #host(backendId, cwd, locale) {
+  #host(backendId, cwd, locale, mcpServers) {
     const logger = this.#logger;
     return {
       cwd,
+      mcpServers,
+      // proot has neither bubblewrap nor Landlock.
+      ...(this.#phone ? { sandboxAvailable: false } : {}),
       dataDir: join(this.#dataRoot, 'backends', backendId.replace(/[^A-Za-z0-9._-]/g, '-')),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
@@ -123,56 +134,84 @@ export class AgentHub {
       let detection = !refresh && cached?.cwd === cwd && cached.locale === host.locale()
         && Date.now() - cached.at < DETECT_TTL_MS ? cached.detection : undefined;
       if (detection === undefined) {
-        detection = await withTimeout(
-          backend.detect(host).catch(() => ({ installed: false })),
-          DETECT_TIMEOUT_MS,
-          { installed: false, hint: 'detection timed out' },
-        );
+        detection = await this.#detect(backend, host);
         this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
       }
+      const install = !detection.installed && installationOf(backend.id, module);
       return {
         id: backend.id,
         label: backend.descriptor.label,
         kind: kindOf(backend.id),
+        ...(backend.id.startsWith('acp:custom-') ? { custom: true } : {}),
         ...detection,
         // Claude's login needs a browser callback on the host, which the App cannot give.
         ...(backend.id === 'claude' ? { loginInSession: false } : {}),
-        ...(backend.id === 'claude' && !detection.installed ? { install: { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION } } : {}),
+        ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
         resumable: backend.catalog !== undefined,
       };
     }));
     return rows;
   }
 
-  /** Install a backend's missing host component (only the Claude SDK today); every caller sees its progress. */
-  async install(backendId, onProgress) {
-    if (backendId !== 'claude') throw new AgentError('unsupported', `${backendId} has nothing to install`);
-    const { module } = await this.#backends();
-    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    if (onProgress) {
-      this.#installListeners.add(onProgress);
-      if (this.#installProgress) onProgress(this.#installProgress);
-    }
-    this.#installing ??= this.#installClaude(module).finally(() => { this.#installing = undefined; this.#installProgress = undefined; });
-    try {
-      return await this.#installing;
-    } finally {
-      this.#installListeners.delete(onProgress);
-    }
+  #detect(backend, host) {
+    return withTimeout(
+      backend.detect(host).catch(() => ({ installed: false })),
+      this.#phone && kindOf(backend.id) === 'acp' ? PHONE_ACP_DETECT_TIMEOUT_MS : DETECT_TIMEOUT_MS,
+      { installed: false, hint: 'detection timed out' },
+    );
   }
 
-  async #installClaude(module) {
-    const result = await installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION, {
+  /** Configuration queries never probe the configured commands. */
+  async customAgents() { return (await this.#custom.list()).map(customAgentRow); }
+
+  async addCustomAgent(raw) {
+    const { module, backends } = await this.#backends();
+    const spec = await this.#custom.add(raw);
+    const backend = module.createAcpBackend(spec);
+    backends.set(backend.id, backend);
+    return customAgentRow(spec);
+  }
+
+  async removeCustomAgent(id) {
+    const { backends } = await this.#backends();
+    await this.#custom.remove(id);
+    backends.delete(id);
+    this.#detected.delete(id);
+  }
+
+  /** Each backend owns one install job; joining callers share only that job's progress. */
+  async install(backendId, onProgress) {
+    const { module, backends } = await this.#backends();
+    const backend = backends.get(backendId);
+    if (!backend || !installationOf(backendId, module)) throw new AgentError('unsupported', `${backendId} has nothing to install`);
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    let job = this.#installing.get(backendId);
+    if (!job) {
+      job = { listeners: new Set(), progress: undefined };
+      this.#installing.set(backendId, job);
+      job.promise = this.#installBackend(backend, module, job).finally(() => {
+        this.#detected.delete(backendId);
+        this.#installing.delete(backendId);
+      });
+    }
+    if (onProgress) {
+      job.listeners.add(onProgress);
+      if (job.progress) onProgress(job.progress);
+    }
+    try { return await job.promise; }
+    finally { job.listeners.delete(onProgress); }
+  }
+
+  async #installBackend(backend, module, job) {
+    const result = await installAgent(backend.id, module, this.#dataRoot, {
       signal: this.#stopInstall.signal,
+      verify: () => this.#detect(backend, this.#host(backend.id, process.cwd())),
       onProgress: progress => {
-        this.#installProgress = progress;
-        for (const listener of this.#installListeners) listener(progress);
+        job.progress = progress;
+        for (const listener of job.listeners) listener(progress);
       },
     });
-    if (result.ok && !this.#disposed) {
-      useInstalledClaudeSdk(module, this.#dataRoot);
-      this.#detected.delete('claude');
-    }
+    if (result.ok && !this.#disposed && backend.id === 'claude') useInstalledClaudeSdk(module, this.#dataRoot);
     return result;
   }
 
@@ -201,9 +240,10 @@ export class AgentHub {
   }
 
   async #start({ backendId, target, locale }) {
+    // Removing a registration only prevents future processes, not reattachment.
+    if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
-    if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
       if (this.#closing.size > 0) {
@@ -217,7 +257,8 @@ export class AgentHub {
     }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
-    const session = await backend.open(target, this.#host(backendId, cwd, locale));
+    const mcpServers = await this.#mcpServers?.(cwd);
+    const session = await backend.open(target, this.#host(backendId, cwd, locale, mcpServers));
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
       // The backend resolved the target to a session that is already live.
@@ -482,7 +523,7 @@ export class AgentHub {
     this.#disposed = true;
     clearInterval(this.#reaper);
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, this.#installing?.catch(() => {}), this.#login?.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login?.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();

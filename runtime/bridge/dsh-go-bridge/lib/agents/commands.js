@@ -56,6 +56,16 @@ export function createAgentCommands(hub, {
   push = () => {},
 } = {}) {
   return {
+    async 'custom-agents'() {
+      return { agents: await hub.customAgents() };
+    },
+    async 'custom-agent-add'(message) {
+      return hub.addCustomAgent(message.agent);
+    },
+    async 'custom-agent-remove'(message) {
+      await hub.removeCustomAgent(str(message.backend, 128) ?? '');
+      return {};
+    },
     async list(message) {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true }), live: hub.liveSessions() };
     },
