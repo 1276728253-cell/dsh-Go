@@ -53,10 +53,11 @@ export async function validateReferencePins(pins) {
 }
 
 export function mediaMeta(request, rid, status, job) {
+  const aspect = request.aspect ?? Object.entries(request.model.aspectSizes ?? {}).find(([, size]) => size === request.size)?.[0];
   return { v: 1, rid, kind: request.model.kind, status, ...(job ? { job } : {}), items: [],
     request: { provider: request.service.provider, model: request.model.id, label: request.model.label,
       n: request.n ?? 1, refs: request.refs?.length ?? 0,
-      ...(request.aspect ? { aspect: request.aspect } : {}), ...(request.quality ? { quality: request.quality } : {}),
+      ...(aspect ? { aspect } : {}), ...(request.quality ? { quality: request.quality } : {}),
       ...(request.resolution ? { resolution: request.resolution } : {}),
       ...(request.seconds ? { seconds: request.seconds } : {}) }, prompt: request.prompt };
 }
