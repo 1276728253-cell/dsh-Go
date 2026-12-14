@@ -494,7 +494,7 @@ export class AgentHub {
     if (this.#live.get(live.key) !== live) return;
     this.#updateTurns(live, batch);
     this.#publish(live, batch);
-    if (live.session.status === 'disposed') {
+    if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
       this.#live.delete(live.key);
       void this.#retire(live, false);
       live.unsubscribe?.();
@@ -527,7 +527,10 @@ export class AgentHub {
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
     const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, events };
-    for (const client of live.clients) client(message);
+    for (const client of live.clients) {
+      if (this.#live.get(live.key) !== live) break;
+      client(message);
+    }
   }
 
   #updateTurns(live, batch) {
