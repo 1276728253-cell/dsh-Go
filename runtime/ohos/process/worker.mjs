@@ -2,10 +2,8 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { Bash, defineCommand } from './build/just-bash/index.js';
 import { createFilesystem } from './filesystem.mjs';
 import { shellCommands, unavailableMessage } from './commands.mjs';
-import { executeRg } from './rg.mjs';
 import { createOwnedGitClient } from './owned-client.mjs';
 import { createLinuxForwardClient } from './linux-forward.mjs';
-import { executeGit } from './git.mjs';
 import { createFetch } from '../net/fetch.mjs';
 import { createHttpDispatcher } from '../net/dispatcher.mjs';
 import { nodeCommand } from './node-command.mjs';
@@ -31,9 +29,13 @@ const bash = new Bash({
   javascript: false,
   defenseInDepth: false,
   customCommands: [
-    defineCommand('rg', executeRg),
+    defineCommand('rg', async (args, context) => {
+      const { executeRg } = await import('./rg.mjs');
+      return executeRg(args, context);
+    }),
     defineCommand('git', async (args, context) => {
       if (workspaceGrant) return unsupportedGrantCommand();
+      const { executeGit } = await import('./git.mjs');
       const dispatcher = createHttpDispatcher({ proxyEnv: Object.fromEntries(context.env) });
       try { return await executeGit(args, { ...context, ownedGit: ownedGitClient.api, fetch: createFetch(dispatcher) }); }
       finally { await dispatcher.destroy(); }
