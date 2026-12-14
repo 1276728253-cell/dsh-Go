@@ -194,25 +194,17 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
 
   test(`${name}: dispose waits for an independent status CLI to close`, async t => {
     const { root, login, auth } = fixture(t, { impl, holdStatus: true });
-    let outcome;
-    const checking = auth({ backend: 'codex', action: 'status' }).then(
-      value => { outcome = { value }; }, error => { outcome = { error }; },
-    );
+    let settled = false;
+    const checking = auth({ backend: 'codex', action: 'status' }).finally(() => { settled = true; });
     try {
       await appeared(root, 'status-ready');
       const pid = Number(readFileSync(join(root, 'status-ready'), 'utf8'));
       await login.dispose();
-      const settledAtDispose = outcome !== undefined;
-      let statusAliveAtDispose = true;
-      try { process.kill(pid, 0); }
-      catch (error) { if (error.code !== 'ESRCH') throw error; statusAliveAtDispose = false; }
-      assert.deepEqual({ settledAtDispose, statusAliveAtDispose }, {
-        settledAtDispose: true, statusAliveAtDispose: false,
-      });
+      assert.equal(settled, true);
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     } finally {
       writeFileSync(join(root, 'release-status'), '');
       await checking;
-      await login.dispose();
     }
   });
 

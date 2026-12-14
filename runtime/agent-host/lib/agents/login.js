@@ -41,7 +41,7 @@ function codexCommand() {
   throw new AgentError('not-installed', 'install Codex on this host before signing in');
 }
 
-function codexStatus([file, ...args], signal, job) {
+async function codexStatus([file, ...args], signal, job) {
   // `login status` leaves out keys in the environment, which Codex uses too.
   if (['OPENAI_API_KEY', 'CODEX_API_KEY'].some(name => process.env[name]?.trim())) return 'ok';
   return new Promise(resolve => {
@@ -101,10 +101,10 @@ export class AgentLogin {
     if (action === 'status') {
       let auth = 'unknown';
       if (!unfinished(current)) {
-        const check = Promise.resolve(codexStatus(codexCommand(), this.#stop.signal));
+        const check = codexStatus(codexCommand(), this.#stop.signal);
         this.#checks.add(check);
-        try { auth = await check; }
-        finally { this.#checks.delete(check); }
+        auth = await check;
+        this.#checks.delete(check);
       }
       // A login may start while a standalone status check is still running.
       const active = this.#jobs.get(backend);
