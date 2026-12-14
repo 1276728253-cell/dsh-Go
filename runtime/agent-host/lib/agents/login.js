@@ -5,7 +5,7 @@
 // the App can only point at the host terminal.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { AgentError } from './errors.js';
@@ -22,7 +22,7 @@ function codexCommand() {
   for (const directory of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
     for (const name of names) {
       const file = join(directory, name);
-      if (!existsSync(file)) continue;
+      if (!existsSync(file) || !statSync(file).isFile()) continue;
       if (name === 'codex.cmd') {
         const entry = join(directory, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
         if (existsSync(entry)) return [process.execPath, entry];
