@@ -1,0 +1,14 @@
+# Avoid an extra attachment copy before Blob snapshots ordinary byte views; preserve shared-buffer compatibility (connection-binary-copy.test.mjs).
+--- a/node_modules/@deepseek-ai/dsh-client-connection/lib/index.js
++++ b/node_modules/@deepseek-ai/dsh-client-connection/lib/index.js
+@@ -573,7 +573,9 @@
+ 	const parts = new FormData();
+ 	const attachmentMetadata = attachments.map((attachment, index) => {
+ 		const part = `bytes-${index}`;
+-		parts.set(part, new Blob([new Uint8Array(attachment.bytes)]));
++		// Blob snapshots ordinary views; only shared or unproven backing needs a separate copy.
++		const bytes = attachment.bytes.buffer instanceof ArrayBuffer ? attachment.bytes : new Uint8Array(attachment.bytes);
++		parts.set(part, new Blob([bytes]));
+ 		return {
+ 			path: [...attachment.path],
+ 			codec: "bytes",
