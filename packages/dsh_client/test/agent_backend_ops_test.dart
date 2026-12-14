@@ -96,10 +96,8 @@ void main() {
       expect(result.tail, ['failed']);
       socket.handle = null;
       socket.result = {'ok': true};
-      expect(await channel.install('codex'), null);
-      socket.result = {'ok': false, 'tail': ['again']};
-      expect(await channel.install('codex'), ['again']);
-      expect(socket.sent.map((r) => (r['op'], r['backend'])), [('install', 'codex'), ('install', 'codex'), ('install', 'codex')]);
+      expect((await channel.installBackend('codex')).ok, true);
+      expect(socket.sent.map((r) => (r['op'], r['backend'])), [('install', 'codex'), ('install', 'codex')]);
     } finally { await channel.dispose(); }
     await closed.future;
   });

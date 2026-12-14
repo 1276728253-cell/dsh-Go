@@ -575,12 +575,6 @@ class AgentChannel {
   Future<AgentInstallResult> installBackend(String backend) async => AgentInstallResult.fromJson(
     await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));
 
-  /// Installs a backend's missing Host component; null on success, output tail on failure.
-  Future<List<String>?> install(String backend) async {
-    final result = await installBackend(backend);
-    return result.ok ? null : result.tail;
-  }
-
   Future<Object?> request(
     String op,
     Map<String, Object?> args, {
