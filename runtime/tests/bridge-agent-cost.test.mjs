@@ -23,7 +23,7 @@ function snapshot(hub, key) {
   return view;
 }
 
-function fixture(t, { seeds = [], sameKey = false } = {}) {
+function fixture(t, { seeds = [], duringHistory = [], sameKey = false } = {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'agent-cost-'));
   const sessions = [];
   const backend = {
@@ -34,7 +34,10 @@ function fixture(t, { seeds = [], sameKey = false } = {}) {
       const listeners = new Set();
       const session = {
         ref: { backendId: 'codex', sessionId }, cwd: '/w', status: 'idle', capabilities: {},
-        async history() { return [{ type: 'session.ready', sessionId, cwd: '/w', model: 'test' }, ...seed]; },
+        async history() {
+          session.emit(duringHistory);
+          return [{ type: 'session.ready', sessionId, cwd: '/w', model: 'test' }, ...seed];
+        },
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
         emit(batch) { for (const listener of listeners) listener(batch, { replay: false }); },
         queued(batch) {
@@ -106,6 +109,18 @@ test('public turn identity makes replay idempotent without sorting turn, time or
   sessions[0].emit([history[1], end(3, latest, 1), history[1]]);
   assert.deepEqual(snapshot(hub, key).cost, latest, 'an already accepted terminal cannot restore its older report');
   assert.deepEqual(seen.at(-1).cost, latest);
+});
+
+test('a cost reported while history loads follows the seed without replaying its old cost', async t => {
+  const old = report(9);
+  const latest = report(2, 'EUR');
+  const { hub, start } = fixture(t, {
+    seeds: [turn(1, old)],
+    duringHistory: [...turn(2, latest), end(1, old)],
+  });
+  const key = await start();
+  assert.deepEqual(snapshot(hub, key).cost, latest);
+  assert.deepEqual(hub.liveSessions()[0].cost, latest);
 });
 
 test('log eviction does not forget the latest report or accepted terminal identities', async t => {

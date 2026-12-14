@@ -328,7 +328,7 @@ test('image refs become descriptors in relayed events and the image route serves
     { type: 'user.message', id: 'u', anchor: 'u', seq: 1, time: 1, source: 'user', text: 'look', blocks: [], images: [imageRef('u1', png, { mediaType: 'image/png', name: 'shot.png', bytes: 4, path: '/home/me/shot.png' })] },
   ] });
   const { hub, cleanup } = hubWith(fake);
-  const routes = createAgentRoutes({}, { send, hub });
+  const routes = createAgentRoutes({ send, getHub: () => hub });
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://bridge.invalid');
     if (!await routes.handle(req, res, url.pathname, url)) send(res, 404, {});
