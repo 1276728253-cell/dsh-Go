@@ -476,6 +476,10 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change('chunks/chunk-TUQG2YRH.js', 'if(e!=="0"&&e!=="")return e;e=r',
            'if(e==="0"||e==="")e=r')
 
+    # Explicit tab stops imply whole-line blank conversion, including lists.
+    change_many('chunks/chunk-2VWG4LDT.js', 'e.tabStops=l,',
+                'e.tabStops=l,e.allBlanks=!0,', 4)
+
     # wc -m and -c are independent columns, including combined options and totals.
     wc = 'chunks/chunk-P5BOIHWV.js'
     change(wc, 'x(r,o,n,c,"",0)', 'x(r,o,n,c,"",0,l,e)')
