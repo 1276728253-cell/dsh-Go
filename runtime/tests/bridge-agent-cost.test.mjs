@@ -87,12 +87,19 @@ test('public turn identity makes replay idempotent without sorting turn, time or
 
 class Socket extends EventEmitter {
   sent = [];
-  send(text) { this.sent.push(JSON.parse(text)); return true; }
+  pending = new Map();
+  send(text) {
+    const message = JSON.parse(text);
+    this.sent.push(message);
+    this.pending.get(message.id)?.(message);
+    return true;
+  }
   async request(frame) {
+    const response = new Promise(resolve => this.pending.set(frame.id, resolve));
     this.emit('message', JSON.stringify(frame));
-    await new Promise(resolve => setImmediate(resolve));
-    const reply = this.sent.find(message => message.id === frame.id);
-    assert.equal(reply?.ok, true);
+    const reply = await response;
+    this.pending.delete(frame.id);
+    assert.equal(reply.ok, true);
     return reply.result;
   }
 }
