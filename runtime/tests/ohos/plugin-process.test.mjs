@@ -185,3 +185,38 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const sample of [
+  { label: 'null args and pre-aborted signal', args: null, aborted: true },
+  { label: 'undefined args and pre-aborted signal', args: undefined, aborted: true },
+  { label: 'empty args and pre-aborted signal', args: [], aborted: true },
+  { label: 'options in second position', secondOptions: true, aborted: true },
+  { label: 'null args and active signal', args: null, aborted: false },
+]) test(`spawn null args preserve options: ${sample.label}`, { timeout: 10000 }, async t => {
+  const f = await setup(t), file = 'dsh-go-null-spawn-args-test-command';
+  if (process.env.DSH_GO_OHOS_SIM_PLATFORM === 'openharmony') {
+    assert.equal(process.platform, 'openharmony');
+    assert(process.execArgv.includes('--jitless'));
+    assert.equal(typeof WebAssembly, 'undefined');
+  }
+  assert.equal(f.router.linux, undefined);
+  const controller = new AbortController();
+  if (sample.aborted) controller.abort();
+  const options = Object.freeze({ cwd: f.work, signal: controller.signal });
+  const child = sample.secondOptions ? f.cp.spawn(file, options) : f.cp.spawn(file, sample.args, options);
+  assert(child instanceof f.cp.ChildProcess);
+  const order = [], errors = [];
+  child.on('error', error => { errors.push(error); order.push('error'); });
+  for (const event of ['spawn', 'exit', 'close']) child.on(event, () => order.push(event));
+  assert.deepEqual(await closed(child), { code: null, signal: null });
+  assert.deepEqual(order, ['error', 'close']);
+  assert.equal(errors.length, 1);
+  assert.equal(child.spawnfile, file);
+  assert.deepEqual(child.spawnargs, [file]);
+  assert.deepEqual(child.stdio, [null, null, null]);
+  assert.equal(child.killed, false);
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
+  assert.equal(f.router.live.size, 0);
+  assert.equal(f.router.virtual.prepared.size + f.router.pluginNode.prepared.size, 0);
+  assert.equal(errors[0].code, sample.aborted ? 'ABORT_ERR' : 'ERR_OHOS_NO_SPAWN');
+});
