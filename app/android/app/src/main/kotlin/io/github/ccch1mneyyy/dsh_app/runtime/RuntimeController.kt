@@ -1400,12 +1400,12 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             val now = SystemClock.elapsedRealtime()
             val delay = SafePolicy.autoRestartDelay(f.kind, code, readyAt?.let { now - it }, autoRestarts.toList(), now)
             if (!outcome.restartSafe && delay != null && DshService.isRunning) {
-                // Killed from outside after a good run (memory pressure, a phantom-process sweep): try again.
+                // The classifier does not establish the cause of this unexpected exit.
                 autoRestarts.removeAll { now - it >= 600_000L }
                 autoRestarts.addLast(now)
                 val gen = runGen
                 setPhase(Phase.STARTING)
-                log("[dsh-app] killed from outside; restarting in ${delay / 1000}s", "system")
+                log("[dsh-app] DSH exited unexpectedly (code $code); restarting in ${delay / 1000}s", "system")
                 main.postDelayed({
                     if (gen == runGen && stopGen < gen && phase == Phase.STARTING && process == null && DshService.isRunning) {
                         startProcess()
