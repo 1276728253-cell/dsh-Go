@@ -32,6 +32,7 @@ if (process.env.STUBBORN) {
   return;
 }
 console.log('package:' + id);
+if (process.env.EXTRA_OUTPUT) console.log(process.env.EXTRA_OUTPUT);
 for (const spec of packages) {
   const split = spec.lastIndexOf('@');
   const pkg = spec.slice(0, split), version = spec.slice(split + 1);
@@ -92,7 +93,8 @@ async function fixture(body, options = {}) {
         },
         async open() {throw new Error('installation must not open a session');},
       });
-      const hub = new AgentHub({dataRoot:join(root,'data'),load:async()=>({
+      const diagnostics = [];
+      const hub = new AgentHub({dataRoot:join(root,'data'),logger:{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)},load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
         ACP_PRESETS:[{key:'pi',label:'Pi'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
         useClaudeSdkModule(){},
@@ -106,6 +108,7 @@ async function fixture(body, options = {}) {
         PATH: bin, FIXTURE_ROOT: root,
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
         STUBBORN: options.stubborn ? '1' : '', FAIL_DOWNLOAD: options.failDownload ? '1' : '', OLD_DETECT: options.oldDetect ? '1' : '',
+        EXTRA_OUTPUT: options.output ?? '',
       },
     });
     const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -142,6 +145,26 @@ test('per-backend installs coalesce requests and isolate progress while refreshi
   assert.ok(result.p.every(e => e.text !== 'package:codex'));
   assert.ok([result.a, result.b, result.p].every(events => events.at(-1).stage === 'complete'));
   assert.ok(result.after.filter(row => ['codex', 'acp:pi'].includes(row.id)).every(row => row.installed && row.install === undefined));
+});
+
+test('coalesced installation output reaches the diagnostic logger once without credentials', async () => {
+  const output = 'install detail: Bearer synthetic-install-token; npm_synthetic_key; https://example.invalid/private?token=synthetic-url-token';
+  const result = await fixture(`
+    const first=[],second=[];
+    const results=await Promise.all([
+      hub.install('codex',event=>first.push(event)),hub.install('codex',event=>second.push(event)),
+    ]);
+    console.log(JSON.stringify({results,first,second,diagnostics}));
+  `, { output });
+  assert.ok(result.results.every(value => value.ok));
+  const lines = result.diagnostics.filter(line => line.includes('install detail:'));
+  assert.equal(lines.length, 1, 'one install job emits each output line once, regardless of observers');
+  for (const line of [...lines, ...result.first.map(event => event.text ?? ''), ...result.second.map(event => event.text ?? '')]) {
+    for (const secret of ['synthetic-install-token', 'npm_synthetic_key', 'synthetic-url-token', '/private']) {
+      assert.equal(line.includes(secret), false);
+    }
+  }
+  assert.match(lines[0], /https:\/\/example\.invalid/);
 });
 
 test('disposing settles every backend install after its child exits', async () => {
