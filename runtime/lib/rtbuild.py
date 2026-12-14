@@ -1515,6 +1515,8 @@ def cmd_assemble(args):
         report.setdefault("extraDebs", []).append({"package": pkg, "deb": os.path.basename(deb),
                                                     "files": len(listed) - 1,
                                                     "maintainerScriptsNotRun": scripts})
+        # Drop archive containers before reading the next package or layer.
+        del ctl_tar, data_tar, t
     if any(d.get("package") == "ca-certificates" for d in report.get("extraDebs", [])):
         install_ca_bundle(entries, report)
 
