@@ -79,7 +79,13 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
   void _send([SendMode mode = SendMode.queue]) {
     final text = _input.text;
     if (text.trim().isEmpty) return;
-    final palette = _palette(_commandsOf(ref.read(agentChatProvider)));
+    final view = ref.read(agentChatProvider);
+    // An ACP agent takes one prompt at a time: the draft waits for the turn.
+    if (view.running && !view.acceptsWhileRunning) {
+      showBriefNotice(context, context.l10n.agentBackendBusy);
+      return;
+    }
+    final palette = _palette(_commandsOf(view));
     if (palette case PaletteMatches(:final commands, typed: true) when commands.isNotEmpty) {
       return _pick(commands.first);
     }

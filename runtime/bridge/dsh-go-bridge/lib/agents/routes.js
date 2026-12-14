@@ -32,16 +32,15 @@ function dataRoot() {
 const str = (value, max = 4096) => (typeof value === 'string' && value.length <= max ? value : undefined);
 const bad = message => new AgentError('bad-request', message);
 
+/** Agents start as plain processes: no shell expands `~`, so the bridge does. */
+const folderOf = cwd => (cwd === '~' ? homedir() : cwd?.startsWith('~/') ? join(homedir(), cwd.slice(2)) : cwd);
+
 function targetOf(raw) {
   if (!raw || !TARGET_KINDS.has(raw.kind)) throw bad('target.kind must be create or resume');
-  if (raw.kind === 'create') {
-    const cwd = str(raw.cwd);
-    if (!cwd) throw bad('target.cwd is required');
-    return { kind: 'create', cwd };
-  }
+  if (raw.kind === 'create') return { kind: 'create', cwd: folderOf(str(raw.cwd)) || homedir() };
   const sessionId = str(raw.sessionId, 512);
   if (!sessionId) throw bad('target.sessionId is required');
-  const cwd = str(raw.cwd);
+  const cwd = folderOf(str(raw.cwd));
   return { kind: 'resume', sessionId, ...(cwd ? { cwd } : {}) };
 }
 

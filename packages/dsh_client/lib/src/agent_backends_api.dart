@@ -387,14 +387,14 @@ class AgentChannel {
   Future<AgentBackendsSnapshot> list({String lang = 'zh', bool refresh = false}) async =>
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
 
-  Future<AgentAttachment> create(String backend, {required String cwd, String lang = 'zh'}) async =>
-      AgentAttachment.fromJson(
-        await request('open', {
-          'backend': backend,
-          'target': {'kind': 'create', 'cwd': cwd},
-          'lang': lang,
-        }),
-      );
+  /// A null [cwd] starts in the Host's home folder.
+  Future<AgentAttachment> create(String backend, {String? cwd, String lang = 'zh'}) async => AgentAttachment.fromJson(
+    await request('open', {
+      'backend': backend,
+      'target': {'kind': 'create', 'cwd': ?cwd},
+      'lang': lang,
+    }),
+  );
 
   Future<AgentAttachment> resume(String backend, String sessionId, {String? cwd, String lang = 'zh'}) async =>
       AgentAttachment.fromJson(

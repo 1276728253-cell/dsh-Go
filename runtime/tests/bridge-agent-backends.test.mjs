@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
@@ -243,6 +243,19 @@ test('the channel opens a session, relays input and decisions, and detaches on c
     session.emit([{ type: 'turn.end', turn: 1, reason: { kind: 'completed' }, time: 2 }]);
     assert.equal(socket.sent.length, before, 'a closed channel is detached');
     assert.equal(session.disposed, false, 'closing the channel leaves the session running');
+  } finally { await cleanup(); }
+});
+
+test('a new session without a folder starts in the home folder, and ~ is expanded', async () => {
+  const fake = fakeModule();
+  const { hub, cleanup } = hubWith(fake);
+  try {
+    const socket = new FakeSocket();
+    serve(socket, hub);
+    await socket.request({ id: 1, op: 'open', backend: 'codex', target: { kind: 'create' } });
+    await socket.request({ id: 2, op: 'open', backend: 'codex', target: { kind: 'create', cwd: '~/work' } });
+    await socket.request({ id: 3, op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/w' } });
+    assert.deepEqual(fake.opened.map(session => session.cwd), [homedir(), join(homedir(), 'work'), '/w']);
   } finally { await cleanup(); }
 });
 

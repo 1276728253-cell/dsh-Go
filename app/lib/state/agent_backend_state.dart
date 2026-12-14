@@ -270,7 +270,7 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   void _settlePending() {
     final pending = _pending;
-    if (pending != null && _transcript.hasUserMessage(pending.requestId)) _pending = null;
+    if (pending != null && _transcript.recorded(pending.requestId)) _pending = null;
   }
 
   AgentChatView _view({
@@ -294,13 +294,13 @@ class AgentChatController extends Notifier<AgentChatView> {
   );
 
   /// The folder a new session starts in: the drawer's workspace, else the
-  /// Host's default.
-  String _cwd() {
+  /// Host's default (null: the Host's home).
+  String? _cwd() {
     final workspace = ref.read(selectedWorkspaceProvider);
     if (workspace != null) return workspace.path;
     final connection = ref.read(activeConnectionProvider).value;
     if (connection?.isLocal == true) return localWorkspaceDir;
-    return connection?.workingDirectory ?? '~';
+    return connection?.workingDirectory;
   }
 
   /// Sends [text]. While a turn runs it waits for that turn ([steer]: told

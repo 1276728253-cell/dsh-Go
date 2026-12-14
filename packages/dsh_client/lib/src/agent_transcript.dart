@@ -174,6 +174,7 @@ class AgentTranscript {
   final _approvals = <String, ApprovalRequest>{};
   final _questions = <String, UserQuestionRequest>{};
   final _userIds = <String>{};
+  final _claimed = <String>{};
   final _noticeKeys = <String, String>{};
   final _turns = <int, _Turn>{};
   final _lanes = <String, AgentLane>{};
@@ -234,12 +235,21 @@ class AgentTranscript {
 
   bool get running => status == 'running' || status == 'requires-action';
 
-  /// Whether the backend has recorded this input (by its client message id).
-  bool hasUserMessage(String clientMessageId) => _userIds.contains(clientMessageId);
+  /// Whether the backend has taken this input (by its client message id): as
+  /// a user message, or claimed without one (Codex's local `/diff`, `/usage`).
+  bool recorded(String clientMessageId) => _userIds.contains(clientMessageId) || _claimed.contains(clientMessageId);
 
+  /// Another session (or the same one read again): nothing carries over.
   void reset(List<JsonMap> events) {
     _clear();
     status = 'idle';
+    model = title = mode = effort = cwd = backendVersion = null;
+    contextUsed = contextMax = null;
+    todos = const [];
+    goal = null;
+    rateLimits = const [];
+    cost = null;
+    commandsRevision = 0;
     apply(events);
     _toasts.clear();
   }
@@ -252,6 +262,7 @@ class AgentTranscript {
     _approvals.clear();
     _questions.clear();
     _userIds.clear();
+    _claimed.clear();
     _noticeKeys.clear();
     _turns.clear();
     _lanes.clear();
@@ -267,7 +278,9 @@ class AgentTranscript {
 
   void apply(List<JsonMap> events) {
     for (final event in events) {
-      final parent = lane ? null : asString(event['parentCallId']);
+      // A subagent's own lifecycle names its lane: the owner keeps it.
+      final lifecycle = asString(event['type'])?.startsWith('subagent.') ?? false;
+      final parent = lane || lifecycle ? null : asString(event['parentCallId']);
       if (parent != null) {
         _lane(parent).transcript.apply([event]);
       } else {
@@ -357,6 +370,7 @@ class AgentTranscript {
       case 'user.message':
         _userMessage(event);
       case 'pending.changed':
+        _claimed.addAll(asStringList(event['claimed']));
         final dropped = asStringList(event['dropped']).toSet();
         _queued = [
           for (final item in asListOrEmpty(event['items']).map(asMapOrEmpty))
