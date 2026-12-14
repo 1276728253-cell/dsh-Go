@@ -11,7 +11,7 @@
 | 原生插件宿主与视图 | `app/lib/plugins/native/`、`app/lib/ui/plugins/native/`、`app/lib/ui/chat/dsh_ui/` |
 | 声明式自定义 `ui.json` | `app/lib/ui_config/` |
 | 插件市场客户端与 Worker | `app/lib/state/plugins/plugin_market.dart`、`app/lib/ui/plugins/market_tab.dart`、`services/share-worker/src/market.ts` |
-| Bridge 与路由守卫 | `runtime/bridge/dsh-go-bridge/lib/client.js`、`packages/dsh_client/lib/src/client_inventory_api.dart`、`runtime/patches/route-guard.diff` |
+| Bridge 与宿主路由 | `runtime/bridge/dsh-go-bridge/lib/client.js`、`packages/dsh_client/lib/src/client_inventory_api.dart`、`runtime/patches/dsh-host-webserver.diff`（插件配置入口被原生鉴权拒绝为 503 时保留 JSON 错误与 HEAD 无正文语义；路由认证使用上游实现） |
 
 ## 1. 三条集成路径与座位规划
 
