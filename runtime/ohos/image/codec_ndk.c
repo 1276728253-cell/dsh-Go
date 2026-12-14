@@ -371,8 +371,42 @@ static int cleanup_packing(DshImageFrame *f) {
   DROP(packing, OH_PackingOptions_Release);
   return 1;
 }
+/* prepare_work already checked the actual pixel color space. Software JPEG
+ * encoders may add an sRGB ICC even with pack properties disabled. Remove
+ * only one complete 1/1 profile before SOS; all other metadata stays subject
+ * to the unchanged output scanner and decode contract. */
+static void remove_generated_jpeg_icc(uint8_t *data, size_t *size) {
+  DshImageContainerFacts facts;
+  size_t n = *size, at = 2, begin = 0, end = 0;
+  if (dsh_image_scan_container(data, n, &facts) != DSH_IMAGE_SCAN_OK ||
+      facts.format != DSH_IMAGE_JPEG || !facts.metadata) return;
+  while (at < n) {
+    size_t marker_at = at;
+    unsigned marker;
+    size_t length;
+    if (data[at++] != 0xff) return;
+    while (at < n && data[at] == 0xff) ++at;
+    if (at == n) return;
+    marker = data[at++];
+    if (marker == 0xda) break;
+    if (n - at < 2) return;
+    length = ((size_t)data[at] << 8) | data[at + 1];
+    if (length < 2 || length > n - at) return;
+    if (marker == 0xe2 && length >= 14 && memcmp(data + at + 2, "ICC_PROFILE\0", 12) == 0) {
+      /* Do not partially strip duplicate, incomplete or multi-part profiles. */
+      if (begin || length < 16 || data[at + 14] != 1 || data[at + 15] != 1) return;
+      begin = marker_at; end = at + length;
+    }
+    at += length;
+  }
+  if (begin) {
+    memmove(data + begin, data + end, n - end);
+    *size = n - (end - begin);
+  }
+}
 static int32_t pack_once(void *context, uint32_t quality, uint8_t *data, size_t *size) {
   DshImageFrame *f = context;
+  size_t capacity = *size;
   Image_ErrorCode code;
   DshImageStatus status;
   Image_MimeType mime;
@@ -401,6 +435,10 @@ static int32_t pack_once(void *context, uint32_t quality, uint8_t *data, size_t 
     f->pack_status = DSH_IMAGE_CLEANUP_UNCONFIRMED; f->pack_error = f->cleanup_error;
     return 1;
   }
+  /* Failed/invalid sizes remain the ladder's errors, never parser bounds.
+   * Normalize before returning length so ICC overhead cannot lower quality. */
+  if (f->pack_format == DSH_IMAGE_CODEC_FORMAT_JPEG && *size && *size <= capacity)
+    remove_generated_jpeg_icc(data, size);
   f->pack_status = DSH_IMAGE_OK;
   return 0;
 failed:
