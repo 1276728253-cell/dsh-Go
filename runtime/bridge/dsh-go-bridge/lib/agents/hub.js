@@ -115,7 +115,7 @@ export class AgentHub {
         kind: kindOf(backend.id),
         ...detection,
         ...(backend.id === 'claude' && !detection.installed ? { install: { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION } } : {}),
-        resumable: backend.catalog !== undefined || kindOf(backend.id) === 'acp',
+        resumable: backend.catalog !== undefined,
       };
     }));
     return rows;
