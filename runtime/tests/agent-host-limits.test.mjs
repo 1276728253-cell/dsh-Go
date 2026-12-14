@@ -9,10 +9,13 @@ import { AgentHub } from '../agent-host/lib/agents/hub.js';
 const MINUTE = 60_000;
 const create = { backendId: 'codex', target: { kind: 'create', cwd: '/isolated' } };
 
+// Either marker makes a phone (agent-host-phone-defaults covers both); an inherited one must not leak in.
+const MARKERS = ['DSH_GO_RUNTIME_ROOT', 'DSH_GO_OHOS_NATIVE_LIBRARY_DIR'];
+
 function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
-  const saved = process.env.DSH_GO_RUNTIME_ROOT;
+  const saved = MARKERS.map(name => process.env[name]);
+  for (const name of MARKERS) delete process.env[name];
   if (phone) process.env.DSH_GO_RUNTIME_ROOT = '/host/runtime';
-  else delete process.env.DSH_GO_RUNTIME_ROOT;
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 0 });
   const root = mkdtempSync(join(tmpdir(), 'agent-host-limits-'));
   const sessions = [];
@@ -34,8 +37,10 @@ function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
   t.after(async () => {
     await hub.dispose();
     rmSync(root, { recursive: true, force: true });
-    if (saved === undefined) delete process.env.DSH_GO_RUNTIME_ROOT;
-    else process.env.DSH_GO_RUNTIME_ROOT = saved;
+    MARKERS.forEach((name, i) => {
+      if (saved[i] === undefined) delete process.env[name];
+      else process.env[name] = saved[i];
+    });
   });
   return { hub, sessions, hosts };
 }
