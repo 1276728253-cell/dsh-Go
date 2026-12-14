@@ -661,6 +661,14 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(index, 'return a!==null&&(o===null||o.mtime<a.mtime)',
            'return a!==null&&(o===null||(o.mtimeMs??o.mtime)<(a.mtimeMs??a.mtime))')
 
+    # A soft break rebases the retained suffix to column zero. Recompute it
+    # before retrying the pending character; backspace cannot make columns
+    # negative. A suffix is retained at most once before a later blank emits it.
+    fold = 'chunks/chunk-Y62SXZKJ.js'
+    change(fold, 's==="\\b"?-1:1', 's==="\\b"?(r>0?-1:0):1')
+    change(fold, 'e=e.slice(o+1)+a,t=t-f-1+d',
+           'e=e.slice(o+1),t=0,(()=>{for(let ohosChar of e)t+=y(ohosChar,t,i)})(),d=y(a,t,i),t+d>n&&e.length>0?(l.push(e),e=a,t=y(a,0,i)):(e+=a,t+=d)')
+
     notice = ('/* Modified for dsh-go OHOS: permission diagnostics, typed output and statement delivery.\n'
               ' * Derived from just-bash 3.6.0; Apache-2.0. See LICENSE and PROVENANCE.json. */\n')
     return {name: (notice + text).encode('utf-8') for name, text in texts.items()}
