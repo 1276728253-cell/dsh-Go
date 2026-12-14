@@ -1,0 +1,99 @@
+{
+  "agentBackendGroup": "Agent 引擎",
+  "agentBackendDsh": "DSH",
+  "agentBackendDshSubtitle": "DSH Go 自带",
+  "agentBackendDetecting": "正在检测这台主机上的 Agent…",
+  "agentBackendReady": "可用",
+  "agentBackendNeedsLogin": "需要登录",
+  "agentBackendNotInstalled": "未安装",
+  "agentBackendInstallComponent": "点按安装组件",
+  "agentBackendInstalling": "正在安装…",
+  "agentBackendInstallFailed": "安装失败：{detail}",
+  "@agentBackendInstallFailed": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendInstalled": "{name} 已就绪",
+  "@agentBackendInstalled": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendStale": "版本过旧",
+  "agentBackendAcp": "ACP",
+  "agentBackendHowToInstall": "在这台主机上安装 {name}",
+  "@agentBackendHowToInstall": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendLoginHint": "{name} 还没登录。在主机上运行它登录一次，或者开始对话后按它的提示登录。",
+  "@agentBackendLoginHint": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendBusy": "上一条还在处理，等它结束再发",
+  "agentBackendOffline": "和主机的连接断了，正在重连",
+  "agentBackendStarting": "正在启动 {name}…",
+  "@agentBackendStarting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendRunning": "运行中",
+  "agentBackendPlaceholder": "发给 {name}",
+  "@agentBackendPlaceholder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendEmptyHint": "对话在主机上由 {name} 运行，离开这里它也会接着做完。",
+  "@agentBackendEmptyHint": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendHistory": "历史会话",
+  "agentBackendHistoryTitle": "{name} 的历史会话",
+  "@agentBackendHistoryTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendHistoryEmpty": "还没有能继续的会话",
+  "agentBackendHistoryFailed": "读不到历史会话",
+  "agentBackendPermissionTitle": "{tool} 想要执行",
+  "@agentBackendPermissionTitle": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendAllow": "允许",
+  "agentBackendAllowAlways": "总是允许",
+  "agentBackendReject": "拒绝",
+  "agentBackendAnswer": "回答",
+  "agentBackendModel": "模型",
+  "agentBackendDetectFailed": "检测失败，点按重试",
+  "agentBackendMore": "更多 Agent",
+  "agentBackendUseAnyway": "仍然使用"
+}

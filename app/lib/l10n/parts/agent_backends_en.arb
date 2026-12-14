@@ -1,0 +1,99 @@
+{
+  "agentBackendGroup": "Agent engine",
+  "agentBackendDsh": "DSH",
+  "agentBackendDshSubtitle": "Built into DSH Go",
+  "agentBackendDetecting": "Looking for agents on this host…",
+  "agentBackendReady": "Ready",
+  "agentBackendNeedsLogin": "Sign-in needed",
+  "agentBackendNotInstalled": "Not installed",
+  "agentBackendInstallComponent": "Tap to install",
+  "agentBackendInstalling": "Installing…",
+  "agentBackendInstallFailed": "Install failed: {detail}",
+  "@agentBackendInstallFailed": {
+    "placeholders": {
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendInstalled": "{name} is ready",
+  "@agentBackendInstalled": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendStale": "Outdated",
+  "agentBackendAcp": "ACP",
+  "agentBackendHowToInstall": "Install {name} on this host",
+  "@agentBackendHowToInstall": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendLoginHint": "{name} isn't signed in. Run it once on the host to sign in, or follow its prompt after you start a chat.",
+  "@agentBackendLoginHint": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendBusy": "Still working on the last message; send once it finishes",
+  "agentBackendOffline": "Lost the connection to the host; reconnecting",
+  "agentBackendStarting": "Starting {name}…",
+  "@agentBackendStarting": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendRunning": "Running",
+  "agentBackendPlaceholder": "Message {name}",
+  "@agentBackendPlaceholder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendEmptyHint": "{name} runs this chat on the host and keeps going if you leave.",
+  "@agentBackendEmptyHint": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendHistory": "Past sessions",
+  "agentBackendHistoryTitle": "{name} sessions",
+  "@agentBackendHistoryTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendHistoryEmpty": "No sessions to continue yet",
+  "agentBackendHistoryFailed": "Couldn't read past sessions",
+  "agentBackendPermissionTitle": "{tool} wants to run",
+  "@agentBackendPermissionTitle": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      }
+    }
+  },
+  "agentBackendAllow": "Allow",
+  "agentBackendAllowAlways": "Always allow",
+  "agentBackendReject": "Reject",
+  "agentBackendAnswer": "Answer",
+  "agentBackendModel": "Model",
+  "agentBackendDetectFailed": "Couldn't check; tap to retry",
+  "agentBackendMore": "More agents",
+  "agentBackendUseAnyway": "Use anyway"
+}

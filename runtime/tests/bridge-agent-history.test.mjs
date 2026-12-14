@@ -74,10 +74,49 @@ test('history overlapping a live batch must not replay one message twice', async
   });
   const opening = hub.start(create);
   await entered.promise;
-  const message = { type: 'user.message', seq: 1, id: 'm1', source: 'user', text: 'once' };
+  const message = { type: 'user.message', seq: 1, id: 'm1', anchor: 'm1', source: 'user', text: 'once', blocks: [], time: 1 };
   history.push(message);
   session.emit([message]);
   gate.resolve();
   const key = await opening;
   assert.equal(hub.attach(key, () => {}).events.filter(event => event.id === 'm1').length, 1);
+});
+
+test('the subscription is active before history can synchronously publish', async t => {
+  const message = { type: 'user.message', seq: 1, id: 'during-history', anchor: 'during-history', source: 'user', text: 'once', blocks: [], time: 1 };
+  const { hub } = fixture(t, session => {
+    session.emit([message]);
+    return Promise.resolve([ready]);
+  });
+  const key = await hub.start(create);
+  assert.deepEqual(hub.attach(key, () => {}).events, [ready, message]);
+});
+
+test('the history sequence watermark filters buffered batches while preserving their order', async t => {
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const { hub, session } = fixture(t, () => { entered.resolve(); return gate.promise; });
+  const message = seq => ({ type: 'user.message', seq, id: `m${seq}`, anchor: `m${seq}`, source: 'user', text: `input ${seq}`, blocks: [], time: seq });
+  const low = message(3), high = message(7), next = message(8), last = message(9);
+  const unsequenced = { type: 'session.title', title: 'live', source: 'auto' };
+  const opening = hub.start(create);
+  await entered.promise;
+  session.emit([low, next]);
+  session.emit([unsequenced, high, last]);
+  gate.resolve([ready, low, high]);
+  const key = await opening;
+  assert.deepEqual(hub.attach(key, () => {}).events, [ready, low, high, next, unsequenced, last]);
+});
+
+test('unsequenced events pass through even when the seed has an equal value', async t => {
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const repeated = { type: 'session.title', title: 'same', source: 'auto' };
+  const { hub, session } = fixture(t, () => { entered.resolve(); return gate.promise; });
+  const opening = hub.start(create);
+  await entered.promise;
+  session.emit([{ ...repeated }]);
+  gate.resolve([ready, repeated]);
+  const key = await opening;
+  assert.deepEqual(hub.attach(key, () => {}).events, [ready, repeated, repeated]);
 });
