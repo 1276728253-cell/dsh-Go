@@ -261,6 +261,7 @@ class AgentSessionCapabilities {
     this.context = false,
     this.tasks = false,
     this.account = false,
+    this.login = false,
   });
 
   factory AgentSessionCapabilities.fromJson(Object? json) {
@@ -284,6 +285,7 @@ class AgentSessionCapabilities {
       context: asBool(map['context']) ?? false,
       tasks: asBool(map['tasks']) ?? false,
       account: asBool(map['account']) ?? false,
+      login: asBool(asMap(map['auth'])?['login']) ?? false,
     );
   }
 
@@ -306,6 +308,9 @@ class AgentSessionCapabilities {
   final bool context;
   final bool tasks;
   final bool account;
+
+  /// The backend runs its own sign-in (`/login`); its prompts arrive as questions.
+  final bool login;
 
   bool get canSwitchModel => models.isNotEmpty;
 
@@ -331,6 +336,7 @@ class AgentSessionCapabilities {
     context: context,
     tasks: tasks,
     account: account,
+    login: login,
   );
 }
 
@@ -539,6 +545,10 @@ class AgentChannel {
   Future<void> compact(String key) => request('compact', {'key': key}, timeout: const Duration(minutes: 5));
 
   Future<void> init(String key) => request('init', {'key': key});
+
+  /// Runs the backend's sign-in; resolves once the user has finished or left it.
+  Future<void> login(String key) =>
+      request('auth', {'key': key, 'action': 'login'}, timeout: const Duration(minutes: 15));
 
   Future<AgentContextUsage> contextUsage(String key) async =>
       AgentContextUsage.fromJson(await request('context', {'key': key}));

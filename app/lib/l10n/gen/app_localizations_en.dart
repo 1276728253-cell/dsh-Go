@@ -1993,6 +1993,9 @@ class L10nEn extends L10n {
   String get agentSlashNewHint => 'Start a new conversation; the current one stays on the Host';
 
   @override
+  String get agentSlashLoginHint => 'Sign this agent in to its account';
+
+  @override
   String get agentControlModel => 'Model';
 
   @override

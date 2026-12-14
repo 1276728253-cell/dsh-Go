@@ -60,6 +60,15 @@ void main() {
     expect((terminal.canLogin, terminal.requiresTerminal, terminal.auth), (false, true, 'unknown'));
   });
 
+  test('a session with its own sign-in offers login, which runs on that session', () async {
+    expect(AgentSessionCapabilities.fromJson({'auth': {'login': true}}).login, true);
+    expect(AgentSessionCapabilities.fromJson({'auth': {'login': false}}).login, false);
+    expect(AgentSessionCapabilities.fromJson({}).login, false);
+    final (socket, channel) = fixture();
+    await channel.login('k1');
+    expect(socket.sent.single, {'id': socket.sent.single['id'], 'op': 'auth', 'key': 'k1', 'action': 'login'});
+  });
+
   test('custom agents retain their host ids and literal argument arrays', () async {
     final (socket, channel) = fixture();
     const row = {'id': 'acp:custom-one', 'label': 'Local', 'command': '/a path/agent', 'args': ['--name', 'two words']};

@@ -43,5 +43,6 @@
       }
     }
   },
-  "agentSlashNewHint": "开一段新对话，原来的留在主机上"
+  "agentSlashNewHint": "开一段新对话，原来的留在主机上",
+  "agentSlashLoginHint": "登录这个 Agent 的账号"
 }
