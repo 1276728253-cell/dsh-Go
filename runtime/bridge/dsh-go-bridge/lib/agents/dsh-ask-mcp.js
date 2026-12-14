@@ -12,7 +12,8 @@ const TOOL = {
   title: 'Ask DSH',
   description: 'Ask DSH, the DeepSeek coding agent on this device, to answer a question or carry out a task in this '
     + 'project, and get its final reply. Later calls from this agent continue the same DSH conversation by default. '
-    + 'Pass session_id to choose a conversation explicitly; with an empty prompt, waits for its current work.',
+    + 'Pass session_id to choose a conversation explicitly; with an empty prompt, waits for its current work. '
+    + 'Each call waits up to 150 seconds. If DSH is still working, call again with that session_id and an empty prompt; do not resubmit the task.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -43,9 +44,10 @@ async function ask(id, { prompt = '', session_id: sessionId } = {}, progressToke
     const body = await response.json();
     if (!response.ok) return { content: [{ type: 'text', text: `DSH failed: ${body.error?.message ?? body.error?.code}` }], isError: true };
     if (body.reason === 'failed') return { content: [{ type: 'text', text: `DSH could not finish (session_id ${body.sessionId}): ${body.text}` }], isError: true };
-    const note = body.reason === 'input-required'
-      ? `DSH is waiting for the user to approve or answer something in DSH Go. Call ask_dsh again with session_id ${body.sessionId} and an empty prompt to wait for it to finish.`
-      : `(DSH session_id: ${body.sessionId})`;
+    const again = `Call ask_dsh again with session_id ${body.sessionId} and an empty prompt to wait for it to finish.`;
+    const note = body.reason === 'still-running' ? `DSH is still working. ${again}`
+      : body.reason === 'input-required' ? `DSH is waiting for the user to approve or answer something in DSH Go. ${again}`
+        : `(DSH session_id: ${body.sessionId})`;
     return { content: [{ type: 'text', text: body.text ? `${body.text}\n\n${note}` : note }] };
   } catch (error) {
     // A cancelled call gets no reply.

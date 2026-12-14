@@ -12,35 +12,41 @@ import { fileURLToPath } from 'node:url';
 
 const MCP_SCRIPT = fileURLToPath(new URL('./dsh-ask-mcp.js', import.meta.url));
 const WAIT_SLICE_MS = 30_000;
+const ASK_TIMEOUT_MS = 150_000;
 const MAX_BODY = 256 * 1024;
 
 const failure = (code, message) => Object.assign(new Error(message), { code });
 
 /**
  * Runs one DSH turn and returns its final reply; with no prompt it only waits on `sessionId`.
- * `reason` is the wait's (`idle`, `input-required`), or `failed` when the turn ended in an error.
+ * The call timebox returns `still-running` without stopping DSH; a continuation uses the original cut.
  */
-export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
+export async function askDsh(controller, { prompt, sessionId, cwd }, signal, { maxWaitMs = ASK_TIMEOUT_MS, pending, onPending } = {}) {
+  const deadline = performance.now() + maxWaitMs;
   const id = sessionId ?? (await controller.create({ cwd })).sessionId;
   const state = await controller.state({ sessionId: id }, signal);
   // A reply is only ours if nothing else is running or waiting in the session.
   if (prompt && (state.running || state.queue?.length || state.pendingInput?.length)) {
     throw failure('dsh-session-busy', 'DSH is still busy in this session; call again with an empty prompt to wait for it.');
   }
-  const { cursor } = state;
-  const requestId = prompt ? randomUUID() : undefined;
+  const cursor = pending?.cursor ?? state.cursor;
+  const requestId = prompt ? randomUUID() : pending?.requestId;
+  onPending?.({ sessionId: id, cursor, requestId });
   try {
     if (prompt) await controller.prompt({ requestId, sessionId: id, mode: 'queue', content: [{ type: 'text', text: prompt }] }, signal);
     for (;;) {
-      const { reason, state: cut, output } = await controller.wait({ sessionId: id, afterSeq: cursor, timeoutMs: WAIT_SLICE_MS }, signal);
+      signal.throwIfAborted();
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) return { sessionId: id, reason: 'still-running', text: '' };
+      const { reason, state: cut, output } = await controller.wait({ sessionId: id, afterSeq: cursor, timeoutMs: Math.min(WAIT_SLICE_MS, Math.ceil(remaining)) }, signal);
       if (reason === 'timeout') continue;
       const message = output.records[0]?.event.data.message;
       const text = (message?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
-      if (reason === 'idle' && prompt) {
+      if (reason === 'idle' && requestId) {
         const ended = await turnEnd(controller, id, cursor, cut.cursor, signal);
         // The queued prompt has not started a turn yet.
         if (ended === undefined) {
-          await delay(250, undefined, { signal });
+          await delay(Math.min(250, Math.max(0, deadline - performance.now())), undefined, { signal });
           continue;
         }
         if (ended.kind !== 'completed') return { sessionId: id, reason: 'failed', text: ended.error?.message ?? ended.kind };
@@ -68,11 +74,12 @@ async function turnEnd(controller, sessionId, cursor, throughSeq, signal) {
 }
 
 /** The loopback endpoint, started on first use, and the MCP server entry that reaches it. */
-export function createDshAsk(getController) {
+export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {}) {
   const token = randomBytes(24).toString('hex');
   const server = createServer((req, res) => void handle(req, res));
   const contexts = new Map(); // MCP context id -> { cwd, context } for each agent process
   const sessions = new Map(); // hub key -> the DSH session it talks to
+  const pending = new Map(); // hub key -> unfinished { sessionId, cursor, requestId }
   const queues = new Map(); // hub key -> its calls, one after another
   let listening;
 
@@ -111,9 +118,15 @@ export function createDshAsk(getController) {
       const key = entry.context.key ?? contextId;
       reply(200, await serial(key, async () => {
         const target = sessionId || sessions.get(key);
-        if (!target && !prompt.trim()) throw failure('bad-request', 'prompt is required');
-        const result = await askDsh(controller, { prompt: prompt.trim(), sessionId: target, cwd: entry.cwd }, abort.signal);
+        const text = prompt.trim(), previous = pending.get(key);
+        if (!target && !text) throw failure('bad-request', 'prompt is required');
+        const result = await askDsh(controller, { prompt: text, sessionId: target, cwd: entry.cwd }, abort.signal, {
+          maxWaitMs,
+          pending: !text && previous?.sessionId === target ? previous : undefined,
+          onPending: question => pending.set(key, question),
+        });
         sessions.set(key, result.sessionId);
+        if (result.reason === 'idle' || result.reason === 'failed') pending.delete(key);
         return result;
       }));
     } catch (error) {
