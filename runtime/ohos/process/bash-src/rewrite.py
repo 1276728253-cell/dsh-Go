@@ -617,6 +617,15 @@ function ohosCompareLargeDecimal(left, right, negative) {
            '(s.includes("x")||s.includes("X")&&(ohosDirectory||(i&73)!==0))&&(u|=1)')
     change(chmod, 'p(r,g.mode)', 'p(r,g.mode,g.isDirectory)')
     change(chmod, 'p(f,o.stat.mode)', 'p(f,o.stat.mode,o.stat.isDirectory)')
+    # Character LIST is a set of source positions, not a concatenation of ranges.
+    # Keep original ranges for work accounting; reuse the field helper's index Set.
+    cut = 'chunks/chunk-DPZVOEUP.js'
+    change(cut, 'let x=M(a||s||"1",o.limits.maxArrayElements),g=',
+           'let x=M(a||s||"1",o.limits.maxArrayElements),ohosCharRanges=s?[...x].sort((a,b)=>a.start-b.start):null,g=')
+    change(cut,
+           'let e=Array.from(n),d=[];for(let c of x){let y=c.start-1,w=c.end===null?e.length:c.end;I(Math.max(0,Math.min(w,e.length)-y));for(let p=y;p<w&&p<e.length;p++)p>=0&&d.push(e[p])}',
+           'let e=Array.from(n);for(let c of x){let y=c.start-1,w=c.end===null?e.length:c.end;I(Math.max(0,Math.min(w,e.length)-y))}let d=B(e,ohosCharRanges);')
+
     # A literal '-' uses the existing batch stdin byte carrier. Only ordinary
     # files add input accounting; metadata headers still need UTF-8 encoding.
     head_tail = 'chunks/chunk-CGI6V2HW.js'
