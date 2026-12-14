@@ -1,0 +1,46 @@
+# dsh-go-agent-host
+
+DSH Go 的独立外部 agent 主机，常驻管理 Claude Code、Codex 和 ACP 会话。
+观察者断开只取消订阅，会话继续运行；重新连接后可以附着到同一会话。
+运行需要 Node.js 22 或更新版本，包本身没有 npm 运行时依赖。
+
+## 安装和启动
+
+```sh
+npm install -g dsh-go-agent-host
+dsh-go-agents --version
+dsh-go-agents serve
+```
+
+默认只监听 `127.0.0.1`，端口由系统分配，数据存放在 `~/.dsh-go/agents`。
+可以显式指定监听地址、端口和数据目录：
+
+```sh
+dsh-go-agents serve --host 127.0.0.1 --port 0 --data /path/to/agents
+```
+
+启动后 stdout 输出一行 `http://127.0.0.1:<port>/?token=<token>`，供本机或 SSH
+引导读取。每次启动生成新令牌。该地址属于登录凭据，不应写入共享日志。
+SIGTERM 和 SIGINT 会关闭连接、释放会话及后端进程，再退出。
+
+## 连接
+
+访问启动 URL 会返回 303，并设置 HttpOnly cookie `dsh-go-agents-auth`。
+HTTP 和 WebSocket 同时支持该 cookie 或 `Authorization: Bearer <token>`。
+WebSocket 接受同源或没有 Origin 的请求；SSH 客户端使用自己的端口转发地址。
+
+接口为 `/dsh-go/v1/agent-backends`，会话目录与图片分别在 `/sessions`、`/image`，
+WebSocket 在 `/channel`。channel 首帧为 `{op:'ready',v:1}`，操作和事件沿用
+DSH Go 的外部 agent 协议。输入不会自动重发。
+
+agent-host 可以在没有安装或启动 DSH 的主机上独立使用。DSH 是可选对端，
+不负责 agent-host 的启动、鉴权或数据目录。
+
+## 后端来源
+
+`lib/vendor/agent-backends` 来自
+[dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) 的打包产物，来源提交与摘要在
+随包的 `manifest.json` 中。更新通过仓库的 `runtime/lib/vendor-agent-backends.mjs`
+生成；Claude SDK 由安装操作独立安装到数据目录。
+
+源码位于 [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go/tree/feat/multi-backend-agents/runtime/agent-host)。
