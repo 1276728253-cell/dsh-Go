@@ -24,15 +24,17 @@ const failure = (code, message) => Object.assign(new Error(message), { code });
 export async function askDsh(controller, { prompt, sessionId, cwd }, signal, { maxWaitMs = ASK_TIMEOUT_MS, pending, onPending } = {}) {
   const deadline = performance.now() + maxWaitMs;
   const id = sessionId ?? (await controller.create({ cwd })).sessionId;
-  const state = await controller.state({ sessionId: id }, signal);
-  // A reply is only ours if nothing else is running or waiting in the session.
-  if (prompt && (state.running || state.queue?.length || state.pendingInput?.length)) {
-    throw failure('dsh-session-busy', 'DSH is still busy in this session; call again with an empty prompt to wait for it.');
-  }
-  const cursor = pending?.cursor ?? state.cursor;
-  const requestId = prompt ? randomUUID() : pending?.requestId;
-  onPending?.({ sessionId: id, cursor, requestId });
+  let requestId = prompt ? undefined : pending?.requestId;
   try {
+    const state = await controller.state({ sessionId: id }, signal);
+    signal.throwIfAborted();
+    // A reply is only ours if nothing else is running or waiting in the session.
+    if (prompt && (state.running || state.queue?.length || state.pendingInput?.length)) {
+      throw failure('dsh-session-busy', 'DSH is still busy in this session; call again with an empty prompt to wait for it.');
+    }
+    const cursor = pending?.cursor ?? state.cursor;
+    if (prompt) requestId = randomUUID();
+    onPending?.({ sessionId: id, cursor, requestId });
     if (prompt) await controller.prompt({ requestId, sessionId: id, mode: 'queue', content: [{ type: 'text', text: prompt }] }, signal);
     for (;;) {
       signal.throwIfAborted();
