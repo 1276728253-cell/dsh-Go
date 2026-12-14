@@ -1,7 +1,7 @@
 {
   "v": 1,
-  "revision": "2026-11-01.0.3.0",
-  "asOf": "2026-11-01",
+  "revision": "2026-12-14.0.3.3",
+  "asOf": "2026-12-14",
   "contract": "dsh-go/media/catalog",
   "capabilities": {
     "tools": [
@@ -120,6 +120,14 @@
       "verifiedAt": "2026-10-31",
       "level": "official-page-read",
       "verification": "Lite stops new purchases; use documented Pro replacement; no paid request"
+    },
+    {
+      "id": "silicon-video-minimax-h3",
+      "url": "https://docs.siliconflow.cn/docs/api/video-submit-post",
+      "verifiedAt": "2026-12-14",
+      "verification": "official-documentation; no paid request",
+      "level": "official-page-read",
+      "scope": "MiniMaxAI/MiniMax-H3 text-to-video model ID, duration, resolution, ratio, and requestId response. Reference image input is not enabled."
     }
   ],
   "models": [
@@ -489,6 +497,48 @@
         "1:1": "960x960"
       },
       "defaultSize": "1280x720"
+    },
+    {
+      "id": "MiniMaxAI/MiniMax-H3",
+      "label": "硅基 MiniMax-H3 文生视频",
+      "kind": "video",
+      "profile": "silicon-video",
+      "ratios": [
+        "16:9",
+        "9:16",
+        "1:1",
+        "3:4",
+        "4:3",
+        "21:9"
+      ],
+      "sizes": [],
+      "aspectSizes": {},
+      "qualities": [],
+      "durations": [
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "resolutions": [
+        "768p",
+        "480p"
+      ],
+      "maxN": 1,
+      "maxRefs": 0,
+      "edit": false,
+      "extend": false,
+      "upscale": false,
+      "sources": [
+        "silicon-video-minimax-h3"
+      ]
     }
   ],
   "presets": [
@@ -573,8 +623,7 @@
       "baseUrl": "https://api.siliconflow.cn",
       "responseFormat": "",
       "models": [
-        "Wan-AI/Wan2.2-T2V-A14B",
-        "Wan-AI/Wan2.2-I2V-A14B"
+        "MiniMaxAI/MiniMax-H3"
       ],
       "kind": "video",
       "keyGroup": "siliconflow"

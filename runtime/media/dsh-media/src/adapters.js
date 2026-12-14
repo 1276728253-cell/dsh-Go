@@ -54,7 +54,12 @@ export function createDescriptor(request, refs = []) {
       parameters: { duration: seconds ?? model.durations[0], resolution: (resolution ?? model.resolutions[0]).toUpperCase(),
         ...(!refs.length ? { ratio: aspect ?? '16:9' } : {}), prompt_extend: false } };
   } else if (profile === 'silicon-video') {
-    body = { model: model.id, prompt, image_size: model.videoSizes[aspect] ?? model.defaultSize, ...(refs.length ? { image: refs[0] } : {}) };
+    if (model.id === 'MiniMaxAI/MiniMax-H3') {
+      body = { model: model.id, prompt, duration: seconds ?? model.durations[0],
+        resolution: resolution ?? model.resolutions[0], ratio: aspect ?? '16:9' };
+    } else {
+      body = { model: model.id, prompt, image_size: model.videoSizes[aspect] ?? model.defaultSize, ...(refs.length ? { image: refs[0] } : {}) };
+    }
   } else fail('invalid_request');
   return { method: 'POST', path, body, headers };
 }
