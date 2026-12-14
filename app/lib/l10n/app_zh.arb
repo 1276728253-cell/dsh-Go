@@ -2798,6 +2798,25 @@
   },
   "chatBackToBottom": "回到底部",
   "chatCreateFailed": "新建对话失败",
+  "chatPresetFallback": "预设「{missing}」没有加载，这次新对话先用「{used}」",
+  "@chatPresetFallback": {
+    "placeholders": {
+      "missing": {
+        "type": "String"
+      },
+      "used": {
+        "type": "String"
+      }
+    }
+  },
+  "chatPresetFallbackNoDefault": "没有设默认预设，这次新对话先用「{used}」",
+  "@chatPresetFallbackNoDefault": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      }
+    }
+  },
   "chatSendMode": "发送方式",
   "chatSteer": "插话",
   "chatSteerHint": "不打断，AI 下一步会看到",
@@ -5661,7 +5680,8 @@
   "engineProvidersTitle": "模型",
   "engineProvidersNotConnected": "没有连上引擎",
   "engineProvidersStartEngine": "引擎运行后可添加渠道",
-  "engineProvidersUnsupported": "这台主机不支持自定义渠道",
+  "engineProvidersUnsupported": "暂时读不到自定义渠道",
+  "engineProvidersUnavailableBody": "主机没有提供自定义渠道的设置。常见原因是模型插件没有启动成功，比如导入的模型配置有误；也可能是主机上的 DSH 低于 0.2.1。可以到插件页看看哪个插件没加载成功，或重启引擎后再试。",
   "engineProvidersNotConfiguredHere": "未在这台主机上配置",
   "engineProvidersSigningIn": "正在登录…",
   "engineProvidersSignInOrKey": "登录账号或填写 API Key",
@@ -12084,7 +12104,7 @@
       }
     }
   },
-  "remoteErrNoShell": "主机上没有 sh，只支持 Linux 和 macOS",
+  "remoteErrNoShell": "主机上没有可用的 sh。Windows 主机要先装 Git for Windows",
   "remoteErrFingerprintChanged": "主机指纹和上次不一致，已断开",
   "remoteErrFingerprintUnconfirmed": "还没有确认主机指纹",
   "remoteHostTrustCancelled": "已取消信任主机",
@@ -15132,6 +15152,16 @@
   "stateChatModelUnavailable": "这个模型现在用不了",
   "stateChatAttachmentInvalid": "这个附件发不了",
   "stateChatForkUnavailable": "这里不能分叉",
+  "stateChatPresetBroken": "当前预设里有插件没加载成功",
+  "stateChatPresetMissing": "找不到当前预设",
+  "stateChatPresetGone": "找不到预设「{preset}」，提供它的插件可能已移除，或和当前引擎版本不兼容",
+  "@stateChatPresetGone": {
+    "placeholders": {
+      "preset": {
+        "type": "String"
+      }
+    }
+  },
   "stateChatImagesTooLarge": "图片太大，少选几张再发",
   "stateChatSyncInterrupted": "对话同步中断",
   "stateChatSynchronizing": "正在同步对话",

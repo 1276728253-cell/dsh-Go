@@ -8462,6 +8462,18 @@ abstract class L10n {
   /// **'新建对话失败'**
   String get chatCreateFailed;
 
+  /// No description provided for @chatPresetFallback.
+  ///
+  /// In zh, this message translates to:
+  /// **'预设「{missing}」没有加载，这次新对话先用「{used}」'**
+  String chatPresetFallback(String missing, String used);
+
+  /// No description provided for @chatPresetFallbackNoDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有设默认预设，这次新对话先用「{used}」'**
+  String chatPresetFallbackNoDefault(String used);
+
   /// No description provided for @chatSendMode.
   ///
   /// In zh, this message translates to:
@@ -18375,8 +18387,14 @@ abstract class L10n {
   /// No description provided for @engineProvidersUnsupported.
   ///
   /// In zh, this message translates to:
-  /// **'这台主机不支持自定义渠道'**
+  /// **'暂时读不到自定义渠道'**
   String get engineProvidersUnsupported;
+
+  /// No description provided for @engineProvidersUnavailableBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'主机没有提供自定义渠道的设置。常见原因是模型插件没有启动成功，比如导入的模型配置有误；也可能是主机上的 DSH 低于 0.2.1。可以到插件页看看哪个插件没加载成功，或重启引擎后再试。'**
+  String get engineProvidersUnavailableBody;
 
   /// No description provided for @engineProvidersNotConfiguredHere.
   ///
@@ -37563,7 +37581,7 @@ abstract class L10n {
   /// No description provided for @remoteErrNoShell.
   ///
   /// In zh, this message translates to:
-  /// **'主机上没有 sh，只支持 Linux 和 macOS'**
+  /// **'主机上没有可用的 sh。Windows 主机要先装 Git for Windows'**
   String get remoteErrNoShell;
 
   /// No description provided for @remoteErrFingerprintChanged.
@@ -46691,6 +46709,24 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'这里不能分叉'**
   String get stateChatForkUnavailable;
+
+  /// No description provided for @stateChatPresetBroken.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前预设里有插件没加载成功'**
+  String get stateChatPresetBroken;
+
+  /// No description provided for @stateChatPresetMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到当前预设'**
+  String get stateChatPresetMissing;
+
+  /// No description provided for @stateChatPresetGone.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到预设「{preset}」，提供它的插件可能已移除，或和当前引擎版本不兼容'**
+  String stateChatPresetGone(String preset);
 
   /// No description provided for @stateChatImagesTooLarge.
   ///

@@ -4571,6 +4571,16 @@ class L10nZh extends L10n {
   String get chatCreateFailed => '新建对话失败';
 
   @override
+  String chatPresetFallback(String missing, String used) {
+    return '预设「$missing」没有加载，这次新对话先用「$used」';
+  }
+
+  @override
+  String chatPresetFallbackNoDefault(String used) {
+    return '没有设默认预设，这次新对话先用「$used」';
+  }
+
+  @override
   String get chatSendMode => '发送方式';
 
   @override
@@ -9839,7 +9849,11 @@ class L10nZh extends L10n {
   String get engineProvidersStartEngine => '引擎运行后可添加渠道';
 
   @override
-  String get engineProvidersUnsupported => '这台主机不支持自定义渠道';
+  String get engineProvidersUnsupported => '暂时读不到自定义渠道';
+
+  @override
+  String get engineProvidersUnavailableBody =>
+      '主机没有提供自定义渠道的设置。常见原因是模型插件没有启动成功，比如导入的模型配置有误；也可能是主机上的 DSH 低于 0.2.1。可以到插件页看看哪个插件没加载成功，或重启引擎后再试。';
 
   @override
   String get engineProvidersNotConfiguredHere => '未在这台主机上配置';
@@ -20409,7 +20423,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get remoteErrNoShell => '主机上没有 sh，只支持 Linux 和 macOS';
+  String get remoteErrNoShell => '主机上没有可用的 sh。Windows 主机要先装 Git for Windows';
 
   @override
   String get remoteErrFingerprintChanged => '主机指纹和上次不一致，已断开';
@@ -25389,6 +25403,17 @@ class L10nZh extends L10n {
 
   @override
   String get stateChatForkUnavailable => '这里不能分叉';
+
+  @override
+  String get stateChatPresetBroken => '当前预设里有插件没加载成功';
+
+  @override
+  String get stateChatPresetMissing => '找不到当前预设';
+
+  @override
+  String stateChatPresetGone(String preset) {
+    return '找不到预设「$preset」，提供它的插件可能已移除，或和当前引擎版本不兼容';
+  }
 
   @override
   String get stateChatImagesTooLarge => '图片太大，少选几张再发';
