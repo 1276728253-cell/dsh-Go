@@ -1845,6 +1845,58 @@ class L10nZh extends L10n {
   String get agentBackendBackToDsh => '回到 DSH 的对话';
 
   @override
+  String agentLoginTitle(String name) {
+    return '登录 $name';
+  }
+
+  @override
+  String get agentLoginChecking => '正在查看登录状态…';
+
+  @override
+  String agentLoginSignedIn(String name) {
+    return '$name 已在这台主机上登录';
+  }
+
+  @override
+  String agentLoginBrowserHint(String name) {
+    return '$name 还没登录。用浏览器登录一次，主机就能用它了。';
+  }
+
+  @override
+  String get agentLoginWithBrowser => '用浏览器登录';
+
+  @override
+  String get agentLoginStarting => '正在获取登录码…';
+
+  @override
+  String get agentLoginEnterCode => '在浏览器里登录，然后输入这串代码';
+
+  @override
+  String get agentLoginTapToCopy => '点按复制';
+
+  @override
+  String get agentLoginOpenPage => '打开登录页';
+
+  @override
+  String agentLoginOnHost(String name) {
+    return '$name 要在主机上登录：在主机的终端里运行这条命令。';
+  }
+
+  @override
+  String agentLoginUnknown(String name) {
+    return '看不出 $name 有没有登录。需要的话，开始对话后它会提示你登录。';
+  }
+
+  @override
+  String get agentLoginBusy => '另一个登录还没结束';
+
+  @override
+  String get agentLoginExpired => '登录码过期了，再试一次吧';
+
+  @override
+  String get agentLoginFailed => '这次没能登录';
+
+  @override
   String get agentSendSteer => '插话中';
 
   @override
@@ -1915,6 +1967,98 @@ class L10nZh extends L10n {
 
   @override
   String get agentSlashLoginHint => '登录这个 Agent 的账号';
+
+  @override
+  String get agentSlashClearLabel => '清空';
+
+  @override
+  String get agentSlashLoginLabel => '登录';
+
+  @override
+  String get agentSlashModeLabel => '模式';
+
+  @override
+  String get agentSlashModeHint => '切换这个 Agent 的工作模式';
+
+  @override
+  String get agentSlashInitLabel => '初始化';
+
+  @override
+  String get agentSlashInitHint => '让 Agent 读一遍项目，写下给自己的说明';
+
+  @override
+  String get agentSlashContextLabel => '上下文';
+
+  @override
+  String get agentSlashContextHint => '看看上下文用了多少';
+
+  @override
+  String get agentSlashStatusLabel => '会话';
+
+  @override
+  String get agentSlashStatusHint => '模型、账号和用量';
+
+  @override
+  String get agentHandoffTitle => '换个 Agent 接着做';
+
+  @override
+  String get agentHandoffHint => '把这次的进展带过去，你看过再发';
+
+  @override
+  String get agentHandoffIntro => '选一个接手的 Agent。会先给你看要带过去的内容，你确认后才发出去。';
+
+  @override
+  String get agentHandoffNone => '这台主机上还没有别的可用 Agent。';
+
+  @override
+  String agentHandoffTo(String name) {
+    return '交给 $name';
+  }
+
+  @override
+  String get agentHandoffPreview => '会作为第一条消息放进新对话的输入框，你可以改完再发。';
+
+  @override
+  String agentHandoffStart(String name) {
+    return '在 $name 里开始';
+  }
+
+  @override
+  String get agentHandoffBack => '换一个';
+
+  @override
+  String get agentHandoffFailed => '没取到这次会话的记录，稍后再试。';
+
+  @override
+  String agentHandoffLead(String source) {
+    return '我们之前在 $source 里做到一半，请接着做。下面是那边会话里原样记下的内容：';
+  }
+
+  @override
+  String get agentHandoffGoal => '目标：';
+
+  @override
+  String get agentHandoffAsked => '我提过的要求：';
+
+  @override
+  String get agentHandoffDone => '已完成：';
+
+  @override
+  String get agentHandoffTodo => '还没做：';
+
+  @override
+  String get agentHandoffFiles => '改过的文件：';
+
+  @override
+  String get agentHandoffChecks => '跑过的命令：';
+
+  @override
+  String agentHandoffExit(int code) {
+    return '退出码 $code';
+  }
+
+  @override
+  String get agentHandoffAsk => '先看看现在的状态，再告诉我你打算怎么继续。';
 
   @override
   String get agentControlModel => '模型';
@@ -2069,6 +2213,55 @@ class L10nZh extends L10n {
 
   @override
   String get agentControlResend => '重发';
+
+  @override
+  String get agentCustomTitle => '自定义 Agent';
+
+  @override
+  String get agentCustomIntro => '任何支持 ACP 的命令行 agent 都能加进来，在这台主机上运行。';
+
+  @override
+  String get agentCustomEmpty => '还没有自定义 Agent';
+
+  @override
+  String get agentCustomAdd => '添加 Agent';
+
+  @override
+  String get agentCustomAdding => '正在添加…';
+
+  @override
+  String get agentCustomLoadFailed => '没能读取自定义 Agent';
+
+  @override
+  String get agentCustomPresets => '常用';
+
+  @override
+  String get agentCustomCommand => '命令';
+
+  @override
+  String get agentCustomCommandHelper => '在主机上运行，要先在主机上装好它。';
+
+  @override
+  String get agentCustomRuns => '将运行';
+
+  @override
+  String get agentCustomCopyCommand => '复制命令';
+
+  @override
+  String agentCustomRemoveTitle(String name) {
+    return '删除「$name」？';
+  }
+
+  @override
+  String get agentCustomRemoveBody => '只是从这台主机的 Agent 列表里拿掉，不会卸载程序。';
+
+  @override
+  String agentCustomRemoveFailed(String detail) {
+    return '没能删除：$detail';
+  }
+
+  @override
+  String get agentCustomEntryHint => '加一个支持 ACP 的命令行 agent';
 
   @override
   String get androidShellTitle => 'Android Shell';

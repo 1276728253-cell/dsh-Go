@@ -1924,6 +1924,58 @@ class L10nEn extends L10n {
   String get agentBackendBackToDsh => 'Back to DSH chats';
 
   @override
+  String agentLoginTitle(String name) {
+    return 'Sign in to $name';
+  }
+
+  @override
+  String get agentLoginChecking => 'Checking sign-in…';
+
+  @override
+  String agentLoginSignedIn(String name) {
+    return '$name is signed in on this host';
+  }
+
+  @override
+  String agentLoginBrowserHint(String name) {
+    return '$name isn\'t signed in. Sign in once in your browser and the host can use it.';
+  }
+
+  @override
+  String get agentLoginWithBrowser => 'Sign in with browser';
+
+  @override
+  String get agentLoginStarting => 'Getting a sign-in code…';
+
+  @override
+  String get agentLoginEnterCode => 'Sign in in your browser, then enter this code';
+
+  @override
+  String get agentLoginTapToCopy => 'Tap to copy';
+
+  @override
+  String get agentLoginOpenPage => 'Open sign-in page';
+
+  @override
+  String agentLoginOnHost(String name) {
+    return '$name signs in on the host: run this command in a terminal there.';
+  }
+
+  @override
+  String agentLoginUnknown(String name) {
+    return 'Can\'t tell whether $name is signed in. If it needs you to, it will ask once you start a chat.';
+  }
+
+  @override
+  String get agentLoginBusy => 'Another sign-in hasn\'t finished yet';
+
+  @override
+  String get agentLoginExpired => 'The code expired. Try again.';
+
+  @override
+  String get agentLoginFailed => 'Sign-in didn\'t go through';
+
+  @override
   String get agentSendSteer => 'Steering';
 
   @override
@@ -1994,6 +2046,100 @@ class L10nEn extends L10n {
 
   @override
   String get agentSlashLoginHint => 'Sign this agent in to its account';
+
+  @override
+  String get agentSlashClearLabel => 'Clear';
+
+  @override
+  String get agentSlashLoginLabel => 'Sign in';
+
+  @override
+  String get agentSlashModeLabel => 'Mode';
+
+  @override
+  String get agentSlashModeHint => 'Switch this agent\'s working mode';
+
+  @override
+  String get agentSlashInitLabel => 'Init';
+
+  @override
+  String get agentSlashInitHint => 'Have the agent read the project and write notes for itself';
+
+  @override
+  String get agentSlashContextLabel => 'Context';
+
+  @override
+  String get agentSlashContextHint => 'See how much context is used';
+
+  @override
+  String get agentSlashStatusLabel => 'Session';
+
+  @override
+  String get agentSlashStatusHint => 'Model, account and usage';
+
+  @override
+  String get agentHandoffTitle => 'Continue in another agent';
+
+  @override
+  String get agentHandoffHint => 'Take this session\'s progress along; you review it first';
+
+  @override
+  String get agentHandoffIntro =>
+      'Pick the agent that takes over. You\'ll see what goes along, and nothing is sent until you confirm.';
+
+  @override
+  String get agentHandoffNone => 'No other agent is ready on this Host yet.';
+
+  @override
+  String agentHandoffTo(String name) {
+    return 'Hand over to $name';
+  }
+
+  @override
+  String get agentHandoffPreview =>
+      'This goes into the new chat\'s composer as the first message; edit it before sending if you like.';
+
+  @override
+  String agentHandoffStart(String name) {
+    return 'Start in $name';
+  }
+
+  @override
+  String get agentHandoffBack => 'Pick another';
+
+  @override
+  String get agentHandoffFailed => 'Couldn\'t read this session\'s log. Try again in a moment.';
+
+  @override
+  String agentHandoffLead(String source) {
+    return 'We got partway through this in $source; please carry on. Here is what that session recorded, as is:';
+  }
+
+  @override
+  String get agentHandoffGoal => 'Goal: ';
+
+  @override
+  String get agentHandoffAsked => 'What I asked for:';
+
+  @override
+  String get agentHandoffDone => 'Done:';
+
+  @override
+  String get agentHandoffTodo => 'Still to do:';
+
+  @override
+  String get agentHandoffFiles => 'Files changed:';
+
+  @override
+  String get agentHandoffChecks => 'Commands run:';
+
+  @override
+  String agentHandoffExit(int code) {
+    return 'exit code $code';
+  }
+
+  @override
+  String get agentHandoffAsk => 'First look at where things stand, then tell me how you plan to continue.';
 
   @override
   String get agentControlModel => 'Model';
@@ -2161,6 +2307,55 @@ class L10nEn extends L10n {
 
   @override
   String get agentControlResend => 'Resend';
+
+  @override
+  String get agentCustomTitle => 'Custom agents';
+
+  @override
+  String get agentCustomIntro => 'Any command-line agent that speaks ACP can be added. It runs on this host.';
+
+  @override
+  String get agentCustomEmpty => 'No custom agents yet';
+
+  @override
+  String get agentCustomAdd => 'Add agent';
+
+  @override
+  String get agentCustomAdding => 'Adding…';
+
+  @override
+  String get agentCustomLoadFailed => 'Couldn\'t load custom agents';
+
+  @override
+  String get agentCustomPresets => 'Common';
+
+  @override
+  String get agentCustomCommand => 'Command';
+
+  @override
+  String get agentCustomCommandHelper => 'Runs on the host. Install it there first.';
+
+  @override
+  String get agentCustomRuns => 'Runs';
+
+  @override
+  String get agentCustomCopyCommand => 'Copy command';
+
+  @override
+  String agentCustomRemoveTitle(String name) {
+    return 'Remove “$name”?';
+  }
+
+  @override
+  String get agentCustomRemoveBody => 'It only leaves this host\'s agent list. The program stays installed.';
+
+  @override
+  String agentCustomRemoveFailed(String detail) {
+    return 'Couldn\'t remove: $detail';
+  }
+
+  @override
+  String get agentCustomEntryHint => 'Add any command-line agent that speaks ACP';
 
   @override
   String get androidShellTitle => 'Android Shell';

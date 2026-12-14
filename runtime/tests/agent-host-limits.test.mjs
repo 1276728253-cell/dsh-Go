@@ -9,10 +9,13 @@ import { AgentHub } from '../agent-host/lib/agents/hub.js';
 const MINUTE = 60_000;
 const create = { backendId: 'codex', target: { kind: 'create', cwd: '/isolated' } };
 
+// Either marker makes a phone (agent-host-phone-defaults covers both); an inherited one must not leak in.
+const MARKERS = ['DSH_GO_RUNTIME_ROOT', 'DSH_GO_OHOS_NATIVE_LIBRARY_DIR'];
+
 function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
-  const saved = process.env.DSH_GO_RUNTIME_ROOT;
+  const saved = MARKERS.map(name => process.env[name]);
+  for (const name of MARKERS) delete process.env[name];
   if (phone) process.env.DSH_GO_RUNTIME_ROOT = '/host/runtime';
-  else delete process.env.DSH_GO_RUNTIME_ROOT;
   t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 0 });
   const root = mkdtempSync(join(tmpdir(), 'agent-host-limits-'));
   const sessions = [];
@@ -34,8 +37,10 @@ function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
   t.after(async () => {
     await hub.dispose();
     rmSync(root, { recursive: true, force: true });
-    if (saved === undefined) delete process.env.DSH_GO_RUNTIME_ROOT;
-    else process.env.DSH_GO_RUNTIME_ROOT = saved;
+    MARKERS.forEach((name, i) => {
+      if (saved[i] === undefined) delete process.env[name];
+      else process.env[name] = saved[i];
+    });
   });
   return { hub, sessions, hosts };
 }
@@ -81,23 +86,13 @@ test('explicit limits override the phone defaults', async t => {
   assert.equal(sessions.length, 3);
 });
 
-test('MCP keys survive session reopens while each process gets its own lifetime', async t => {
-  const contexts = [];
-  const { hub } = fixture(t, { options: { mcpServers: async (_cwd, context) => {
-    assert.equal(typeof context.key, 'string');
-    assert.ok(context.key);
-    contexts.push({ context, key: context.key });
-    return [];
-  } } });
+test('a reopened session keeps its MCP key; another session gets its own', async t => {
+  const keys = [];
+  const { hub } = fixture(t, { options: { mcpServers: async (_cwd, key) => { keys.push(key); return []; } } });
   const key = await hub.start(create);
-  assert.equal(contexts[0].context.key, contexts[0].key);
-  assert.equal(contexts[0].context.signal.aborted, false);
   await hub.close(key);
-  assert.equal(contexts[0].context.signal.aborted, true);
   await hub.start(create);
-  assert.notEqual(contexts[1].key, contexts[0].key);
   assert.equal(await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1' } }), key);
-  assert.equal(contexts[2].key, contexts[0].key);
-  assert.notEqual(contexts[2].context.signal, contexts[0].context.signal);
-  assert.equal(contexts[2].context.signal.aborted, false);
+  assert.equal(keys[2], keys[0]);
+  assert.notEqual(keys[1], keys[0]);
 });

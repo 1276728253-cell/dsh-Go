@@ -69,6 +69,42 @@ void main() {
     expect(socket.sent.single, {'id': socket.sent.single['id'], 'op': 'auth', 'key': 'k1', 'action': 'login'});
   });
 
+  test('a handoff keeps the facts a new agent needs and drops reads and searches', () async {
+    final (socket, channel) = fixture();
+    socket.result = {
+      'goals': [
+        {'objective': 'ship it'},
+      ],
+      'userMessages': [
+        {'text': 'fix the build'},
+        {'text': ' '},
+      ],
+      'completed': [
+        {'text': 'tests'},
+      ],
+      'todo': [
+        {'text': 'docs'},
+      ],
+      'files': [
+        {'path': 'a.dart', 'kind': 'changed'},
+        {'path': 'a.dart', 'kind': 'changed'},
+        {'path': 'b.md', 'kind': 'read'},
+        {'path': 'c.png', 'kind': 'deliverable'},
+      ],
+      'verifications': [
+        {'title': 'npm test', 'exitCode': 1, 'isError': true},
+      ],
+    };
+    final handoff = await channel.handoff('k1');
+    expect(socket.sent.single['op'], 'handoff');
+    expect(handoff.goal, 'ship it');
+    expect(handoff.userMessages, ['fix the build']);
+    expect(handoff.completed, ['tests']);
+    expect(handoff.todo, ['docs']);
+    expect(handoff.changedFiles, ['a.dart', 'c.png']);
+    expect(handoff.checks.single, (title: 'npm test', exitCode: 1, failed: true));
+  });
+
   test('custom agents retain their host ids and literal argument arrays', () async {
     final (socket, channel) = fixture();
     const row = {'id': 'acp:custom-one', 'label': 'Local', 'command': '/a path/agent', 'args': ['--name', 'two words']};

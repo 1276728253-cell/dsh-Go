@@ -78,10 +78,10 @@ export class AgentHub {
   #reaper;
   #load;
   #mcpServers;
-  #mcpKeys = new Map();
+  #mcpKeys = new Map(); // hub key -> the MCP key its reopened sessions keep
   #disposed = false;
 
-  /** `context.key` is a stable alias for the public hub key in this hub lifetime; only its signal belongs to one process. */
+  /** `mcpServers(cwd, key)`: MCP servers a session opened in `cwd` gets (ask_dsh); `key` survives reopening it in this hub. */
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
@@ -208,7 +208,6 @@ export class AgentHub {
       signal: this.#stopInstall.signal,
       verify: () => this.#detect(backend, this.#host(backend.id, process.cwd())),
       onProgress: progress => {
-        if (progress.stage === 'output') this.#logger?.debug?.(`agents[${backend.id}] install: ${cleanAgentDiagnostic(progress.text)}`);
         job.progress = progress;
         for (const listener of job.listeners) listener(progress);
       },
@@ -260,25 +259,18 @@ export class AgentHub {
     }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
-    const mcpScope = new AbortController();
-    const context = { key: this.#mcpKeys.get(requestedKey) ?? randomUUID(), signal: mcpScope.signal };
-    let session;
-    try {
-      session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, context)));
-    } catch (error) {
-      mcpScope.abort();
-      throw error;
-    }
+    const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
+    const session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, mcpKey)));
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
       // The backend resolved the target to a session that is already live.
-      mcpScope.abort();
       await session.dispose().catch(() => {});
       return key;
     }
     const live = {
-      key, backendId, session, mcpScope, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
+      key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
+      model: null, title: null,
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
     };
     // Events that arrive while the history loads wait for it; their seq
@@ -290,7 +282,6 @@ export class AgentHub {
       history = await session.history();
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
-      mcpScope.abort();
       live.unsubscribe?.();
       await session.dispose().catch(() => {});
       throw error;
@@ -298,10 +289,11 @@ export class AgentHub {
     // Publish only a complete seed, then the buffered events past it.
     const watermark = history.reduce((max, event) => (event.seq === undefined ? max : Math.max(max, event.seq)), -Infinity);
     this.#updateTurns(live, history);
+    this.#updateMetadata(live, history);
     live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     this.#live.set(key, live);
-    this.#mcpKeys.set(key, context.key);
+    this.#mcpKeys.set(key, mcpKey);
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
       if (fresh.length) this.#receive(live, fresh);
@@ -542,9 +534,6 @@ export class AgentHub {
   }
 
   #describe(live) {
-    const ready = live.log.find(event => event.type === 'session.ready');
-    let title;
-    for (const event of live.log) if (event.type === 'session.title') title = event.title;
     return {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
@@ -553,14 +542,15 @@ export class AgentHub {
       cost: live.cost.snapshot(),
       cwd: live.session.cwd,
       status: live.session.status,
-      model: ready?.model ?? null,
-      title: title ?? null,
+      model: live.model,
+      title: live.title,
     };
   }
 
   #receive(live, batch) {
     if (this.#live.get(live.key) !== live) return;
     this.#updateTurns(live, batch);
+    this.#updateMetadata(live, batch);
     live.cost.accept(batch);
     this.#publish(live, batch);
     if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
@@ -573,7 +563,6 @@ export class AgentHub {
 
   /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
   #retire(live, disposeBackend) {
-    live.mcpScope.abort();
     const closing = (async () => {
       if (disposeBackend) await live.session.dispose().catch(() => {});
       await live.staged.dispose().catch(error => this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? error})`));
@@ -600,6 +589,13 @@ export class AgentHub {
     for (const client of live.clients) {
       if (this.#live.get(live.key) !== live) break;
       client(message);
+    }
+  }
+
+  #updateMetadata(live, batch) {
+    for (const event of batch) {
+      if ((event.type === 'session.ready' || event.type === 'model.changed') && event.model !== undefined) live.model = event.model;
+      if ((event.type === 'session.ready' || event.type === 'session.title') && event.title !== undefined) live.title = event.title;
     }
   }
 

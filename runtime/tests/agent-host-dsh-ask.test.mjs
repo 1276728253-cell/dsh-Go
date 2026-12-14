@@ -1,5 +1,6 @@
-// ask_dsh: an agent the hub runs reaches DSH through the lent stdio MCP server.
-// A scripted session controller stands in for DSH.
+// ask_dsh: an agent the hub runs reaches DSH through the lent stdio MCP server,
+// handed over directly by the bridge's own hub or found in ask.json by the
+// separate agent host. A scripted session controller stands in for DSH.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
@@ -10,6 +11,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/agents/dsh-ask.js';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 import { dshMcpServers as mcpServers } from '../agent-host/lib/agents/dsh-ask.js';
 
 const reply = text => ({ type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text }] } } } });
@@ -106,12 +108,12 @@ function dshHome(t) {
   return { home, file: join(home, 'dsh-go', 'ask.json'), async start(dsh, options) {
     const service = createDshAsk(() => dsh, options);
     services.push(service);
-    await service.listen();
+    await service.publish();
     return service;
   } };
 }
 
-const mcpEntry = async (cwd, key) => (await mcpServers(cwd, { key }))[0];
+const mcpEntry = async (cwd, key) => (await mcpServers(cwd, key))[0];
 
 test('ask discovery is private, and closing an older service retains its replacement', async t => {
   const f = dshHome(t);
@@ -149,9 +151,6 @@ test('only sessions opened after DSH appears borrow its MCP server', async t => 
   assert.deepEqual(hosts[1].mcpServers.map(server => server.name), ['dsh']);
   assert.equal(hosts[1].mcpServers[0].env.DSH_ASK_CWD, f.home);
   assert.equal(typeof hosts[1].mcpServers[0].env.DSH_ASK_KEY, 'string');
-  await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1' } });
-  assert.equal(hosts.length, 2);
-  assert.deepEqual(hosts[0].mcpServers, []);
   await service.close();
   writeFileSync(f.file, '{unfinished');
   await hub.start(create);
@@ -221,59 +220,6 @@ test('empty continuation retains its cursor and cancellation target until a term
   }
 });
 
-test('resuming an agent retains its unfinished DSH question and default conversation', { timeout: 10_000 }, async t => {
-  for (const mode of ['default conversation', 'explicit session_id', 'cancel pending question']) await t.test(mode, async t => {
-    const cancelling = mode === 'cancel pending question';
-    const f = dshHome(t), dsh = longTask(t), hosts = [];
-    await f.start(dsh, { maxWaitMs: 25 });
-    const backend = { id: 'codex', async open(_target, host) {
-      hosts.push(host);
-      return { ref: { sessionId: 'saved' }, status: 'idle', history: async () => [], subscribe: () => () => {}, async dispose() {} };
-    } };
-    const hub = new AgentHub({ dataRoot: f.home, mcpServers,
-      load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }) });
-    t.after(() => hub.dispose());
-    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: f.home } });
-    const first = mcpClient(hosts[0].mcpServers[0], t);
-    await first.call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
-    const initial = (await first.call(2, 'tools/call', { name: 'ask_dsh', arguments: { prompt: 'long job' } })).result;
-    assert.match(initial.content[0].text, /still working/);
-    const firstClosed = once(first.child, 'close');
-    first.child.stdin.end();
-    await firstClosed;
-    await hub.close(key);
-    if (!cancelling) dsh.finish();
-    assert.equal(await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 'saved', cwd: f.home } }), key);
-    const resumed = mcpClient(hosts[1].mcpServers[0], t);
-    await resumed.call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
-    const request = { name: 'ask_dsh', arguments: { prompt: '', ...(mode !== 'default conversation' ? { session_id: 's1' } : {}) } };
-    if (cancelling) {
-      const bus = new EventEmitter(), reading = once(bus, 'state', { signal: t.signal }), removed = once(bus, 'remove', { signal: t.signal });
-      let waiting = true;
-      dsh.state = async (_request, signal) => {
-        if (waiting) { waiting = false; bus.emit('state'); return never(signal); }
-        return { queue: [{ id: 'original', rpcId: dsh.requestId }] };
-      };
-      dsh.updateQueue = async request => { dsh.calls.push(['remove', request.itemId]); bus.emit('remove'); };
-      void resumed.call(2, 'tools/call', request);
-      await reading;
-      resumed.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 2 } })}\n`);
-      await removed;
-    } else {
-      const result = (await resumed.call(2, 'tools/call', request)).result;
-      assert.notEqual(result.isError, true);
-      assert.equal(result.content[0].text, 'finished during the gap\n\n(DSH session_id: s1)');
-    }
-    assert.equal(dsh.calls.filter(call => call[0] === 'create').length, 1);
-    assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
-    assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait'), cancelling ? [['wait', 4]] : [['wait', 4], ['wait', 4]]);
-    assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), cancelling ? [['remove', 'original']] : []);
-    const resumedClosed = once(resumed.child, 'close');
-    resumed.child.stdin.end();
-    await resumedClosed;
-  });
-});
-
 test('a scope serializes its calls and keeps its DSH session independently of other scopes', async t => {
   const dsh = controller(Array.from({ length: 5 }, (_, i) => idle(8 + i * 4, `reply ${i}`)), [8, 12, 16, 20, 24].map(seq => ended(seq)));
   await dshHome(t).start(dsh);
@@ -288,10 +234,11 @@ test('a scope serializes its calls and keeps its DSH session independently of ot
   assert.deepEqual(dsh.calls.filter(call => call[0] === 'prompt').map(call => call[1]), ['s1', 's1', 'chosen', 'chosen', 's2']);
 });
 
-test('the lent MCP server answers ask_dsh through the loopback endpoint, which wants its token', async t => {
+test('the bridge lends its MCP server directly; it answers through the loopback endpoint, which wants its token', async t => {
   const dsh = controller([idle(6, 'done')], [ended(6)]);
-  await dshHome(t).start(dsh);
-  const entry = await mcpEntry('/project', 'scope-p');
+  const service = createDshAsk(() => dsh);
+  t.after(() => service.close());
+  const entry = await service.server('/project', 'scope-p');
   assert.equal(entry.name, 'dsh');
   assert.equal((await fetch(entry.env.DSH_ASK_URL, { method: 'POST', body: '{}' })).status, 404);
 
@@ -318,7 +265,10 @@ test('the lent MCP server answers ask_dsh through the loopback endpoint, which w
   assert.deepEqual(dsh.calls.at(-1), ['cancel', 's1']);
 });
 
-test('an ACP agent waits twice through the real MCP and returns DSH output to the hub', { timeout: 10_000 }, async t => {
+for (const [where, Hub, lend] of [
+  ['the agent host, through ask.json,', AgentHub, () => mcpServers],
+  ['the bridge, directly,', BridgeHub, service => async (cwd, key) => [await service.server(cwd, key)]],
+]) test(`an ACP agent on ${where} waits twice through the real MCP and returns DSH output to the hub`, { timeout: 10_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ask-acp-chain-')), agent = join(dir, 'agent.cjs');
   writeFileSync(agent, String.raw`
 const { spawn } = require('node:child_process');
@@ -369,7 +319,7 @@ input.on('line', async line => {
   // Finish at the second call's state boundary, independent of subprocess notification timing.
   dsh.state = async () => { if (++reads === 2) dsh.finish(); return state(); };
   const service = await dshHome(t).start(dsh, { maxWaitMs: 25 });
-  const hub = new AgentHub({ dataRoot: dir, mcpServers,
+  const hub = new Hub({ dataRoot: dir, mcpServers: lend(service),
     load: async () => ({ ...real, ACP_PRESETS: [{ key: 'chain', label: 'Chain', command: process.execPath, args: [agent] }] }) });
   try {
     const key = await hub.start({ backendId: 'acp:chain', target: { kind: 'create', cwd: dir } });

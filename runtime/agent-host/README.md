@@ -23,6 +23,9 @@ dsh-go-agents serve --host 127.0.0.1 --port 0 --data /path/to/agents
 引导读取。每次启动生成新令牌。该地址属于登录凭据，不应写入共享日志。
 SIGTERM 和 SIGINT 会关闭连接、释放会话及后端进程，再退出。
 
+自定义后端配置保存在 host 数据目录，重启后保留。各 CLI 的登录凭据仍由
+对应 CLI 自己保存，`--data` 不改变它们的凭据目录；host 重启不会自动重新登录。
+
 ## 连接
 
 访问启动 URL 会返回 303，并设置 HttpOnly cookie `dsh-go-agents-auth`。
@@ -35,17 +38,6 @@ DSH Go 的外部 agent 协议。输入不会自动重发。
 
 agent-host 可以在没有安装或启动 DSH 的主机上独立使用。DSH 是可选对端，
 不负责 agent-host 的启动、鉴权或数据目录。
-
-## 诊断日志
-
-后端 debug/warn/stderr 和安装输出沿用 `diagnostics.js` 去除已知密钥格式、
-URL 路径及查询，异步写入数据目录的 `logs/agent-host.log`；原 stderr 仍保留
-脱敏文本。新日志文件按 0600 创建。每个文件按 2 MiB 轮转，只留一个 `.1`
-副本；待写记录也限 2 MiB，超额的新记录及单条超大 UTF-8 记录整条丢弃，
-以计数提示。正常关闭在会话与安装清理后写完已接纳的日志；
-写入失败只在 stderr 报错误码并停用本次文件写入，不影响服务或安装。
-没有跨进程共用目录的轮转协调，也不保证
-SIGKILL 或断电前的最后记录已经落盘。启动 URL 仅按原约定输出到 stdout。
 
 ## 可选的 DSH 对端
 

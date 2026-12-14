@@ -120,6 +120,7 @@ class SettingsTile extends StatelessWidget {
     this.value,
     this.trailing,
     this.onTap,
+    this.onLongPress,
     this.tint = 0,
     this.danger = false,
     this.chevron,
@@ -147,6 +148,7 @@ class SettingsTile extends StatelessWidget {
   /// Replaces the chevron (switches, spinners).
   final Widget? trailing;
   final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
   final int tint;
   final bool danger;
 
@@ -174,6 +176,7 @@ class SettingsTile extends StatelessWidget {
       InkWell(
         // Felt as a tap unless the row's own handler feels it (a switch's toggle).
         onTap: feelTap(onTap),
+        onLongPress: feelPress(onLongPress),
         splashFactory: rowSplash(context),
         highlightColor: scheme.onSurface.withValues(alpha: 0.05),
         child: ConstrainedBox(

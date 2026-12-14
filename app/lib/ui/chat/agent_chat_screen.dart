@@ -59,6 +59,15 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
       if (mounted) showBriefNotice(context, text);
     });
     _input.addListener(_onInput);
+    _takeDraft(ref.read(agentDraftProvider));
+  }
+
+  /// A handoff's first message: into the composer, for the user to send.
+  void _takeDraft(String? text) {
+    if (text == null) return;
+    _input.text = text;
+    _focus.requestFocus();
+    Future.microtask(() => ref.read(agentDraftProvider.notifier).put(null));
   }
 
   @override
@@ -140,25 +149,49 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
     if (mode != null && mounted) _send(mode);
   }
 
-  /// The backend's own commands (they run as messages) and 「新对话」.
-  List<SlashCommand> _commandsOf(AgentChatView view) => [
-    SlashCommand(
-      name: 'new',
-      label: context.l10n.commonNewChat,
-      description: context.l10n.agentSlashNewHint,
-      kind: SlashCommandKind.app,
-    ),
-    if (view.capabilities.login && !view.capabilities.commands.any((c) => c.name == 'login'))
-      SlashCommand(name: 'login', label: 'login', description: context.l10n.agentSlashLoginHint),
-    for (final command in view.capabilities.commands)
-      if (command.name != 'new')
-        SlashCommand(
-          name: command.name,
-          label: command.name,
-          description: command.description ?? '',
-          hint: command.argumentHint?.trim().isEmpty ?? true ? null : command.argumentHint,
-        ),
-  ];
+  /// What the App runs itself (the session's controls), then the backend's
+  /// own commands, which run as messages.
+  List<SlashCommand> _commandsOf(AgentChatView view) {
+    final l10n = context.l10n;
+    final caps = view.capabilities;
+    final own = [
+      (name: 'new', label: l10n.commonNewChat, description: l10n.agentSlashNewHint),
+      (name: 'clear', label: l10n.agentSlashClearLabel, description: l10n.agentSlashNewHint),
+      if (caps.login) (name: 'login', label: l10n.agentSlashLoginLabel, description: l10n.agentSlashLoginHint),
+      if (caps.canSwitchModel)
+        (name: 'model', label: l10n.stateModelLabel, description: l10n.stateCommandModelDescription),
+      if (caps.modes.isNotEmpty) (name: 'mode', label: l10n.agentSlashModeLabel, description: l10n.agentSlashModeHint),
+      if (caps.compact)
+        (name: 'compact', label: l10n.stateCompactLabel, description: l10n.stateCommandCompactDescription),
+      if (caps.init) (name: 'init', label: l10n.agentSlashInitLabel, description: l10n.agentSlashInitHint),
+      if (caps.context) (name: 'context', label: l10n.agentSlashContextLabel, description: l10n.agentSlashContextHint),
+      (name: 'status', label: l10n.agentSlashStatusLabel, description: l10n.agentSlashStatusHint),
+    ];
+    final names = {for (final c in own) c.name};
+    return [
+      for (final c in own)
+        SlashCommand(name: c.name, label: c.label, description: c.description, kind: SlashCommandKind.app),
+      for (final command in caps.commands)
+        if (!names.contains(command.name))
+          SlashCommand(
+            name: command.name,
+            label: command.name,
+            description: command.description ?? '',
+            hint: command.argumentHint?.trim().isEmpty ?? true ? null : command.argumentHint,
+          ),
+    ];
+  }
+
+  void _runOwn(String name) => unawaited(switch (name) {
+    'login' => _controller.send('/login'),
+    'model' => showAgentSessionSheet(context, focus: AgentSheetFocus.model),
+    'mode' => showAgentSessionSheet(context, focus: AgentSheetFocus.mode),
+    'context' => showAgentSessionSheet(context, focus: AgentSheetFocus.context),
+    'status' => showAgentSessionSheet(context),
+    'compact' => _controller.compact(),
+    'init' => _controller.init(),
+    _ => _controller.newChat(),
+  });
 
   PaletteContent? _palette(List<SlashCommand> commands) => _dismissedSlash != null
       ? null
@@ -172,7 +205,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
     Feel.tick();
     if (command.kind == SlashCommandKind.app) {
       _input.clear();
-      unawaited(_controller.newChat());
+      _runOwn(command.name);
       return;
     }
     if (command.takesInput) {
@@ -198,6 +231,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final view = ref.watch(agentChatProvider);
+    ref.listen(agentDraftProvider, (_, text) => _takeDraft(text));
     final connection = ref.watch(activeConnectionProvider).value;
     final label = ref.watch(
       agentBackendsProvider.select(

@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
@@ -15,6 +14,8 @@ import '../common/status_chip.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'agent_custom_page.dart';
+import 'agent_login_sheet.dart';
 
 /// 「Agent 引擎」 in the host sheet: DSH, or an agent CLI the Host has
 /// (Claude Code, Codex, Antigravity…), each with what detection found.
@@ -85,6 +86,17 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
           ),
         if (_showMore)
           for (final backend in more) _backendRow(context, backend, choice),
+        if ((_showMore || more.isEmpty) && backends.isNotEmpty)
+          SettingsTile(
+            leading: const _Monogram.icon(AppIcons.configure),
+            title: l10n.agentCustomTitle,
+            subtitle: l10n.agentCustomEntryHint,
+            onTap: () {
+              final navigator = Navigator.of(context);
+              navigator.pop();
+              unawaited(navigator.push(AgentCustomAgentsPage.route()));
+            },
+          ),
       ],
     );
   }
@@ -114,6 +126,8 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       status: (tone, state),
       selected: choice == backend.id,
       onTap: installing ? null : () => _tap(backend),
+      // Signing in again, or checking who is signed in, without choosing it.
+      onLongPress: installing || !backend.installed || backend.auth == null ? null : () => _signIn(backend),
     );
   }
 
@@ -125,16 +139,19 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
     (StatusTone, String)? status,
     required bool selected,
     VoidCallback? onTap,
+    VoidCallback? onLongPress,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Semantics(
       selected: selected,
       inMutuallyExclusiveGroup: true,
+      onLongPressHint: onLongPress == null ? null : context.l10n.agentLoginTitle(title),
       child: SettingsTile(
         leading: leading,
         title: title,
         subtitle: subtitle,
         onTap: onTap,
+        onLongPress: onLongPress,
         value: status == null
             ? null
             : Row(
@@ -166,16 +183,14 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       await _explain(backend.label, l10n.agentBackendHowToInstall(backend.label), backend.hint);
       return;
     }
-    if (backend.signInMissing && !backend.loginInSession) {
-      final go = await _explain(
-        backend.label,
-        l10n.agentBackendLoginHint(backend.label),
-        backend.hint,
-        action: l10n.agentBackendUseAnyway,
-      );
-      if (go != true) return;
-    }
+    if (backend.signInMissing && await _signIn(backend, offerUse: true) != true) return;
     await _choose(backend.id);
+  }
+
+  Future<bool?> _signIn(AgentBackendInfo backend, {bool offerUse = false}) async {
+    final connection = ref.read(activeConnectionProvider).value;
+    if (connection == null) return null;
+    return showAgentLogin(context, client: connection.client, backend: backend, offerUse: offerUse);
   }
 
   Future<void> _install(AgentBackendInfo backend) async {
@@ -219,9 +234,8 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
   }
 
   /// What to do about a backend, with the Host-side command to copy.
-  Future<bool?> _explain(String title, String message, String? command, {String? action}) {
-    final l10n = context.l10n;
-    return showAppSheet<bool>(
+  Future<void> _explain(String title, String message, String? command) {
+    return showAppSheet<void>(
       context,
       builder: (sheet) {
         final theme = Theme.of(sheet);
@@ -240,61 +254,18 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
                 ),
                 if (command != null && command.isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  _CommandBox(command: command),
+                  AgentCommandBox(command: command),
                 ],
                 const SizedBox(height: 18),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.of(sheet).pop(false),
-                      child: Text(action == null ? l10n.commonClose : l10n.commonCancel),
-                    ),
-                    if (action != null) ...[
-                      const SizedBox(width: 8),
-                      FilledButton(onPressed: () => Navigator.of(sheet).pop(true), child: Text(action)),
-                    ],
-                  ],
+                Align(
+                  alignment: AlignmentDirectional.centerEnd,
+                  child: TextButton(onPressed: () => Navigator.of(sheet).pop(), child: Text(sheet.l10n.commonClose)),
                 ),
               ],
             ),
           ),
         );
       },
-    );
-  }
-}
-
-/// The hint's command in a copyable mono box.
-class _CommandBox extends StatelessWidget {
-  const _CommandBox({required this.command});
-
-  final String command;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surfaceContainerHighest.withValues(alpha: 0.6),
-      borderRadius: BorderRadius.circular(12),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          Feel.tick();
-          unawaited(Clipboard.setData(ClipboardData(text: command)));
-          ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(context.l10n.commonCopied)));
-        },
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-          child: Row(
-            children: [
-              Expanded(child: SelectableText(command, style: AppType.monoSmall())),
-              const SizedBox(width: 8),
-              Icon(AppIcons.copy, size: 18, color: DshColors.of(context).textTertiary),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }
@@ -312,7 +283,10 @@ class _Monogram extends StatelessWidget {
     'codex' => 'CX',
     'acp:agy' => 'AG',
     'acp:pi' => 'π',
-    _ => backend.label.replaceAll(RegExp(r'[^A-Za-z]'), '').padRight(2).substring(0, 2).trim().toUpperCase(),
+    _ => switch (backend.label.replaceAll(RegExp(r'[^A-Za-z]'), '')) {
+      '' => backend.label.trim().characters.take(1).toString(),
+      final latin => latin.padRight(2).substring(0, 2).trim().toUpperCase(),
+    },
   };
 
   @override

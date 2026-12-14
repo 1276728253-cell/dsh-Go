@@ -462,6 +462,9 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   Future<void> init() => _control((key) => _channel!.init(key));
 
+  /// What this session leaves for another agent (see [continueInAgent]).
+  Future<AgentHandoff> handoff() => _channel!.handoff(state.session!.key);
+
   Future<void> stopTask(String taskId) => _control((key) => _channel!.stopTask(key, taskId));
 
   Future<String?> taskOutput(String taskId) async {
@@ -565,3 +568,23 @@ class AgentChatController extends Notifier<AgentChatView> {
 const _same = Object();
 
 final agentChatProvider = NotifierProvider<AgentChatController, AgentChatView>(AgentChatController.new);
+
+/// Text waiting for the agent composer (a handoff); the chat screen takes it once.
+class AgentDraft extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void put(String? text) => state = text;
+}
+
+final agentDraftProvider = NotifierProvider<AgentDraft, String?>(AgentDraft.new);
+
+/// Opens [backend] on a fresh chat with [text] in the composer; nothing is
+/// sent until the user sends it.
+Future<void> continueInAgent(WidgetRef ref, String backend, String text) async {
+  try {
+    (await SharedPreferences.getInstance()).remove(AgentChatController._keyPref(ref.read(activeHostProvider), backend));
+  } catch (_) {}
+  ref.read(agentDraftProvider.notifier).put(text);
+  await ref.read(agentBackendChoiceProvider.notifier).select(backend);
+}

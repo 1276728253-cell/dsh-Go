@@ -1,12 +1,19 @@
-// The optional DSH side of ask_dsh. An agent-host MCP process discovers this
-// loopback endpoint through ask.json; approvals remain ordinary DSH approvals.
+// Lets an external agent ask DSH on this host. Its stdio MCP server
+// (dsh-ask-mcp.js, one tool: ask_dsh) forwards each call to a loopback endpoint
+// here, which runs one turn of an ordinary DSH session and answers with DSH's
+// reply; anything it needs approved is approved in DSH Go, under the host's
+// default preset and policy. The bridge's own hub lends the server directly; an
+// agent host in another process finds the endpoint through ask.json. Calls with
+// the same key keep talking to the same DSH session unless they name one.
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
 
+const MCP_SCRIPT = fileURLToPath(new URL('./dsh-ask-mcp.js', import.meta.url));
 const WAIT_SLICE_MS = 30_000;
 const ASK_TIMEOUT_MS = 150_000;
 const MAX_BODY = 256 * 1024;
@@ -71,14 +78,21 @@ async function turnEnd(controller, sessionId, cursor, throughSeq, signal) {
   return page.records.map(record => record.event).findLast(event => event.type === 'turn/end' && event.seq > cursor)?.data.reason;
 }
 
-/** The loopback endpoint and its discovery file, owned by this DSH lifetime. */
+/** The loopback endpoint: lent to this bridge's hub, and published for agent hosts elsewhere. */
 export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {}) {
   const token = randomBytes(24).toString('hex');
   const server = createServer((req, res) => void handle(req, res));
-  const sessions = new Map(); // hub key alias -> the DSH session it talks to
-  const pending = new Map(); // hub key alias -> unfinished { sessionId, cursor, requestId }
-  const queues = new Map(); // hub key alias -> its calls, one after another
-  let listening, closing, published;
+  const sessions = new Map(); // MCP key -> the DSH session it talks to
+  const pending = new Map(); // MCP key -> unfinished { sessionId, cursor, requestId }
+  const queues = new Map(); // MCP key -> its calls, one after another
+  let listening, published, closing;
+
+  const listen = () => {
+    if (closing) throw failure('disposed', 'ask_dsh is closed');
+    return listening ??= new Promise((resolve, reject) => {
+      server.once('error', reject).listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}/ask`));
+    });
+  };
 
   function serial(key, run) {
     const pending = (queues.get(key) ?? Promise.resolve()).then(run, run);
@@ -132,42 +146,36 @@ export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {})
   }
 
   return {
-    listen() {
-      return listening ??= (async () => {
-        const url = await new Promise((resolve, reject) => {
-          server.once('error', reject).listen(0, '127.0.0.1', () => {
-            server.removeListener('error', reject);
-            resolve(`http://127.0.0.1:${server.address().port}/ask`);
-          });
-        });
-        const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
-        const file = join(home, 'dsh-go', 'ask.json'), temporary = `${file}.${randomUUID()}.tmp`;
-        const body = `${JSON.stringify({ url, token })}\n`;
+    /** The stdio MCP server for a session the bridge's hub opens in `cwd`; `key` is its MCP key. */
+    async server(cwd, key) {
+      return {
+        name: 'dsh', command: process.execPath, args: [MCP_SCRIPT],
+        env: { DSH_ASK_URL: await listen(), DSH_ASK_TOKEN: token, DSH_ASK_KEY: key, DSH_ASK_CWD: cwd },
+      };
+    },
+    /** Writes `{url,token}` to `$DSH_HOME/dsh-go/ask.json` (0600) for agent hosts in other processes. */
+    publish() {
+      return published ??= (async () => {
+        const file = join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'ask.json');
+        const temporary = `${file}.${randomUUID()}.tmp`, body = `${JSON.stringify({ url: await listen(), token })}\n`;
+        await mkdir(dirname(file), { recursive: true });
         try {
-          await mkdir(dirname(file), { recursive: true });
           await writeFile(temporary, body, { flag: 'wx', mode: 0o600 });
           await rename(temporary, file);
-          published = { file, body };
         } catch (error) {
-          server.close();
-          server.closeAllConnections();
-          throw error;
-        } finally {
           await unlink(temporary).catch(() => {});
+          throw error;
         }
+        return { file, body };
       })();
     },
     close() {
       return closing ??= (async () => {
         await listening?.catch(() => {});
         await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
-        if (!published) return;
-        try {
-          // Another DSH process may have replaced the discovery file meanwhile.
-          if (await readFile(published.file, 'utf8') === published.body) await unlink(published.file);
-        } catch (error) {
-          if (error.code !== 'ENOENT') throw error;
-        }
+        const own = await published?.catch(() => {});
+        // Another DSH process may have published its own endpoint since.
+        if (own && await readFile(own.file, 'utf8').catch(() => '') === own.body) await unlink(own.file).catch(() => {});
       })();
     },
   };

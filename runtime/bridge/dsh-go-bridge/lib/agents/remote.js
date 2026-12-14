@@ -63,12 +63,12 @@ export function createAgentRemote(ctx, { getHub }) {
   return service;
 }
 
-export function mountAgentHost(ctx, { hub: injected } = {}) {
+export function mountAgentHost(ctx, { hub: injected, mcpServers } = {}) {
   let hub = injected, disposed = false;
   const getHub = () => {
     if (disposed) throw new AgentError('disposed', 'agent hub is closed');
     return hub ??= new AgentHub({
-      dataRoot: join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents'), logger: ctx.logger,
+      dataRoot: join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents'), logger: ctx.logger, mcpServers,
     });
   };
   ctx.provide(SERVICE, createAgentRemote(ctx, { getHub }));
