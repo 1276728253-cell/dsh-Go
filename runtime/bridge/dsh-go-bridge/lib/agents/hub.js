@@ -112,6 +112,8 @@ export class AgentHub {
     return {
       cwd,
       mcpServers,
+      // proot has neither bubblewrap nor Landlock.
+      ...(this.#phone ? { sandboxAvailable: false } : {}),
       dataDir: join(this.#dataRoot, 'backends', backendId.replace(/[^A-Za-z0-9._-]/g, '-')),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
