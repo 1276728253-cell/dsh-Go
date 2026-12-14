@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { serve } from '../agent-host/lib/agents/routes.js';
+import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { serve as serveBridge } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -57,6 +59,19 @@ function fixture(t, { Hub = AgentHub, channel = serve } = {}) {
   const socket = new Socket();
   channel(socket, hub);
   return { hub, socket, sessions };
+}
+
+// Observe the public attachment release, without relying on garbage collection.
+function attachments(hub, socket, afterAttach) {
+  const attach = hub.attach.bind(hub), records = [];
+  hub.attach = (key, listener) => {
+    const attached = attach(key, listener);
+    const record = { listener, releasedAfter: [] };
+    records.push(record);
+    afterAttach?.();
+    return { ...attached, detach() { record.releasedAfter.push(socket.sent.at(-1)); attached.detach(); } };
+  };
+  return records;
 }
 
 test('repeated attach and live resume keep exactly one event subscription', async t => {
@@ -190,5 +205,50 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.throws(() => attach(() => {}), { code: 'not-live' });
     await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/other' } });
     assert.equal(f.sessions[1].status, 'disposed', 'a rejected attachment leaves no listener on the replacement');
+  });
+}
+
+for (const [name, Hub, serveChannel] of [['host', AgentHub, serve], ['bridge', BridgeHub, serveBridge]]) {
+  test(`${name}: a terminal attachment is released without disturbing a new attachment at the same key`, async t => {
+    const { hub, socket, sessions } = fixture(t, { Hub, channel: serveChannel });
+    const records = attachments(hub, socket);
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const first = await socket.request({ id: 1, op: 'attach', key });
+    await hub.close(key); // Another observer closes the session; this channel stays open.
+    const releasedAtTerminal = records[0].releasedAfter.length;
+    const replacement = await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: first.result.sessionId, cwd: '/w' } });
+    assert.equal(replacement, key);
+    const second = await socket.request({ id: 2, op: 'attach', key });
+    assert.notEqual(second.result.instanceId, first.result.instanceId);
+    const before = socket.sent.length;
+    records[0].listener({ op: 'closed', key, reason: 'closed' });
+    sessions[1].emit({ type: 'notice', level: 'info', text: 'replacement event' });
+    assert.deepEqual(socket.sent.slice(before).map(m => [m.op, m.instanceId]), [['events', second.result.instanceId]]);
+    await socket.request({ id: 3, op: 'detach', key });
+    socket.close();
+    assert.equal(releasedAtTerminal, 1, 'terminal delivery releases the old attachment before any reattach');
+    assert.deepEqual(records.map(record => record.releasedAfter.length), [1, 1]);
+    assert.equal(records[0].releasedAfter[0].op, 'closed');
+    assert.equal(sessions[1].status, 'idle', 'detaching and closing this channel do not close the replacement');
+  });
+
+  test(`${name}: a terminal held before the snapshot is delivered in order and then releases its attachment`, async t => {
+    const { hub, socket, sessions } = fixture(t, { Hub, channel: serveChannel });
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const records = attachments(hub, socket, () => queueMicrotask(() => {
+      sessions[0].emit({ type: 'notice', level: 'info', text: 'last event' });
+      sessions[0].status = 'disposed';
+      sessions[0].emit({ type: 'session.status', status: 'disposed' });
+    }));
+    const reply = await socket.request({ id: 1, op: 'attach', key });
+    assert.equal(reply.ok, true, 'a held terminal does not cancel the preceding snapshot');
+    assert.deepEqual(reply.result.events, []);
+    assert.deepEqual(socket.sent.map(m => m.op ?? 'reply'), ['ready', 'reply', 'events', 'events', 'closed']);
+    assert.deepEqual(socket.sent.filter(m => m.op === 'events').flatMap(m => m.events).map(event => event.type), ['notice', 'session.status']);
+    assert.equal(socket.sent.at(-1).reason, 'ended');
+    assert.deepEqual(records[0].releasedAfter.map(m => m.op), ['closed']);
+    await socket.request({ id: 2, op: 'detach', key });
+    socket.close();
+    assert.equal(records[0].releasedAfter.length, 1, 'later channel cleanup does not release the terminal attachment again');
   });
 }

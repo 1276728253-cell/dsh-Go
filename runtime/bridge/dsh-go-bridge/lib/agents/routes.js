@@ -108,16 +108,24 @@ export function serve(connection, hub) {
       let held = [];
       let attachment;
       const current = () => !closed && attached.get(key) === attachment;
+      const deliver = message => {
+        push(message);
+        // A held terminal must follow its snapshot before releasing this attachment.
+        if (message.op === 'closed' && current()) {
+          attached.delete(key);
+          attachment.detach();
+        }
+      };
       attached.get(key)?.detach();
       attachment = prepared(message => {
         if (!current()) return;
-        if (held === null) push(message);
+        if (held === null) deliver(message);
         else held.push(message);
       });
       attached.set(key, attachment);
       const { detach, ...view } = attachment;
       // Iterating the array itself: an event held during the flush is flushed too.
-      const release = () => { for (const message of held) push(message); held = null; };
+      const release = () => { for (const message of held) deliver(message); held = null; };
       return { ...view, [SNAPSHOT]: { current, release } };
     } finally {
       if (attaching.get(key) === pending) attaching.delete(key);
