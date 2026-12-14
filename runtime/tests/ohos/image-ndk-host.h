@@ -16,6 +16,8 @@ enum FxKind { FX_SOURCE, FX_SOURCE_INFO, FX_DECODING, FX_MAP, FX_PIXEL_INFO,
               FX_PACKER, FX_PACKING, FX_KIND_COUNT };
 enum FxMapRole { FX_BASE = 1, FX_WORK = 2, FX_VERIFY = 3 };
 enum FxOption { FX_INDEX = 1, FX_ROTATE = 2, FX_FORMAT = 4, FX_RANGE = 8, FX_COLOR = 16 };
+enum FxWebpPacket { FX_WEBP_ORIGINAL, FX_WEBP_CLEAN_ALPHA, FX_WEBP_ALPHA_ICC,
+                    FX_WEBP_ALPHA_ICC_EXIF, FX_WEBP_ALPHA_DUPLICATE_ICC };
 typedef struct {
   size_t pack_sizes[3];
   unsigned pack_error_call;
@@ -26,6 +28,7 @@ typedef struct {
   int32_t base_format, output_format, base_alpha, output_alpha;
   bool base_hdr, output_hdr;
   bool fail_base_destroy;
+  enum FxWebpPacket webp_packet;
 } FxConfig;
 typedef struct { const char *name; unsigned object_id; uint64_t a, b; } FxEvent;
 typedef struct {
@@ -51,10 +54,16 @@ void image_ndk_fixture_check_normal_end(void);
 void image_ndk_fixture_require(int, const char *, int);
 #define FX_REQUIRE(x) image_ndk_fixture_require(!!(x), #x, __LINE__)
 
-/* Source arrays are real self-generated RGB PNGs. Fake pack output packets
+/* Source arrays are real self-generated PNGs. Fake pack output packets
  * are complete structural containers only; the fake decoder invents pixels. */
 extern const uint8_t image_ndk_rgb_png[];
 extern const size_t image_ndk_rgb_png_size;
 extern const uint8_t image_ndk_exif6_png[];
 extern const size_t image_ndk_exif6_png_size;
+extern const uint8_t image_ndk_rgba_png[];
+extern const size_t image_ndk_rgba_png_size;
+extern const uint8_t image_ndk_clean_alpha_webp[];
+extern const size_t image_ndk_clean_alpha_webp_size;
+extern const uint8_t image_ndk_srgb_icc[];
+extern const size_t image_ndk_srgb_icc_size;
 #endif

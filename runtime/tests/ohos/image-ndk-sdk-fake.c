@@ -113,16 +113,17 @@ Image_ErrorCode OH_ImageSourceNative_CreateFromData(uint8_t *data, size_t size, 
   OH_ImageSourceNative *s = NEW(sources, source_used, FX_SOURCE);
   s->bytes = data; s->size = size; s->checksum = checksum(data, size);
   if ((size == image_ndk_rgb_png_size && memcmp(data, image_ndk_rgb_png, size) == 0) ||
-      (size == image_ndk_exif6_png_size && memcmp(data, image_ndk_exif6_png, size) == 0)) {
+      (size == image_ndk_exif6_png_size && memcmp(data, image_ndk_exif6_png, size) == 0) ||
+      (size == image_ndk_rgba_png_size && memcmp(data, image_ndk_rgba_png, size) == 0)) {
     s->width = FX_SOURCE_WIDTH; s->height = FX_SOURCE_HEIGHT; s->format = DSH_IMAGE_CODEC_FORMAT_PNG;
     s->orientation = size == image_ndk_exif6_png_size ? 6 : 1;
   } else {
     const Receipt *r = NULL;
     for (unsigned i = receipt_used; i > 0; --i) {
       const Receipt *v = &receipts[i - 1];
-      /* The real ladder may return a distinct, length-sized copy of its best
-       * result. Match the entire emitted packet, not the original buffer's
-       * address; this still rejects anything the fake packer did not emit. */
+      /* The real ladder may return a distinct, length-sized best copy.
+       * Match the whole expected packet: alpha-profile cases save their
+       * independent clean bytes before constructing raw packer output. */
       if (v->size == size && memcmp(v->data, data, size) == 0) { r = v; break; }
     }
     FX_REQUIRE(r); s->width = r->width; s->height = r->height; s->format = r->format;
@@ -369,6 +370,38 @@ static void webp_packet(uint8_t *p, size_t size, uint32_t w, uint32_t h, uint32_
   p[23] = 0x9d; p[24] = 1; p[25] = 0x2a; le16(p + 26, w); le16(p + 28, h);
   p[size - 1] = (uint8_t)quality;
 }
+static size_t alpha_webp_packet(uint8_t *data, Receipt *receipt) {
+  /* A fixed structural packet, not an entropy encoder. The expected bytes
+   * are copied first; no production parser or normalization computes them. */
+  FX_REQUIRE(config.webp_packet >= FX_WEBP_CLEAN_ALPHA &&
+             config.webp_packet <= FX_WEBP_ALPHA_DUPLICATE_ICC);
+  FX_REQUIRE(image_ndk_clean_alpha_webp_size == 120 && image_ndk_srgb_icc_size == 588);
+  memcpy(receipt->data, image_ndk_clean_alpha_webp, image_ndk_clean_alpha_webp_size);
+  receipt->size = image_ndk_clean_alpha_webp_size;
+  if (config.webp_packet == FX_WEBP_ALPHA_ICC_EXIF) {
+    /* Valid empty TIFF IFD0: known orientation 1, still retained metadata. */
+    static const uint8_t exif[] = {'I','I',42,0,8,0,0,0,0,0,0,0,0,0};
+    uint8_t *p = receipt->data + receipt->size;
+    memcpy(p, "EXIF", 4); le32(p + 4, sizeof(exif)); memcpy(p + 8, exif, sizeof(exif));
+    receipt->size += 8 + sizeof(exif); receipt->data[20] |= 8;
+    le32(receipt->data + 4, (uint32_t)(receipt->size - 8));
+  }
+  if (config.webp_packet == FX_WEBP_CLEAN_ALPHA) {
+    memcpy(data, receipt->data, receipt->size); return receipt->size;
+  }
+  size_t n = 30;
+  FX_REQUIRE(receipt->size + 8 + image_ndk_srgb_icc_size + 10 <= sizeof(receipt->data));
+  memcpy(data, receipt->data, n); data[20] |= 0x20;
+  memcpy(data + n, "ICCP", 4); le32(data + n + 4, (uint32_t)image_ndk_srgb_icc_size); n += 8;
+  memcpy(data + n, image_ndk_srgb_icc, image_ndk_srgb_icc_size); n += image_ndk_srgb_icc_size;
+  if (image_ndk_srgb_icc_size & 1) data[n++] = 0;
+  if (config.webp_packet == FX_WEBP_ALPHA_DUPLICATE_ICC) {
+    static const uint8_t duplicate[] = {'I','C','C','P',1,0,0,0,0,0};
+    memcpy(data + n, duplicate, sizeof(duplicate)); n += sizeof(duplicate);
+  }
+  memcpy(data + n, receipt->data + 30, receipt->size - 30); n += receipt->size - 30;
+  le32(data + 4, (uint32_t)(n - 8)); return n;
+}
 Image_ErrorCode OH_ImagePackerNative_PackToDataFromPixelmap(OH_ImagePackerNative *p, OH_PackingOptions *o,
     OH_PixelmapNative *m, uint8_t *data, size_t *size) {
   ENTER(OH_ImagePackerNative_PackToDataFromPixelmap, p, FX_PACKER); valid(&o->o, FX_PACKING); valid(&m->o, FX_MAP);
@@ -383,13 +416,20 @@ Image_ErrorCode OH_ImagePackerNative_PackToDataFromPixelmap(OH_ImagePackerNative
   }
   unsigned qi = o->quality == 85 ? 0 : o->quality == 75 ? 1 : 2;
   size_t produced = config.pack_sizes[qi];
-  if (o->format == DSH_IMAGE_CODEC_FORMAT_JPEG) jpeg_packet(data, produced, m->width, m->height, o->quality);
-  else webp_packet(data, produced, m->width, m->height, o->quality);
-  if (config.truncate_packed_output) --produced;
   FX_REQUIRE(receipt_used < RECEIPTS);
   Receipt *receipt = &receipts[receipt_used++];
-  FX_REQUIRE(produced <= sizeof(receipt->data));
-  memcpy(receipt->data, data, produced); receipt->size = produced;
+  if (config.webp_packet != FX_WEBP_ORIGINAL) {
+    FX_REQUIRE(o->format == DSH_IMAGE_CODEC_FORMAT_WEBP && m->width == 6 && m->height == 4 &&
+               m->alpha == PIXELMAP_ALPHA_TYPE_UNPREMULTIPLIED && m->color == SRGB);
+    produced = alpha_webp_packet(data, receipt);
+    if (config.truncate_packed_output) --produced;
+  } else {
+    if (o->format == DSH_IMAGE_CODEC_FORMAT_JPEG) jpeg_packet(data, produced, m->width, m->height, o->quality);
+    else webp_packet(data, produced, m->width, m->height, o->quality);
+    if (config.truncate_packed_output) --produced;
+    FX_REQUIRE(produced <= sizeof(receipt->data));
+    memcpy(receipt->data, data, produced); receipt->size = produced;
+  }
   receipt->width = m->width; receipt->height = m->height; receipt->format = o->format;
   *size = produced; return IMAGE_SUCCESS;
 }

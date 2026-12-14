@@ -199,6 +199,63 @@ static void failed_open_owner(void) {
   close_ok(&f); FX_REQUIRE(memcmp(bytes, image_ndk_rgb_png, image_ndk_rgb_png_size) == 0); free(bytes);
   pass("failed-open-retains-owner-and-borrowed-input-until-close");
 }
+static FxConfig alpha_config(enum FxWebpPacket packet) {
+  FxConfig c = webp_config(); c.webp_packet = packet;
+  c.base_alpha = c.output_alpha = PIXELMAP_ALPHA_TYPE_UNPREMULTIPLIED;
+  c.output_format = PIXEL_FORMAT_RGBA_8888; return c;
+}
+static DshImageFrame *open_alpha(void) {
+  DshImageFrame *f = NULL; DshImageFacts s = {0}, w = {0}; DshImageError e = {0};
+  FX_REQUIRE(backend->open(image_ndk_rgba_png, image_ndk_rgba_png_size, &limits,
+                           &f, &s, &w, &e) == DSH_IMAGE_OK && f);
+  FX_REQUIRE(s.width == 6 && s.height == 4 && s.format == DSH_IMAGE_CODEC_FORMAT_PNG);
+  FX_REQUIRE((s.known & DSH_IMAGE_FACT_ALPHA) && s.has_alpha && !s.retained_metadata);
+  FX_REQUIRE(w.width == 6 && w.height == 4 && w.has_alpha && w.color_space == DSH_IMAGE_COLOR_SRGB);
+  FX_REQUIRE(w.allocation_bytes == 96 && w.bit_depth == 8);
+  return f;
+}
+static void alpha_success(enum FxWebpPacket packet, const char *name) {
+  image_ndk_fixture_reset(alpha_config(packet)); DshImageFrame *f = open_alpha();
+  DshImageEncoded o = {0}; DshImageError e = {0};
+  DshImageTarget t = target(6, 4, DSH_IMAGE_CODEC_FORMAT_WEBP, image_ndk_clean_alpha_webp_size);
+  DshImageStatus status = backend->encode(f, &t, &o, &e);
+  const FxStats *st = image_ndk_fixture_stats();
+  if (status != DSH_IMAGE_OK) fprintf(stderr,
+      "BEHAVIOR case=%s status=%d stage=%s packs=%u verify=%u cleanBytes=%zu\n",
+      name, status, e.stage ? e.stage : "none", st->packs, st->verification_decodes,
+      image_ndk_clean_alpha_webp_size);
+  FX_REQUIRE(status == DSH_IMAGE_OK);
+  FX_REQUIRE(o.data && o.size == image_ndk_clean_alpha_webp_size && o.capacity == DSH_IMAGE_ENCODE_CAP);
+  FX_REQUIRE(o.format == DSH_IMAGE_CODEC_FORMAT_WEBP && o.quality == 85);
+  const uint32_t known = DSH_IMAGE_FACT_DIMENSIONS | DSH_IMAGE_FACT_FORMAT | DSH_IMAGE_FACT_FRAMES |
+      DSH_IMAGE_FACT_ORIENTATION | DSH_IMAGE_FACT_ALPHA | DSH_IMAGE_FACT_DEPTH |
+      DSH_IMAGE_FACT_COLOR | DSH_IMAGE_FACT_METADATA | DSH_IMAGE_FACT_ALLOCATION;
+  FX_REQUIRE((o.facts.known & known) == known && o.facts.width == 6 && o.facts.height == 4);
+  FX_REQUIRE(o.facts.frame_count == 1 && o.facts.orientation == 1 && o.facts.has_alpha);
+  FX_REQUIRE(!o.facts.retained_metadata && o.facts.color_space == DSH_IMAGE_COLOR_SRGB);
+  FX_REQUIRE(o.facts.bit_depth == 8 && o.facts.allocation_bytes == 96);
+  FX_REQUIRE(st->packs == 1 && st->qualities[0] == 85 && st->capacities[0] == DSH_IMAGE_ENCODE_CAP);
+  FX_REQUIRE(st->verification_decodes == 1 && st->verification_options == FX_INDEX);
+  FX_REQUIRE(st->output_sources == 1 && st->output_source_releases == 1);
+  FX_REQUIRE(memcmp(o.data, image_ndk_clean_alpha_webp, o.size) == 0);
+  close_ok(&f);
+  FX_REQUIRE(memcmp(o.data, image_ndk_clean_alpha_webp, o.size) == 0);
+  release_output(&o); pass(name);
+}
+static void alpha_failure(FxConfig c, DshImageStatus expected, const char *stage,
+                          unsigned verifies, const char *name) {
+  image_ndk_fixture_reset(c); DshImageFrame *f = open_alpha();
+  DshImageEncoded o = {0}; DshImageError e = {0};
+  DshImageTarget t = target(6, 4, DSH_IMAGE_CODEC_FORMAT_WEBP, 1024);
+  DshImageStatus status = backend->encode(f, &t, &o, &e);
+  error_is(status, e, expected, stage, 0); output_empty(&o);
+  const FxStats *st = image_ndk_fixture_stats();
+  FX_REQUIRE(st->packs == 1 && st->qualities[0] == 85);
+  FX_REQUIRE(st->verification_decodes == verifies && st->output_sources == verifies);
+  FX_REQUIRE(st->output_source_releases == verifies);
+  FX_REQUIRE(st->verification_options == (verifies ? FX_INDEX : 0));
+  close_ok(&f); pass(name);
+}
 static void normal(void) {
   inspect_without_sdk(); open_facts(); limits_before_sdk(); targets_from_base();
   jpeg_first_fit(); webp_second_fit(); smallest_three(); pack_failure(); base_actual_not_requested();
@@ -213,6 +270,19 @@ static void normal(void) {
   c = webp_config(); c.output_alpha = PIXELMAP_ALPHA_TYPE_UNPREMULTIPLIED;
   output_failure(c, DSH_IMAGE_ENCODE_FAILED, "output-pixel-disagreement", 0, "output-alpha-is-an-observed-fact-not-an-option");
   failed_open_owner(); FX_REQUIRE(passed == 15);
+  alpha_success(FX_WEBP_CLEAN_ALPHA, "webp-alpha-without-icc-keeps-complete-output");
+  alpha_failure(alpha_config(FX_WEBP_ALPHA_ICC_EXIF), DSH_IMAGE_ENCODE_FAILED,
+      "output-container", 0, "webp-icc-does-not-remove-other-metadata");
+  alpha_failure(alpha_config(FX_WEBP_ALPHA_DUPLICATE_ICC), DSH_IMAGE_INVALID,
+      "output-container-scan", 0, "webp-duplicate-icc-is-not-repaired");
+  alpha_success(FX_WEBP_ALPHA_ICC, "webp-generated-icc-is-removed-before-first-quality-fit");
+  c = alpha_config(FX_WEBP_ALPHA_ICC); c.output_color = DISPLAY_P3;
+  alpha_failure(c, DSH_IMAGE_ENCODE_FAILED, "pixel-not-srgb", 1,
+      "webp-normalized-output-still-checks-actual-color");
+  c = alpha_config(FX_WEBP_ALPHA_ICC); c.output_alpha = PIXELMAP_ALPHA_TYPE_OPAQUE;
+  alpha_failure(c, DSH_IMAGE_ENCODE_FAILED, "output-pixel-disagreement", 1,
+      "webp-normalized-output-still-checks-actual-alpha");
+  FX_REQUIRE(passed == 21);
 }
 static void unconfirmed(void) {
   FxConfig c = webp_config(); c.fail_base_destroy = true; image_ndk_fixture_reset(c);

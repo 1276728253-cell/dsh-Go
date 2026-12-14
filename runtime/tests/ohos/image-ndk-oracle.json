@@ -60,6 +60,30 @@
     {
       "name": "failed-open-retains-owner-and-borrowed-input-until-close",
       "contract": "实际 open 返回 SDK decode 错误后 frame 非空；输入由 caller 保持到成功 close，源码/选项所有权被正常释放"
+    },
+    {
+      "name": "webp-alpha-without-icc-keeps-complete-output",
+      "contract": "自制RGBA PNG与固定alpha WebP结构包；原后端完整字节相等、alpha=true、一次85、Index-only复验、输出存活至frame关闭后；不证明真实VP8解码"
+    },
+    {
+      "name": "webp-icc-does-not-remove-other-metadata",
+      "contract": "ICCP之外保留合法空IFD0 EXIF及flag；原output-container拒绝、无output/verify，不能广泛删除metadata"
+    },
+    {
+      "name": "webp-duplicate-icc-is-not-repaired",
+      "contract": "重复ICCP结构由原完整scanner拒绝，INVALID/output-container-scan；无output/verify"
+    },
+    {
+      "name": "webp-generated-icc-is-removed-before-first-quality-fit",
+      "contract": "固定raw716 B/独立clean120 B、soft120；实际后端应只pack85一次且完整返回clean120 B，ALPH/奇长零padding/VP8字节保持，原颜色和alpha复验执行"
+    },
+    {
+      "name": "webp-normalized-output-still-checks-actual-color",
+      "contract": "清除系统输出ICC后，原Index-only输出解码getter返回DISPLAY_P3仍ENCODE_FAILED/pixel-not-srgb，不交付"
+    },
+    {
+      "name": "webp-normalized-output-still-checks-actual-alpha",
+      "contract": "清ICC后的ALPH容器与实际opaque getter矛盾仍ENCODE_FAILED/output-pixel-disagreement，不能由WebP alpha-drop例外放过"
     }
   ],
   "separateProcessCase": {
@@ -79,7 +103,7 @@
   "normalExit": 0,
   "fixtureAssertionExit": 70,
   "usageExit": 64,
-  "expectedNormalCaseCountPerPolicy": 15,
+  "expectedNormalCaseCountPerPolicy": 21,
   "expectedSeparateCaseCountPerPolicy": 1,
   "evidenceRules": [
     "normal 每条 PASS 名称恰一次，OBS 和最终 SUMMARY 各完整；正常 liveFakeObjects 全零",
