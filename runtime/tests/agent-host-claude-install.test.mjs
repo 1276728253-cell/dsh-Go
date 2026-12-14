@@ -97,7 +97,7 @@ async function installFixture(options = {}) {
       const first = hub.install('claude', event => {progress.push(event); if (${options.dispose === true} && event.stage === 'output') void hub.dispose();});
       const second = hub.install('claude', event => progress2.push(event));
       const results = await Promise.all([first, second]);
-      const after = (await hub.list())[0].installed;
+      const after = await hub.list().then(rows => rows[0].installed, error => error.code);
       await hub.dispose();
       console.log(JSON.stringify({result:results[0], progress, progress2, before, after, bindings}));
     ` : `
@@ -203,7 +203,7 @@ test('disposing the hub aborts its installation and does not activate the SDK', 
   const result = await installFixture({ hub: true, dispose: true });
   assert.equal(result.calls.length, 1);
   assert.equal(result.result.ok, false);
-  assert.equal(result.after, false);
+  assert.equal(result.after, 'disposed', 'a closed hub starts no detection');
   assert.equal(result.bindings, 0);
   assert.equal(result.progress2.at(-1).stage, 'failed');
 });
