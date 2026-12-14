@@ -1,0 +1,47 @@
+{
+  "agentSendSteer": "Steering",
+  "agentQueued": "Queued",
+  "agentCompactedTokens": "Compacted: {before} → {after} tokens",
+  "@agentCompactedTokens": {
+    "placeholders": {
+      "before": {
+        "type": "int"
+      },
+      "after": {
+        "type": "int"
+      }
+    }
+  },
+  "agentPlanReviewTitle": "Plan ready for review",
+  "agentPlanReviewExpand": "Show the whole plan",
+  "agentPlanReviewCollapse": "Collapse",
+  "agentPlanReviewNoteHint": "What to change (optional)",
+  "agentPlanReviewSendNote": "Keep planning",
+  "agentAuthTitle": "Sign-in needed",
+  "agentAuthOpenLink": "Open sign-in page",
+  "agentAuthInputHint": "Paste it here",
+  "agentAuthSubmit": "Submit",
+  "agentLaneTitle": "Subagent",
+  "agentLaneRunning": "Running",
+  "agentLaneDone": "Done",
+  "agentLaneFailed": "Failed",
+  "agentLaneCancelled": "Stopped",
+  "agentLaneUnknown": "Not started",
+  "agentLaneTools": "{count} tool uses",
+  "@agentLaneTools": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentLaneTokens": "{count} tokens",
+  "@agentLaneTokens": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSlashNewHint": "Start a new conversation; the current one stays on the Host"
+}

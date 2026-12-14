@@ -80,20 +80,8 @@
   },
   "agentBackendHistoryEmpty": "还没有能继续的会话",
   "agentBackendHistoryFailed": "读不到历史会话",
-  "agentBackendPermissionTitle": "{tool} 想要执行",
-  "@agentBackendPermissionTitle": {
-    "placeholders": {
-      "tool": {
-        "type": "String"
-      }
-    }
-  },
-  "agentBackendAllow": "允许",
-  "agentBackendAllowAlways": "总是允许",
-  "agentBackendReject": "拒绝",
-  "agentBackendAnswer": "回答",
-  "agentBackendModel": "模型",
   "agentBackendDetectFailed": "检测失败，点按重试",
   "agentBackendMore": "更多 Agent",
-  "agentBackendUseAnyway": "仍然使用"
+  "agentBackendUseAnyway": "仍然使用",
+  "agentBackendBackToDsh": "回到 DSH 的对话"
 }
