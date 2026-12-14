@@ -413,8 +413,9 @@ def select_dsh_patches(pins, directory, target):
 def dsh_patch_inputs(pins, directory, names, target, version):
     inputs = {"schema": 1, "target": target, "dshVersion": version, "patches": []}
     for name in names:
-        inputs["patches"].append({"name": name,
-            "sha256": hashlib.sha256(open(os.path.join(directory, name), "rb").read()).hexdigest(),
+        with open(os.path.join(directory, name), "rb") as patch:
+            digest, _ = stream_digest(patch)
+        inputs["patches"].append({"name": name, "sha256": digest,
             "pins": pins["patches"][name][version]})
     if any(name in names for name in ("dsh-session-persistence-jsonl.diff",
                                       "companion/dsh-session-persistence-jsonl.diff")):
