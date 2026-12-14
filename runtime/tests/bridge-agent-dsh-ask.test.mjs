@@ -100,15 +100,16 @@ function mcpClient(entry, t) {
 }
 
 function longTask(t) {
-  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
   const dsh = controller([], [ended(9), ended(20, 'error', 'later turn')]);
   let complete = false;
   dsh.finish = () => { complete = true; dsh.status = { ...dsh.status, cursor: 10, running: false }; };
   dsh.wait = async request => {
     dsh.calls.push(['wait', request.afterSeq]);
     if (!complete) {
-      t.mock.timers.tick(Math.min(request.timeoutMs, 200 - Date.now()));
-      if (Date.now() >= 200) dsh.finish();
+      elapsed += Math.min(request.timeoutMs, 200 - elapsed);
+      if (elapsed >= 200) dsh.finish();
     }
     return complete ? idle(10, request.afterSeq < 8 ? 'finished during the gap' : undefined)
       : { reason: 'timeout', state: { cursor: 5 }, output: { records: [] } };
@@ -119,7 +120,7 @@ function longTask(t) {
 }
 
 test('the call timebox returns a normal MCP continuation without cancelling DSH', async t => {
-  const dsh = longTask(t), service = createDshAsk(() => dsh, { timeoutMs: 25 });
+  const dsh = longTask(t), service = createDshAsk(() => dsh, { maxWaitMs: 25 });
   t.after(() => service.close());
   const entry = await service.server('/w', { key: 'acp:agy/limited', signal: new AbortController().signal });
   const { child, call } = mcpClient(entry, t);
@@ -136,7 +137,7 @@ test('the call timebox returns a normal MCP continuation without cancelling DSH'
 });
 
 test('empty continuation reads the original answer completed between calls, then clears its cursor', async t => {
-  const dsh = longTask(t), service = createDshAsk(() => dsh, { timeoutMs: 25 });
+  const dsh = longTask(t), service = createDshAsk(() => dsh, { maxWaitMs: 25 });
   t.after(() => service.close());
   const entry = await service.server('/w', { key: 'acp:agy/resume', signal: new AbortController().signal });
   const first = await localAsk(entry, 'long job');
