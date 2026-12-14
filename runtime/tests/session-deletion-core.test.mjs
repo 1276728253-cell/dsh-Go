@@ -36,6 +36,7 @@ let header;
 let corpus;
 let taskRows;
 let storedEvents;
+let inheritedCounts;
 let cleanups;
 let validations;
 let disposals;
@@ -68,7 +69,11 @@ function storage() {
     },
 
     async requireStoredLog(id) {
-      return { events: typeof storedEvents === 'function' ? storedEvents(id) : storedEvents };
+      const events = typeof storedEvents === 'function' ? storedEvents(id) : storedEvents;
+      return {
+        events: events.map((event, seq) => ({ ...event, seq })),
+        inheritedEventCount: inheritedCounts[id] ?? 0,
+      };
     },
   };
 }
@@ -114,6 +119,7 @@ beforeEach(async () => {
   corpus = [];
   taskRows = false;
   storedEvents = [];
+  inheritedCounts = {};
   cleanups = [];
   validations = [];
   disposals = [];
@@ -261,6 +267,64 @@ test('a stored active goal refuses the whole tree before any log is deleted', as
     assert.equal(seam.deleted(id), false, id);
     assert.deepEqual(await readdir(directory(id)), ['session.jsonl'], id);
   }
+  assert.deepEqual(cleanups, []);
+});
+
+const inheritedGoal = [
+  { type: 'goal/change', data: { goal: { phase: 'active' } } },
+  { type: 'turn/end' },
+];
+const completedGoal = { type: 'goal/change', data: { goal: { phase: 'complete' } } };
+
+async function addGoalChild({ inherited = true, own = [] } = {}) {
+  await addSession('c1', { origin: 'subagent', parentSession: 's1', ...(inherited ? { isSeeded: true } : {}) });
+  inheritedCounts.c1 = inherited ? inheritedGoal.length : 0;
+  storedEvents = (id) => id === 's1' ? [...inheritedGoal, completedGoal] : [
+    ...(inherited ? [...inheritedGoal, { type: 'session/end-seed', data: { inherited: inheritedGoal.length } }] : []),
+    ...own,
+  ];
+}
+
+test('a child with only an inherited active goal does not block its completed parent tree', async () => {
+  await addGoalChild({ own: [{ type: 'turn/end' }] });
+  await seam.delete('s1', hooks());
+  for (const id of ['s1', 'c1']) {
+    assert.equal(seam.deleted(id), true, id);
+    assert.deepEqual(await readdir(directory(id)), [], id);
+  }
+  assert.deepEqual(cleanups, ['c1', 's1']);
+});
+
+for (const inherited of [false, true]) {
+  test(`a child's own active goal still refuses deletion with inherited=${inherited}`, async () => {
+    await addGoalChild({ inherited, own: [{ type: 'goal/change', data: { goal: { phase: 'active' } } }] });
+    await assert.rejects(seam.delete('s1', hooks()), { code: 'session-active' });
+    for (const id of ['s1', 'c1']) {
+      assert.equal(seam.deleted(id), false, id);
+      assert.deepEqual(await readdir(directory(id)), ['session.jsonl'], id);
+    }
+    assert.deepEqual(cleanups, []);
+  });
+}
+
+for (const operation of ['complete', 'clear']) {
+  test(`a child's own goal ${operation} remains the final deletion state`, async () => {
+    const ending = operation === 'complete' ? completedGoal : { type: 'goal/change', data: { operation: 'clear' } };
+    await addGoalChild({ own: [ending] });
+    await seam.delete('s1', hooks());
+    assert.equal(seam.deleted('s1'), true);
+    assert.equal(seam.deleted('c1'), true);
+    assert.deepEqual(cleanups, ['c1', 's1']);
+  });
+}
+
+test('an ordinary fork keeps its existing inherited active-goal refusal', async () => {
+  headers.s1.isSeeded = true;
+  inheritedCounts.s1 = inheritedGoal.length;
+  storedEvents = [...inheritedGoal, { type: 'session/end-seed', data: { inherited: inheritedGoal.length } }];
+  await assert.rejects(seam.delete('s1', hooks()), { code: 'session-active' });
+  assert.equal(seam.deleted('s1'), false);
+  assert.deepEqual(await readdir(directory('s1')), ['session.jsonl']);
   assert.deepEqual(cleanups, []);
 });
 
