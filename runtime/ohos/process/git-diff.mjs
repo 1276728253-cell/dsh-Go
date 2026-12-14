@@ -111,7 +111,7 @@ export function formatChanges(rows, { numstat = false, nul = false, nameOnly = f
     const name = row.oldPath ? (nul ? `\0${row.oldPath}\0${row.path}` : `${quoteGitPath(row.oldPath, quoteHighBytes)} => ${quoteGitPath(row.path, quoteHighBytes)}`) : (nul ? row.path : quoteGitPath(row.path, quoteHighBytes));
     return `${row.added}\t${row.deleted}\t${name}${nul ? '\0' : '\n'}`;
   }).join('');
-  return rows.map(row => {
+  return Buffer.concat(rows.map(row => {
     const oldName = row.before ? `a/${row.oldPath ?? row.path}` : '/dev/null';
     const newName = row.after ? `b/${row.path}` : '/dev/null';
     let header = `diff --git ${quoteGitPath(`a/${row.oldPath ?? row.path}`, quoteHighBytes)} ${quoteGitPath(`b/${row.path}`, quoteHighBytes)}\n`;
@@ -119,9 +119,11 @@ export function formatChanges(rows, { numstat = false, nul = false, nameOnly = f
     else if (!row.after) header += `deleted file mode ${row.before.mode.toString(8)}\n`;
     else if (row.before.mode !== row.after.mode) header += `old mode ${row.before.mode.toString(8)}\nnew mode ${row.after.mode.toString(8)}\n`;
     if (row.oldPath) header += `rename from ${quoteGitPath(row.oldPath, quoteHighBytes)}\nrename to ${quoteGitPath(row.path, quoteHighBytes)}\n`;
-    if (row.oldBytes.equals(row.newBytes)) return header;
-    if (row.added === '-') return header + `Binary files ${quoteGitPath(oldName, quoteHighBytes)} and ${quoteGitPath(newName, quoteHighBytes)} differ\n`;
-    const patch = createTwoFilesPatch(quoteGitPath(oldName, quoteHighBytes), quoteGitPath(newName, quoteHighBytes), row.oldBytes.toString('utf8'), row.newBytes.toString('utf8'), '', '', { context: 3 });
-    return header + patch.replace(/^(?:Index:.*\n)?={3,}\n/, '');
-  }).join('');
+    const headerBytes = Buffer.from(header, 'utf8');
+    if (row.oldBytes.equals(row.newBytes)) return headerBytes;
+    if (row.added === '-') return Buffer.concat([headerBytes, Buffer.from(`Binary files ${quoteGitPath(oldName, quoteHighBytes)} and ${quoteGitPath(newName, quoteHighBytes)} differ\n`, 'utf8')]);
+    // Diff raw line bytes; UTF-8 path labels must enter the same byte carrier.
+    const patch = createTwoFilesPatch(Buffer.from(quoteGitPath(oldName, quoteHighBytes), 'utf8').toString('latin1'), Buffer.from(quoteGitPath(newName, quoteHighBytes), 'utf8').toString('latin1'), row.oldBytes.toString('latin1'), row.newBytes.toString('latin1'), '', '', { context: 3 });
+    return Buffer.concat([headerBytes, Buffer.from(patch.replace(/^(?:Index:.*\n)?={3,}\n/, ''), 'latin1')]);
+  }));
 }

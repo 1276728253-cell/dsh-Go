@@ -1,6 +1,7 @@
 import git from 'isomorphic-git';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { createHash } from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
 import { createGitFs, gitStorage, repository, normalizeGitFilesystem, requireGitOwnership, isGitOwnershipError } from './git-fs.mjs';
 import { readIndex, stageTree } from './git-index.mjs';
 import { changes, formatChanges, objectBytes, treeEntries, quoteGitPath } from './git-diff.mjs';
@@ -255,8 +256,11 @@ async function gitDiff(args, ctx, options, treesOnly = false) {
     after = new Map([...after].filter(([path]) => selected.some(base => pathMatches(path, base))));
   }
   const rows = await changes(git, options, before, after, { renames });
-  return output(formatChanges(rows, { numstat, nul, nameOnly,
-    quoteHighBytes: await quoteHighBytes(options) }));
+  const formatted = formatChanges(rows, { numstat, nul, nameOnly,
+    quoteHighBytes: await quoteHighBytes(options) });
+  if (typeof formatted === 'string') return output(formatted);
+  return isUtf8(formatted) ? output(formatted.toString('utf8'))
+    : { ...output(formatted.toString('latin1')), stdoutKind: 'bytes' };
 }
 
 function authorFrom(ctx, kind) {
