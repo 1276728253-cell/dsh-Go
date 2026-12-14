@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getEventListeners, once } from 'node:events';
@@ -9,6 +9,8 @@ import { pathToFileURL } from 'node:url';
 import { createRequire } from 'node:module';
 import { CommandRouter, bindPluginCommands } from '../../ohos/process/command-router.mjs';
 import { createChildProcessFacade } from '../../ohos/process/plugin-process.mjs';
+import { LinuxCommandBackend } from '../../ohos/process/linux-backend.mjs';
+import { LinuxControl } from '../../ohos/linux/control.mjs';
 import { installPluginResolution } from '../../ohos/plugins/resolution.mjs';
 import { profileDirectories } from '../../ohos/plugins/store.mjs';
 
@@ -185,3 +187,80 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+const disabledLinuxStderr = 'ERR_OHOS_LINUX_DISABLED: Linux 环境未开启：请在 设置 · 能力 · Linux 环境 中打开后重试。\n';
+for (const [api, environment] of [
+  ['spawn', null], ['execFile', null], ['spawn', undefined], ['execFile', undefined],
+]) {
+  test(`plugin null environment: ${api} env=${environment === null ? 'null' : 'undefined'}`, { timeout: 10000 }, async t => {
+    const control = new LinuxControl();
+    const f = await setup(t, { linux: roots => new LinuxCommandBackend({ control, ...roots }) });
+    t.after(() => control.shutdown());
+    const status = () => {
+      const { state, enabled, attemptId, admission, guestOpened, ownerRetained } = control.status();
+      return { state, enabled, attemptId, admission, guestOpened, ownerRetained };
+    };
+    const disabled = { state: 'disabled', enabled: false, attemptId: null,
+      admission: false, guestOpened: false, ownerRetained: false };
+    const beforeControl = status();
+    assert.deepEqual(beforeControl, disabled);
+    await writeFile(join(f.work, 'sentinel.txt'), 'unchanged\n');
+    const directories = async () => ({ base: (await readdir(f.base)).sort(),
+      work: (await readdir(f.work)).sort(), tmp: (await readdir(f.router.temporaryRoot)).sort() });
+    const beforeDirectories = await directories();
+    const options = { cwd: f.work, env: environment };
+    let callbackCount = 0, callbackValue;
+    const callback = (error, stdout, stderr) => { callbackCount++; callbackValue = { error, stdout, stderr }; };
+    const child = api === 'spawn' ? f.cp.spawn('python3', ['-c', 'pass'], options)
+      : f.cp.execFile('python3', ['-c', 'pass'], options, callback);
+    assert(child instanceof f.cp.ChildProcess);
+    const errors = [], exits = [], closes = [], order = [], chunks = { stdout: [], stderr: [] };
+    let spawnEvents = 0;
+    child.on('error', error => { errors.push(error); order.push('error'); });
+    child.on('spawn', () => { spawnEvents++; order.push('spawn'); });
+    child.on('exit', (code, signal) => { exits.push({ code, signal }); order.push('exit'); });
+    child.on('close', (code, signal) => { closes.push({ code, signal }); order.push('close'); });
+    for (const label of ['stdout', 'stderr']) {
+      child[label].on('data', bytes => chunks[label].push(Buffer.from(bytes)));
+      child[label].on('end', () => order.push(label + ':end'));
+    }
+    const outcome = await closed(child), waitConfirmed = await child._job.waitForExit();
+    const stdout = Buffer.concat(chunks.stdout), stderr = Buffer.concat(chunks.stderr);
+    const afterControl = status(), afterDirectories = await directories();
+    const input = await readFile(join(f.work, 'sentinel.txt'));
+    const resources = { live: f.router.live.size, prepared: f.router.prepared.size,
+      nodeLive: f.router.pluginNode.live.size, nodePrepared: f.router.pluginNode.prepared.size,
+      linuxLive: f.router.linux.live.size, stdoutEnded: child.stdout.readableEnded,
+      stderrEnded: child.stderr.readableEnded, stdinDestroyed: child.stdin.destroyed, waitConfirmed };
+    const callbackResult = api === 'execFile' ? { count: callbackCount,
+      sameError: callbackValue?.error === errors[0], code: callbackValue?.error?.code,
+      stdout: callbackValue?.stdout, stderr: callbackValue?.stderr } : null;
+    t.diagnostic(JSON.stringify({ api, environment: environment === null ? 'null' : 'undefined',
+      argv: child.spawnargs, cwd: f.work, root: f.base, beforeControl, afterControl,
+      beforeDirectories, afterDirectories, resources, order, outcome,
+      stdout: { bytes: stdout.length, hex: stdout.toString('hex'), text: stdout.toString() },
+      stderr: { bytes: stderr.length, hex: stderr.toString('hex'), text: stderr.toString() },
+      errors: errors.map(({ name, code, message }) => ({ name, code, message })),
+      exits, closes, spawnEvents, childExitCode: child.exitCode, childSignalCode: child.signalCode,
+      callback: callbackResult, sentinelHex: input.toString('hex'),
+      runtime: { platform: process.platform, jitless: process.execArgv.includes('--jitless'),
+        webAssembly: typeof WebAssembly } }));
+    assert.deepEqual(resources, { live: 0, prepared: 0, nodeLive: 0, nodePrepared: 0, linuxLive: 0,
+      stdoutEnded: true, stderrEnded: true, stdinDestroyed: true, waitConfirmed: true });
+    assert.deepEqual(afterControl, disabled);
+    assert.deepEqual(afterDirectories, beforeDirectories);
+    assert.deepEqual(beforeDirectories, { base: ['tmp', 'work'], work: ['sentinel.txt'], tmp: [] });
+    assert.deepEqual(input, Buffer.from('unchanged\n'));
+    assert.deepEqual(child.spawnargs, ['python3', '-c', 'pass']);
+    assert.equal(options.env, environment);
+    // A disabled backend must report its normal admission failure for either default-env spelling.
+    assert.deepEqual({ stdout: stdout.toString(), stderr: stderr.toString(), outcome,
+      exitCode: child.exitCode, signalCode: child.signalCode, spawnEvents,
+      errors: errors.map(error => error.code), exits, closes, callback: callbackResult },
+    { stdout: '', stderr: disabledLinuxStderr, outcome: { code: 127, signal: null },
+      exitCode: 127, signalCode: null, spawnEvents: 0, errors: ['ERR_OHOS_NOT_STARTED'],
+      exits: [{ code: 127, signal: null }], closes: [{ code: 127, signal: null }],
+      callback: api === 'execFile' ? { count: 1, sameError: true, code: 'ERR_OHOS_NOT_STARTED',
+        stdout: '', stderr: disabledLinuxStderr } : null });
+  });
+}
