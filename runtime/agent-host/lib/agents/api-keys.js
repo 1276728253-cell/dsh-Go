@@ -25,17 +25,11 @@ const storeFailed = () => new AgentError('api-key-store-failed', 'the API key co
 function agyMetadata(dir) {
   const file = join(dir, 'api-keys.json');
   const read = () => {
-    let data;
-    try { data = JSON.parse(readFileSync(file, 'utf8')); }
+    try { return JSON.parse(readFileSync(file, 'utf8')); }
     catch (error) {
       if (error.code === 'ENOENT') return { active: null, keys: [] };
       throw storeFailed();
     }
-    if (!Array.isArray(data?.keys) || !(data.active === null || typeof data.active === 'string')
-      || data.keys.some(row => typeof row?.id !== 'string' || typeof row.name !== 'string' || typeof row.tokenRef !== 'string')) {
-      throw storeFailed();
-    }
-    return data;
   };
   const update = change => {
     const data = read();
@@ -185,9 +179,6 @@ export function saveApiKey(module, backend, dir, raw, debug) {
   const agy = backend === 'acp:agy';
   if (!name || !key || (!agy && !baseUrl)) throw new AgentError('bad-request', agy
     ? 'an API key needs a name and the key' : 'an API key needs a name, a base URL and the key');
-  if (agy && [raw?.baseUrl, raw?.model].some(value => value != null && (typeof value !== 'string' || value.trim() !== ''))) {
-    throw new AgentError('bad-request', 'agy API keys do not configure a base URL or model');
-  }
   // It ends up in a request header.
   if (!/^[\x21-\x7e]+$/.test(key)) throw new AgentError('api-key-invalid', 'an API key is printable ASCII without spaces');
   let url;

@@ -122,11 +122,8 @@ for (const implementation of implementations) {
     assert.equal(tokens.read('CHANNEL_OTHER_TOKEN'), 'synthetic-unrelated');
   });
 
-  test(name + ': agy rejects unsupported endpoint/model options and failed key writes', async t => {
+  test(name + ': agy rejects bad keys and failed key writes', async t => {
     const f = fixture(t, implementation, { discardTokens: true });
-    for (const extra of [{ baseUrl: 'https://example.invalid' }, { model: 'custom-model' }]) {
-      assert.equal((await f.save('Gemini', KEY_A, extra)).error.code, 'bad-request');
-    }
     assert.equal((await f.save('Gemini', 'two words')).error.code, 'api-key-invalid');
     assert.equal((await f.save('Gemini', '')).error.code, 'bad-request');
     assert.equal((await f.save('Gemini', KEY_A)).error.code, 'api-key-store-failed');
