@@ -23,6 +23,8 @@ import 'errors.dart';
 import 'json.dart';
 import 'session_api.dart';
 
+part 'agent_cancel.dart';
+
 const agentBackendsPath = '/dsh-go/v1/agent-backends';
 const agentBackendsChannelPath = '$agentBackendsPath/channel';
 
@@ -94,11 +96,8 @@ class AgentBackendInfo {
 /// later one.
 typedef AgentTurnTarget = ({String instanceId, int turnToken});
 
-AgentTurnTarget? _turnOf(JsonMap map) {
-  final instanceId = asString(map['instanceId']);
-  final token = asInt(asMap(map['activeTurn'])?['turnToken']);
-  return instanceId == null || token == null ? null : (instanceId: instanceId, turnToken: token);
-}
+AgentTurnTarget? _turnOf(JsonMap map) =>
+    _cancelTurnOf(map['instanceId'], asMap(map['activeTurn'])?['turnToken']);
 
 class AgentLiveSession {
   const AgentLiveSession({
@@ -445,12 +444,38 @@ class AgentChannel {
     }),
   );
 
-  /// Stops [turn] (the one this client saw running); a turn that has
-  /// already ended is left alone.
-  Future<void> cancel(String key, {AgentTurnTarget? turn}) => request('cancel', {
-    'key': key,
-    if (turn != null) 'target': {'instanceId': turn.instanceId, 'turnToken': turn.turnToken},
-  });
+  /// Stops the observed [turn]; a missing target is refused before connecting.
+  /// Unknown or failed receipts throw. Use [cancelTarget] to inspect the receipt.
+  Future<void> cancel(String key, {AgentTurnTarget? turn, String cause = 'user'}) async {
+    if (turn == null) {
+      throw const DshRemoteException(
+        'agent-backends/cancel-target-required',
+        'Refresh the session and confirm which observed turn to cancel',
+      );
+    }
+    final receipt = await cancelTarget(key, turn: turn, cause: cause);
+    if (receipt.outcome == 'unknown' || receipt.outcome == 'failed') {
+      throw DshRemoteException(
+        receipt.outcome == 'unknown' ? 'agent-backends/cancel-result-unknown' : 'agent-backends/cancel-failed',
+        asString(receipt.error?['message']) ?? 'The Host reported cancellation as ${receipt.outcome}',
+        receipt.toJson(),
+      );
+    }
+  }
+
+  /// Sends exactly [turn], without retargeting or retrying a lost reply.
+  /// Even confirmed still needs the target's real `turn.end`.
+  Future<AgentCancelReceipt> cancelTarget(String key, {required AgentTurnTarget turn, String cause = 'user'}) async {
+    if (_cancelTurnOf(turn.instanceId, turn.turnToken) == null) {
+      throw ArgumentError.value(turn, 'turn', 'expected a nonempty instanceId and a positive safe integer turnToken');
+    }
+    if (cause != 'user' && cause != 'interrupt') throw ArgumentError.value(cause, 'cause', 'expected user or interrupt');
+    final receipt = AgentCancelReceipt.fromJson(
+      await request('cancel', {'key': key, 'cause': cause, 'target': _cancelTargetJson(turn)}),
+    );
+    if (receipt.target != turn) throw const DshProtocolException('agent-backends: cancellation target mismatch');
+    return receipt;
+  }
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
