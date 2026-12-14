@@ -191,6 +191,19 @@ export function createAgentCommands(hub, {
     async commands(message) {
       return { commands: await hub.commands(str(message.key, 1024) ?? '') };
     },
+    async inventory(message) {
+      return hub.inventory(str(message.key, 1024) ?? '');
+    },
+    async 'instruction-file'(message) {
+      const path = str(message.path);
+      if (!path) throw bad('path is required');
+      return hub.instructionFile(str(message.key, 1024) ?? '', path);
+    },
+    async 'instruction-file-save'(message) {
+      const path = str(message.path), text = str(message.text, MAX_MESSAGE);
+      if (!path || text === undefined) throw bad('path and text are required');
+      return hub.saveInstructionFile(str(message.key, 1024) ?? '', path, text);
+    },
   };
 }
 

@@ -230,6 +230,26 @@ contributions 的 HTTP 成功体必须显式携带 `v`；缺少或不合法的�
 
 `bridge-http-errors.test.mjs` 使用 loopback HTTP 与模拟 Cordis/Connection，验证能力列表、GET/HEAD 元数据一致、HEAD 无正文、动态权限接口独立以及401/403/503入口。`route-guard.mjs`、`native-bridge.mjs` 覆盖实际 Host 路由契约。Dart fake Host 覆盖旧桥、空能力列表、未知能力、资源404、协商失败、主版本检查和成功读取的请求次数。
 
+## 外部 Agent 清单与指令文件
+
+三个 owner 通道操作都使用 live 会话的 `key`：
+
+| op | 参数 | result |
+|---|---|---|
+| `inventory` | `{key}` | `{mcpServers,skills,subagents,instructionFiles}` |
+| `instruction-file` | `{key,path}` | `{path,text}` |
+| `instruction-file-save` | `{key,path,text}` | `{path}` |
+
+`mcpServers` 为 `[{name,status,toolCount,scope}]`，status 为 `connected|failed|pending|needs-auth|disabled`，scope 为 `project|user|local|null`；`skills` 为 `[{name,description,scope}]`；`subagents` 为 `[{name,description}]`；`instructionFiles` 为 `[{path,scope:'project'|'user',exists}]`。主机保留 provider 提供的清单，不从事件或文件名猜测内容。
+
+Hub 的可选 `inventory(session)` provider 是主机装配接口。当前 bundled backend 尚未接入该 provider，三个操作返回 `unsupported`；有 provider 的主机只接受当前 live 会话，已关闭的 key 返回 `not-live`。这里的装配接口不代表上游已经导出同名或同参数函数。
+
+最近一次清单按主机**成功完成并发布**的顺序确定，每次完整替换该 live 实例的路径名单。失败保留上次成功名单，成功的空名单撤销全部路径；并行调用按完成顺序更新。关闭后同 key 重开是新实例，旧查询的晚结果以 `not-live` 失败。同一 live 的重连、detach、resume 去重保留名单。
+
+读写只接受名单里精确列出的原始 path，未取得清单或未列出的路径报 `bad-request`，不自动查询清单。相对 path 以该 session.cwd 解释，绝对路径按原路径访问；绝对/相对/带 `./` 的别名不会互相授权。`exists` 是清单的观察值，不决定是否允许新建。
+
+文件按 UTF-8 读写，空正文与空白原样保留。缺文件读取作为 I/O 失败返回，不能冒充空文档。save 在已有父目录创建本次临时文件，写完后 rename；父目录不存在则失败，不建目录。许可检查与文件操作在同一同步执行段，关闭或清单更新不能插入检查与提交之间。I/O 失败沿既有 command 回执返回 `failed`，不改变名单。正文沿通道消息预算校验，超过通道大小的文件不因此获得额外传输能力。
+
 ## 外部 Agent 交接包
 
 owner 在 `/dsh-go/v1/agent-backends/channel` 发送 `{id,op:"handoff",key}`，成功仍使用 `{id,ok:true,result}`。这是只读操作：从该 live session **当前保留**的事件日志提取结构化事实，不读取主机文件、私人记忆或其他会话，不调用模型，不自动新建目标会话，不自动 submit。调用方应展示包、让用户确认后，自行将确认内容作为目标后端新会话的首条输入。sessionId 不跨后端恢复。
