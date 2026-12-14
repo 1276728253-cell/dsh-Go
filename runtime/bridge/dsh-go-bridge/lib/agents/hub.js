@@ -25,6 +25,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
@@ -60,6 +61,7 @@ export class AgentHub {
   #maxLive;
   #idleMs;
   #module;
+  #custom;
   #detected = new Map();
   #live = new Map();
   #opening = Promise.resolve();
@@ -74,6 +76,7 @@ export class AgentHub {
 
   constructor({ dataRoot, logger, appVersion, maxLive = 4, idleMs = 30 * 60_000, load } = {}) {
     this.#dataRoot = dataRoot;
+    this.#custom = new CustomAcpAgents(dataRoot);
     this.#logger = logger;
     this.#appVersion = appVersion;
     this.#maxLive = maxLive;
@@ -84,9 +87,10 @@ export class AgentHub {
   }
 
   async #backends() {
-    this.#module ??= this.#load().then(module => {
+    this.#module ??= this.#load().then(async module => {
       useInstalledClaudeSdk(module, this.#dataRoot);
-      const backends = [module.claudeBackend, module.codexBackend, ...module.ACP_PRESETS.map(spec => module.createAcpBackend(spec))];
+      const specs = [...module.ACP_PRESETS, ...await this.#custom.list()];
+      const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
       return { module, backends: new Map(backends.map(backend => [backend.id, backend])) };
     }).catch(error => {
       this.#module = undefined;
@@ -126,6 +130,7 @@ export class AgentHub {
         id: backend.id,
         label: backend.descriptor.label,
         kind: kindOf(backend.id),
+        ...(backend.id.startsWith('acp:custom-') ? { custom: true } : {}),
         ...detection,
         // Claude's login needs a browser callback on the host, which the App cannot give.
         ...(backend.id === 'claude' ? { loginInSession: false } : {}),
@@ -134,6 +139,24 @@ export class AgentHub {
       };
     }));
     return rows;
+  }
+
+  /** Configuration queries never probe the configured commands. */
+  async customAgents() { return (await this.#custom.list()).map(customAgentRow); }
+
+  async addCustomAgent(raw) {
+    const { module, backends } = await this.#backends();
+    const spec = await this.#custom.add(raw);
+    const backend = module.createAcpBackend(spec);
+    backends.set(backend.id, backend);
+    return customAgentRow(spec);
+  }
+
+  async removeCustomAgent(id) {
+    const { backends } = await this.#backends();
+    await this.#custom.remove(id);
+    backends.delete(id);
+    this.#detected.delete(id);
   }
 
   /** Install a backend's missing host component (only the Claude SDK today); every caller sees its progress. */
@@ -193,9 +216,10 @@ export class AgentHub {
   }
 
   async #start({ backendId, target, locale }) {
+    // Removing a registration only prevents future processes, not reattachment.
+    if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
-    if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
     // A closing process keeps its slot until its dispose resolves.
     for (;;) {
       if (this.#closing.size > 0) {
