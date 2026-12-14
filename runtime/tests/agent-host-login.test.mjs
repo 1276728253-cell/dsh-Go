@@ -192,6 +192,30 @@ test('agy points at the host terminal', async () => {
 for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge', BridgeHub, bridgeCommands]]) {
   const impl = { Hub, commands };
 
+  test(`${name}: dispose waits for an independent status CLI to close`, async t => {
+    const { root, login, auth } = fixture(t, { impl, holdStatus: true });
+    let outcome;
+    const checking = auth({ backend: 'codex', action: 'status' }).then(
+      value => { outcome = { value }; }, error => { outcome = { error }; },
+    );
+    try {
+      await appeared(root, 'status-ready');
+      const pid = Number(readFileSync(join(root, 'status-ready'), 'utf8'));
+      await login.dispose();
+      const settledAtDispose = outcome !== undefined;
+      let statusAliveAtDispose = true;
+      try { process.kill(pid, 0); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; statusAliveAtDispose = false; }
+      assert.deepEqual({ settledAtDispose, statusAliveAtDispose }, {
+        settledAtDispose: true, statusAliveAtDispose: false,
+      });
+    } finally {
+      writeFileSync(join(root, 'release-status'), '');
+      await checking;
+      await login.dispose();
+    }
+  });
+
   test(`${name}: Claude status gives its host command without a credential check`, async t => {
     const { auth, calls } = fixture(t, { impl });
     assert.deepEqual(await auth({ backend: 'claude', action: 'status' }),

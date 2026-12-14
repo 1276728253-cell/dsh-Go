@@ -73,6 +73,7 @@ const unfinished = job => job?.state === 'starting' || job?.state === 'waiting';
 
 export class AgentLogin {
   #jobs = new Map(); // backend -> its latest login
+  #checks = new Set();
   #onComplete;
   #stop = new AbortController();
 
@@ -98,7 +99,13 @@ export class AgentLogin {
     }
     const current = this.#jobs.get(backend);
     if (action === 'status') {
-      const auth = unfinished(current) ? 'unknown' : await codexStatus(codexCommand());
+      let auth = 'unknown';
+      if (!unfinished(current)) {
+        const check = Promise.resolve(codexStatus(codexCommand(), this.#stop.signal));
+        this.#checks.add(check);
+        try { auth = await check; }
+        finally { this.#checks.delete(check); }
+      }
       // A login may start while a standalone status check is still running.
       const active = this.#jobs.get(backend);
       return unfinished(active) ? { ...view(active), auth: 'unknown' } : { ...CODEX, auth };
@@ -187,6 +194,9 @@ export class AgentLogin {
       job.cancelled = true;
       job.child?.kill();
     }
-    await Promise.all(jobs.map(async job => { await job.checking; await job.done; }));
+    await Promise.all([
+      ...this.#checks,
+      ...jobs.map(async job => { await job.checking; await job.done; }),
+    ]);
   }
 }
