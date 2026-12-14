@@ -18,6 +18,7 @@ const MAX_MESSAGE = 4 * 1024 * 1024;
 const TARGET_KINDS = new Set(['create', 'resume']);
 const PLACEMENTS = new Set(['turn', 'steer', 'followup', 'now']);
 const DECISIONS = new Set(['allow-once', 'allow-always', 'reject']);
+const SNAPSHOT = Symbol('snapshot');
 
 function dataRoot() {
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
@@ -102,13 +103,35 @@ export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
 /** One client's channel: its attachments end with the socket, the sessions do not. */
 export function serve(connection, hub) {
   const attached = new Map();
-  const push = message => { connection.send(JSON.stringify(message)); };
-  const listener = message => push(message);
-  const remember = attachment => {
-    attached.get(attachment.key)?.detach();
-    attached.set(attachment.key, attachment);
+  let closed = false;
+  const push = message => { if (!closed) connection.send(JSON.stringify(message)); };
+  const snapshot = (key, capabilities) => {
+    if (closed) throw new AgentError('attachment-cancelled', 'the channel is closed');
+    const pending = [];
+    let released = false;
+    let attachment;
+    const current = () => !closed && attached.get(key) === attachment;
+    const listener = message => {
+      if (!current()) return;
+      if (released) push(message);
+      else pending.push(message);
+    };
+    attached.get(key)?.detach();
+    attachment = hub.attach(key, listener);
+    attached.set(key, attachment);
     const { detach, ...view } = attachment;
-    return view;
+    return {
+      ...view, capabilities,
+      [SNAPSHOT]: {
+        current,
+        release() {
+          // Keep buffering through the flush so reentrant events cannot overtake it.
+          for (const message of pending) if (current()) push(message);
+          pending.length = 0;
+          released = true;
+        },
+      },
+    };
   };
 
   const ops = {
@@ -122,15 +145,13 @@ export function serve(connection, hub) {
       const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
       const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang });
-      // Capabilities first, then attach and reply with no await in between:
-      // the reply (with the log so far) goes out before any later event push.
       const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
+      return snapshot(key, capabilities);
     },
     async attach(message) {
       const key = str(message.key, 1024) ?? '';
       const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
+      return snapshot(key, capabilities);
     },
     detach(message) {
       const key = str(message.key, 1024) ?? '';
@@ -181,6 +202,7 @@ export function serve(connection, hub) {
   };
 
   connection.on('message', async text => {
+    if (closed) return;
     let message;
     try {
       message = JSON.parse(text);
@@ -195,12 +217,17 @@ export function serve(connection, hub) {
       return;
     }
     try {
-      push({ id, ok: true, result: await op(message) });
+      const result = await op(message);
+      const snapshot = result?.[SNAPSHOT];
+      if (snapshot && !snapshot.current()) throw new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
+      push({ id, ok: true, result });
+      snapshot?.release();
     } catch (error) {
       push({ id, ok: false, error: { code: error instanceof AgentError ? error.code : 'failed', message: String(error?.message ?? error) } });
     }
   });
   connection.once('close', () => {
+    closed = true;
     for (const attachment of attached.values()) attachment.detach();
     attached.clear();
   });
