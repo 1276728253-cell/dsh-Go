@@ -1636,12 +1636,15 @@ def cmd_assemble(args):
                                 with_bridge=bool(args.bridge)).items():
         entries[p] = e
 
-    # 5. ELF audit + arch/libc pruning; Termux-style fixes for node-pty helpers
+    # 5. Copied script modes, ELF audit + arch/libc pruning, and node-pty helpers
     for p in sorted(entries):
         e = entries[p]
         if e.kind != "file":
             continue
         head = e.data[:4] if e.data is not None else open(e.path, "rb").read(4)
+        # npm trees copied through non-POSIX filesystems lose their execute bits.
+        if e.origin in ("dsh", "pnpm", "bridge") and head.startswith(b"#!"):
+            e.mode = 0o755
         if head != b"\x7fELF":
             continue
         data = e.read()
