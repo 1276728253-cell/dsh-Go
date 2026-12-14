@@ -80,20 +80,8 @@
   },
   "agentBackendHistoryEmpty": "No sessions to continue yet",
   "agentBackendHistoryFailed": "Couldn't read past sessions",
-  "agentBackendPermissionTitle": "{tool} wants to run",
-  "@agentBackendPermissionTitle": {
-    "placeholders": {
-      "tool": {
-        "type": "String"
-      }
-    }
-  },
-  "agentBackendAllow": "Allow",
-  "agentBackendAllowAlways": "Always allow",
-  "agentBackendReject": "Reject",
-  "agentBackendAnswer": "Answer",
-  "agentBackendModel": "Model",
   "agentBackendDetectFailed": "Couldn't check; tap to retry",
   "agentBackendMore": "More agents",
-  "agentBackendUseAnyway": "Use anyway"
+  "agentBackendUseAnyway": "Use anyway",
+  "agentBackendBackToDsh": "Back to DSH chats"
 }

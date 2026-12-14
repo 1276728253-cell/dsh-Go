@@ -1,4 +1,5 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/multi-backend-agents.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/architecture.md,
+// docs/design/bridge-contract.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
@@ -6,7 +7,8 @@
 //   WS   /dsh-go/v1/agent-backends/channel   open/attach sessions, their events, input and decisions
 //
 // Channel frames are JSON. Client requests carry an `id` and get one reply
-// `{id, ok, result | error}`; the host pushes `{op: 'events' | 'closed', key, ...}`.
+// `{id, ok, result | error}`; the host pushes `{op: 'events' | 'closed', key, ...}`,
+// and `{op: 'install-progress', requestId, stage, ...}` while an install it asked for runs.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acceptUpgrade } from '../native/ws.js';
@@ -23,6 +25,7 @@ const STATUS = new Map([['unknown-backend', 404], ['not-live', 404], ['not-found
 const TARGET_KINDS = new Set(['create', 'resume']);
 const PLACEMENTS = new Set(['turn', 'steer', 'followup', 'now']);
 const DECISIONS = new Set(['allow-once', 'allow-always', 'reject']);
+const SNAPSHOT = Symbol('snapshot');
 
 function dataRoot() {
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
@@ -32,16 +35,15 @@ function dataRoot() {
 const str = (value, max = 4096) => (typeof value === 'string' && value.length <= max ? value : undefined);
 const bad = message => new AgentError('bad-request', message);
 
+/** Agents start as plain processes: no shell expands `~`, so the bridge does. */
+const folderOf = cwd => (cwd === '~' ? homedir() : cwd?.startsWith('~/') ? join(homedir(), cwd.slice(2)) : cwd);
+
 function targetOf(raw) {
   if (!raw || !TARGET_KINDS.has(raw.kind)) throw bad('target.kind must be create or resume');
-  if (raw.kind === 'create') {
-    const cwd = str(raw.cwd);
-    if (!cwd) throw bad('target.cwd is required');
-    return { kind: 'create', cwd };
-  }
+  if (raw.kind === 'create') return { kind: 'create', cwd: folderOf(str(raw.cwd)) || homedir() };
   const sessionId = str(raw.sessionId, 512);
   if (!sessionId) throw bad('target.sessionId is required');
-  const cwd = str(raw.cwd);
+  const cwd = folderOf(str(raw.cwd));
   return { kind: 'resume', sessionId, ...(cwd ? { cwd } : {}) };
 }
 
@@ -56,6 +58,13 @@ function taskIdOf(message) {
   const taskId = str(message.taskId, 512);
   if (!taskId) throw bad('taskId is required');
   return taskId;
+}
+
+function cancelTargetOf(raw) {
+  if (raw === undefined || raw === null) return undefined;
+  const instanceId = str(raw.instanceId, 128);
+  if (!instanceId || !Number.isSafeInteger(raw.turnToken) || raw.turnToken < 1) throw bad('target needs instanceId and a positive integer turnToken');
+  return { instanceId, turnToken: raw.turnToken };
 }
 
 export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
@@ -124,13 +133,37 @@ export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
 /** One client's channel: its attachments end with the socket, the sessions do not. */
 export function serve(connection, hub) {
   const attached = new Map();
-  const push = message => { connection.send(JSON.stringify(message)); };
-  const listener = message => push(message);
-  const remember = attachment => {
-    attached.get(attachment.key)?.detach();
-    attached.set(attachment.key, attachment);
-    const { detach, ...view } = attachment;
-    return view;
+  // Per key, the newest attach still waiting for capabilities: a later
+  // attach, detach or close supersedes it.
+  const attaching = new Map();
+  let closed = false;
+  const push = message => { if (!closed) connection.send(JSON.stringify(message)); };
+  const cancelled = () => new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
+  const attach = async key => {
+    const pending = {};
+    attaching.set(key, pending);
+    try {
+      const capabilities = await hub.capabilities(key);
+      if (closed || attaching.get(key) !== pending) throw cancelled();
+      // This attachment's own listener holds events until the reply carrying
+      // the log so far has gone out (see the message handler).
+      let held = [];
+      let attachment;
+      const current = () => !closed && attached.get(key) === attachment;
+      attached.get(key)?.detach();
+      attachment = hub.attach(key, message => {
+        if (!current()) return;
+        if (held === null) push(message);
+        else held.push(message);
+      });
+      attached.set(key, attachment);
+      const { detach, ...view } = attachment;
+      // Iterating the array itself: an event held during the flush is flushed too.
+      const release = () => { for (const message of held) push(message); held = null; };
+      return { ...view, capabilities, [SNAPSHOT]: { current, release } };
+    } finally {
+      if (attaching.get(key) === pending) attaching.delete(key);
+    }
   };
 
   const ops = {
@@ -138,30 +171,32 @@ export function serve(connection, hub) {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true }), live: hub.liveSessions() };
     },
     async install(message) {
-      return hub.install(str(message.backend, 128) ?? '');
+      const backend = str(message.backend, 128) ?? '';
+      return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));
+    },
+    async auth(message) {
+      if (message.action !== 'status' && message.action !== 'login') throw bad('action must be status or login');
+      return hub.auth(str(message.key, 1024) ?? '', message.action);
     },
     async open(message) {
       const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
       const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang });
-      // Capabilities first, then attach and reply with no await in between:
-      // the reply (with the log so far) goes out before any later event push.
-      const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
+      return attach(key);
     },
     async attach(message) {
-      const key = str(message.key, 1024) ?? '';
-      const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
+      return attach(str(message.key, 1024) ?? '');
     },
     detach(message) {
       const key = str(message.key, 1024) ?? '';
+      attaching.delete(key);
       attached.get(key)?.detach();
       attached.delete(key);
       return {};
     },
     async close(message) {
       const key = str(message.key, 1024) ?? '';
+      attaching.delete(key);
       attached.delete(key);
       await hub.close(key);
       return {};
@@ -169,15 +204,28 @@ export function serve(connection, hub) {
     async capabilities(message) {
       return hub.capabilities(str(message.key, 1024) ?? '');
     },
+    handoff(message) {
+      const packet = hub.handoff(str(message.key, 1024) ?? '');
+      if (Buffer.byteLength(JSON.stringify({ id: message.id, ok: true, result: packet })) > MAX_MESSAGE) {
+        throw new AgentError('handoff-too-large', 'handoff exceeds the channel message limit');
+      }
+      return packet;
+    },
     async submit(message) {
       const text = str(message.input?.text, 1024 * 1024);
       const clientMessageId = str(message.input?.clientMessageId, 256);
       if (text === undefined || !clientMessageId) throw bad('input.text and input.clientMessageId are required');
       const placement = PLACEMENTS.has(message.placement) ? message.placement : 'turn';
-      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId }, placement);
+      const images = message.input.images;
+      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId, ...(images === undefined ? {} : { images }) }, placement);
     },
     async cancel(message) {
-      return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user');
+      return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user', cancelTargetOf(message.target));
+    },
+    submission(message) {
+      const clientMessageId = str(message.clientMessageId, 256);
+      if (!clientMessageId) throw bad('clientMessageId is required');
+      return hub.submission(str(message.key, 1024) ?? '', clientMessageId);
     },
     permission(message) {
       hub.respondPermission(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', decisionOf(message.decision));
@@ -245,12 +293,17 @@ export function serve(connection, hub) {
       return;
     }
     try {
-      push({ id, ok: true, result: await op(message) });
+      const result = await op(message);
+      const snapshot = result?.[SNAPSHOT];
+      if (snapshot && !snapshot.current()) throw cancelled();
+      push({ id, ok: true, result });
+      snapshot?.release();
     } catch (error) {
       push({ id, ok: false, error: { code: error instanceof AgentError ? error.code : 'failed', message: String(error?.message ?? error) } });
     }
   });
   connection.once('close', () => {
+    closed = true;
     for (const attachment of attached.values()) attachment.detach();
     attached.clear();
   });

@@ -1,0 +1,47 @@
+{
+  "agentSendSteer": "插话中",
+  "agentQueued": "排队中",
+  "agentCompactedTokens": "已压缩：{before} → {after} tokens",
+  "@agentCompactedTokens": {
+    "placeholders": {
+      "before": {
+        "type": "int"
+      },
+      "after": {
+        "type": "int"
+      }
+    }
+  },
+  "agentPlanReviewTitle": "计划待确认",
+  "agentPlanReviewExpand": "展开全部计划",
+  "agentPlanReviewCollapse": "收起",
+  "agentPlanReviewNoteHint": "想让它怎么改（可不填）",
+  "agentPlanReviewSendNote": "继续规划",
+  "agentAuthTitle": "需要登录",
+  "agentAuthOpenLink": "打开登录页",
+  "agentAuthInputHint": "粘贴到这里",
+  "agentAuthSubmit": "提交",
+  "agentLaneTitle": "子 Agent",
+  "agentLaneRunning": "进行中",
+  "agentLaneDone": "已完成",
+  "agentLaneFailed": "失败",
+  "agentLaneCancelled": "已停止",
+  "agentLaneUnknown": "等待开始",
+  "agentLaneTools": "{count} 次工具",
+  "@agentLaneTools": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentLaneTokens": "{count} tokens",
+  "@agentLaneTokens": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "agentSlashNewHint": "开一段新对话，原来的留在主机上"
+}

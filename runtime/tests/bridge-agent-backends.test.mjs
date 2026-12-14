@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
@@ -220,7 +220,11 @@ test('the channel opens a session, relays input and decisions, and detaches on c
 
     const session = fake.opened[0];
     session.emit([{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }]);
-    assert.deepEqual(socket.sent.at(-1), { op: 'events', key, events: [{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }] });
+    const started = socket.sent.at(-1);
+    const cancelTarget = { instanceId: opened.result.instanceId, turnToken: started.activeTurn.turnToken };
+    assert.ok(Number.isSafeInteger(cancelTarget.turnToken) && cancelTarget.turnToken > 0);
+    assert.deepEqual(started, { op: 'events', key, instanceId: cancelTarget.instanceId,
+      activeTurn: { turn: 1, turnToken: cancelTarget.turnToken }, events: [{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }] });
 
     const submitted = await socket.request({ id: 2, op: 'submit', key, input: { text: 'hi', clientMessageId: 'c1' } });
     assert.deepEqual(submitted.result, { accepted: true });
@@ -231,7 +235,7 @@ test('the channel opens a session, relays input and decisions, and detaches on c
     const badDecision = await socket.request({ id: 4, op: 'permission', key, requestId: 'p1', decision: { kind: 'yes' } });
     assert.equal(badDecision.error.code, 'bad-request');
 
-    await socket.request({ id: 5, op: 'cancel', key });
+    await socket.request({ id: 5, op: 'cancel', key, target: cancelTarget });
     assert.equal(session.cancelled, 1);
     const unknown = await socket.request({ id: 6, op: 'exec', command: 'rm -rf /' });
     assert.equal(unknown.error.code, 'unknown-op');
@@ -243,6 +247,19 @@ test('the channel opens a session, relays input and decisions, and detaches on c
     session.emit([{ type: 'turn.end', turn: 1, reason: { kind: 'completed' }, time: 2 }]);
     assert.equal(socket.sent.length, before, 'a closed channel is detached');
     assert.equal(session.disposed, false, 'closing the channel leaves the session running');
+  } finally { await cleanup(); }
+});
+
+test('a new session without a folder starts in the home folder, and ~ is expanded', async () => {
+  const fake = fakeModule();
+  const { hub, cleanup } = hubWith(fake);
+  try {
+    const socket = new FakeSocket();
+    serve(socket, hub);
+    await socket.request({ id: 1, op: 'open', backend: 'codex', target: { kind: 'create' } });
+    await socket.request({ id: 2, op: 'open', backend: 'codex', target: { kind: 'create', cwd: '~/work' } });
+    await socket.request({ id: 3, op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/w' } });
+    assert.deepEqual(fake.opened.map(session => session.cwd), [homedir(), join(homedir(), 'work'), '/w']);
   } finally { await cleanup(); }
 });
 

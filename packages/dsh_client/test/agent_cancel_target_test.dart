@@ -44,26 +44,30 @@ Map<String, Object?> observation(String instance, int token) => {
   'activeTurn': {'turn': 1, 'turnToken': token},
 };
 
-Map<String, Object?> receipt(AgentCancelTarget target, String outcome) => {
+Map<String, Object?> targetJson(AgentTurnTarget target) => {
+  'instanceId': target.instanceId,
+  'turnToken': target.turnToken,
+};
+
+Map<String, Object?> receipt(AgentTurnTarget target, String outcome) => {
   'cancelId': 'cancel-1',
-  'target': target.toJson(),
+  'target': targetJson(target),
   'outcome': outcome,
 };
 
 void main() {
   test('a target comes from one complete observation, never the display turn number', () {
     final attachment = AgentAttachment.fromJson(observation('instance-a', 7));
-    final target = attachment.session.cancelTarget!;
-    expect(attachment.session.instanceId, 'instance-a');
-    expect(attachment.session.activeTurn!.turn, 1);
-    expect(target.toJson(), {'instanceId': 'instance-a', 'turnToken': 7});
-    expect(AgentBackendsSnapshot.fromJson({'live': [observation('instance-a', 7)]}).live.single.cancelTarget, target);
+    final target = attachment.session.turn!;
+    expect(attachment.session.turn!.instanceId, 'instance-a');
+    expect(targetJson(target), {'instanceId': 'instance-a', 'turnToken': 7});
+    expect(AgentBackendsSnapshot.fromJson({'live': [observation('instance-a', 7)]}).live.single.turn, target);
     final nextInstance = AgentLiveSession.fromJson(observation('instance-b', 7));
-    expect(nextInstance.cancelTarget, isNot(target));
+    expect(nextInstance.turn, isNot(target));
     final nextTurn = AgentLiveSession.fromJson(observation('instance-a', 8));
-    expect(nextTurn.cancelTarget, isNot(target));
+    expect(nextTurn.turn, isNot(target));
     final idle = AgentLiveSession.fromJson({...observation('instance-a', 7), 'activeTurn': null});
-    expect(idle.cancelTarget, isNull);
+    expect(idle.turn, isNull);
   });
 
   test('missing or invalid observation fields never manufacture a cancellation target', () {
@@ -72,22 +76,22 @@ void main() {
         ...observation('instance-a', 1),
         'activeTurn': {'turn': 1, 'turnToken': value},
       });
-      expect(view.cancelTarget, isNull, reason: 'turnToken=$value');
+      expect(view.turn, isNull, reason: 'turnToken=$value');
     }
     for (final instance in <Object?>[null, '', List.filled(129, 'x').join(), 1]) {
-      expect(AgentLiveSession.fromJson({...observation('instance-a', 1), 'instanceId': instance}).cancelTarget, isNull);
+      expect(AgentLiveSession.fromJson({...observation('instance-a', 1), 'instanceId': instance}).turn, isNull);
     }
-    expect(AgentLiveSession.fromJson({'key': 'codex/s1', 'status': 'running'}).cancelTarget, isNull);
+    expect(AgentLiveSession.fromJson({'key': 'codex/s1', 'status': 'running'}).turn, isNull);
   });
 
-  test('legacy cancel without a target fails locally without opening a connection', () async {
+  test('cancel without a turn fails locally without opening a connection', () async {
     var connects = 0;
     final channel = AgentChannel(() {
       connects++;
       return Future.error(StateError('must not connect'));
     });
     addTearDown(channel.dispose);
-    // Keep the pre-existing App callback's Future<void> signature valid.
+    // Keep the existing App callback's Future<void> signature valid.
     final Future<void> Function() oldCaller = () => channel.cancel('codex/s1');
     await expectLater(oldCaller(), throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', 'agent-backends/cancel-target-required')));
     expect(connects, 0);
@@ -106,16 +110,16 @@ void main() {
     addTearDown(subscription.cancel);
     socket.onRequest = (request) {
       if (request['op'] == 'attach') socket.reply(request, observation('instance-a', 7));
-      if (request['op'] == 'cancel') socket.reply(request, receipt(AgentCancelTarget(instanceId: 'instance-a', turnToken: 7), 'confirmed'));
+      if (request['op'] == 'cancel') socket.reply(request, receipt((instanceId: 'instance-a', turnToken: 7), 'confirmed'));
     };
-    final original = (await channel.attach('codex/s1')).session.cancelTarget!;
+    final original = (await channel.attach('codex/s1')).session.turn!;
     socket.push({'op': 'events', ...observation('instance-b', 8), 'events': [{'type': 'turn.start', 'turn': 1}]});
     final current = await newer.future;
-    expect(current.instanceId, 'instance-b');
-    expect(current.activeTurn!.turnToken, 8);
-    expect(current.cancelTarget!.toJson(), {'instanceId': 'instance-b', 'turnToken': 8});
-    final result = await channel.cancelTarget('codex/s1', target: original);
-    expect(socket.sent.last['target'], original.toJson());
+    expect(current.turn!.instanceId, 'instance-b');
+    expect(current.turn!.turnToken, 8);
+    expect(targetJson(current.turn!), {'instanceId': 'instance-b', 'turnToken': 8});
+    final result = await channel.cancelTarget('codex/s1', turn: original);
+    expect(socket.sent.last['target'], targetJson(original));
     expect(socket.sent.where((frame) => frame['op'] == 'cancel'), hasLength(1));
     expect(result.target, original);
     expect(result.outcome, 'confirmed');
@@ -123,7 +127,7 @@ void main() {
   });
 
   test('receipt outcomes preserve queue uncertainty and explicit target identity', () {
-    final target = AgentCancelTarget(instanceId: 'instance-a', turnToken: 1);
+    final target = (instanceId: 'instance-a', turnToken: 1);
     for (final outcome in ['confirmed', 'skipped', 'unknown', 'failed']) {
       final result = AgentCancelReceipt.fromJson(receipt(target, outcome));
       expect(result.outcome, outcome);
@@ -143,12 +147,12 @@ void main() {
       final socket = _Socket();
       final channel = AgentChannel(() async => socket);
       addTearDown(channel.dispose);
-      final target = AgentCancelTarget(instanceId: 'instance-a', turnToken: 1);
+      final target = (instanceId: 'instance-a', turnToken: 1);
       socket.onRequest = (request) => socket.reply(request, {
         ...receipt(target, outcome), 'stillQueued': ['covered-input'],
       });
       await expectLater(
-        channel.cancel('codex/s1', target: target),
+        channel.cancel('codex/s1', turn: target),
         throwsA(isA<DshRemoteException>()
             .having((e) => e.code, 'code', outcome == 'unknown'
                 ? 'agent-backends/cancel-result-unknown' : 'agent-backends/cancel-failed')
@@ -165,9 +169,9 @@ void main() {
     final channel = AgentChannel(() => connected.future);
     addTearDown(channel.dispose);
     final raw = observation('instance-a', 7);
-    final target = AgentLiveSession.fromJson(raw).cancelTarget!;
+    final target = AgentLiveSession.fromJson(raw).turn!;
     socket.onRequest = (request) => socket.reply(request, receipt(target, 'confirmed'));
-    final result = channel.cancelTarget('codex/s1', target: target);
+    final result = channel.cancelTarget('codex/s1', turn: target);
     raw['instanceId'] = 'instance-b';
     (raw['activeTurn'] as Map<String, Object?>)['turnToken'] = 8;
     expect(socket.sent, isEmpty);
@@ -180,9 +184,9 @@ void main() {
     final socket = _Socket();
     final channel = AgentChannel(() async => socket);
     addTearDown(channel.dispose);
-    socket.onRequest = (request) => socket.reply(request, receipt(AgentCancelTarget(instanceId: 'instance-b', turnToken: 1), 'confirmed'));
+    socket.onRequest = (request) => socket.reply(request, receipt((instanceId: 'instance-b', turnToken: 1), 'confirmed'));
     await expectLater(
-      channel.cancelTarget('codex/s1', target: AgentCancelTarget(instanceId: 'instance-a', turnToken: 1)),
+      channel.cancelTarget('codex/s1', turn: (instanceId: 'instance-a', turnToken: 1)),
       throwsA(isA<DshProtocolException>()),
     );
     expect(socket.sent, hasLength(1));
@@ -196,11 +200,44 @@ void main() {
     first.onRequest = (_) => scheduleMicrotask(() => unawaited(first.close()));
     second.onRequest = (request) => second.reply(request, observation('instance-b', 1));
     await expectLater(
-      channel.cancelTarget('codex/s1', target: AgentCancelTarget(instanceId: 'instance-a', turnToken: 1)),
+      channel.cancelTarget('codex/s1', turn: (instanceId: 'instance-a', turnToken: 1)),
       throwsA(isA<DshTransportException>()),
     );
     await channel.attach('codex/s1');
     expect(first.sent.map((frame) => frame['op']), ['cancel']);
     expect(second.sent.map((frame) => frame['op']), ['attach']);
+  });
+
+  test('invalid explicit turn records and causes fail before a connection opens', () async {
+    var connects = 0;
+    final channel = AgentChannel(() {
+      connects++;
+      return Future.error(StateError('must not connect'));
+    });
+    addTearDown(channel.dispose);
+    for (final turn in <AgentTurnTarget>[
+      (instanceId: '', turnToken: 1),
+      (instanceId: 'instance-a', turnToken: 0),
+      (instanceId: 'instance-a', turnToken: 9007199254740992),
+    ]) {
+      await expectLater(channel.cancelTarget('codex/s1', turn: turn), throwsArgumentError);
+    }
+    await expectLater(
+      channel.cancelTarget('codex/s1', turn: (instanceId: 'instance-a', turnToken: 1), cause: 'other'),
+      throwsArgumentError,
+    );
+    expect(connects, 0);
+  });
+
+  test('malformed receipts never become a successful cancellation result', () {
+    final valid = receipt((instanceId: 'instance-a', turnToken: 1), 'confirmed');
+    for (final invalid in <Map<String, Object?>>[
+      {...valid, 'cancelId': ''},
+      {...valid, 'outcome': 'ended'},
+      {...valid, 'target': {'instanceId': 'instance-a', 'turnToken': 0}},
+      {...valid, 'stillQueued': [1]},
+    ]) {
+      expect(() => AgentCancelReceipt.fromJson(invalid), throwsA(isA<DshProtocolException>()));
+    }
   });
 }

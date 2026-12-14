@@ -174,6 +174,7 @@ class AgentTranscript {
   final _approvals = <String, ApprovalRequest>{};
   final _questions = <String, UserQuestionRequest>{};
   final _userIds = <String>{};
+  final _claimed = <String>{};
   final _noticeKeys = <String, String>{};
   final _turns = <int, _Turn>{};
   final _lanes = <String, AgentLane>{};
@@ -234,12 +235,21 @@ class AgentTranscript {
 
   bool get running => status == 'running' || status == 'requires-action';
 
-  /// Whether the backend has recorded this input (by its client message id).
-  bool hasUserMessage(String clientMessageId) => _userIds.contains(clientMessageId);
+  /// Whether the backend has taken this input (by its client message id): as
+  /// a user message, or claimed without one (Codex's local `/diff`, `/usage`).
+  bool recorded(String clientMessageId) => _userIds.contains(clientMessageId) || _claimed.contains(clientMessageId);
 
+  /// Another session (or the same one read again): nothing carries over.
   void reset(List<JsonMap> events) {
     _clear();
     status = 'idle';
+    model = title = mode = effort = cwd = backendVersion = null;
+    contextUsed = contextMax = null;
+    todos = const [];
+    goal = null;
+    rateLimits = const [];
+    cost = null;
+    commandsRevision = 0;
     apply(events);
     _toasts.clear();
   }
@@ -252,6 +262,7 @@ class AgentTranscript {
     _approvals.clear();
     _questions.clear();
     _userIds.clear();
+    _claimed.clear();
     _noticeKeys.clear();
     _turns.clear();
     _lanes.clear();
@@ -267,7 +278,9 @@ class AgentTranscript {
 
   void apply(List<JsonMap> events) {
     for (final event in events) {
-      final parent = lane ? null : asString(event['parentCallId']);
+      // A subagent's own lifecycle names its lane: the owner keeps it.
+      final lifecycle = asString(event['type'])?.startsWith('subagent.') ?? false;
+      final parent = lane || lifecycle ? null : asString(event['parentCallId']);
       if (parent != null) {
         _lane(parent).transcript.apply([event]);
       } else {
@@ -357,6 +370,7 @@ class AgentTranscript {
       case 'user.message':
         _userMessage(event);
       case 'pending.changed':
+        _claimed.addAll(asStringList(event['claimed']));
         final dropped = asStringList(event['dropped']).toSet();
         _queued = [
           for (final item in asListOrEmpty(event['items']).map(asMapOrEmpty))
@@ -1219,4 +1233,43 @@ class _Turn {
     end: end,
     endReason: reason,
   );
+}
+
+/// One of an agent's own answers to a permission request.
+typedef AgentPermissionOption = ({String id, String kind, String name});
+
+/// What an agent's permission request and question carry beyond DSH's own.
+extension AgentApprovalRequest on ApprovalRequest {
+  /// The backend's answers (`allow-once`, `allow-always`, `reject`…).
+  List<AgentPermissionOption> get agentOptions => [
+    for (final option in asListOrEmpty(raw['options']).map(asMapOrEmpty))
+      (id: asString(option['id']) ?? '', kind: asString(option['kind']) ?? '', name: asString(option['name']) ?? ''),
+  ];
+
+  bool get offersAllowAlways => agentOptions.any((o) => o.kind == 'allow-always');
+}
+
+/// How an agent's question is answered: a plan to approve, a sign-in step,
+/// or an ordinary question.
+extension AgentQuestionRequest on UserQuestionRequest {
+  JsonMap get _first => asMapOrEmpty(asListOrEmpty(raw['questions']).firstOrNull);
+
+  bool get isPlanReview => questions.firstOrNull?.intent?['kind'] == 'plan-review';
+
+  /// The plan's 「go ahead」 label, the other ways to go ahead, and 「keep planning」.
+  ({String approve, List<String> also, String? decline}) get planChoices {
+    final intent = questions.firstOrNull?.intent ?? const {};
+    return (
+      approve: asString(intent['approve']) ?? questions.firstOrNull?.options.firstOrNull?.label ?? '',
+      also: asStringList(intent['approveAlso']),
+      decline: asString(intent['decline']),
+    );
+  }
+
+  bool get isSignIn => _first['purpose'] == 'auth' || _first['secret'] == true || _first['link'] is String;
+
+  /// A key or code that is never shown again.
+  bool get isSecret => _first['secret'] == true;
+  String? get link => asString(_first['link']);
+  bool get allowsFreeText => _first['hideCustomInput'] != true;
 }

@@ -17,14 +17,11 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'agent_cancel.dart';
 import 'carrier.dart';
 import 'connection.dart';
 import 'errors.dart';
 import 'json.dart';
 import 'session_api.dart';
-
-export 'agent_cancel.dart';
 
 const agentBackendsPath = '/dsh-go/v1/agent-backends';
 const agentBackendsChannelPath = '$agentBackendsPath/channel';
@@ -93,6 +90,16 @@ class AgentBackendInfo {
 }
 
 /// A session running on the Host.
+/// The running turn a client saw, which a cancel names so it cannot stop a
+/// later one.
+typedef AgentTurnTarget = ({String instanceId, int turnToken});
+
+AgentTurnTarget? _turnOf(JsonMap map) {
+  final instanceId = asString(map['instanceId']);
+  final token = asInt(asMap(map['activeTurn'])?['turnToken']);
+  return instanceId == null || token == null ? null : (instanceId: instanceId, turnToken: token);
+}
+
 class AgentLiveSession {
   const AgentLiveSession({
     required this.key,
@@ -102,8 +109,7 @@ class AgentLiveSession {
     required this.status,
     this.model,
     this.title,
-    this.instanceId,
-    this.activeTurn,
+    this.turn,
   });
 
   factory AgentLiveSession.fromJson(Object? json) {
@@ -116,10 +122,12 @@ class AgentLiveSession {
       status: asString(map['status']) ?? 'idle',
       model: asString(map['model']),
       title: asString(map['title']),
-      instanceId: asString(map['instanceId']),
-      activeTurn: AgentActiveTurn.tryFromJson(map['activeTurn']),
+      turn: _turnOf(map),
     );
   }
+
+  /// The turn running when this was read.
+  final AgentTurnTarget? turn;
 
   /// `<backendId>/<sessionId>`: the handle the channel addresses it by.
   final String key;
@@ -131,12 +139,6 @@ class AgentLiveSession {
   final String status;
   final String? model;
   final String? title;
-  final String? instanceId;
-  final AgentActiveTurn? activeTurn;
-
-  /// Capture this value for a user intent; do not replace it after an await.
-  AgentCancelTarget? get cancelTarget =>
-      AgentCancelTarget.tryFromJson({'instanceId': instanceId, 'turnToken': activeTurn?.turnToken});
 }
 
 class AgentBackendsSnapshot {
@@ -275,24 +277,29 @@ class AgentSessionCapabilities {
 
   bool get canSwitchModel => models.isNotEmpty;
 
-  AgentSessionCapabilities copyWith({String? model, String? mode, String? effort, List<AgentCommand>? commands}) =>
-      AgentSessionCapabilities(
-        permissions: permissions,
-        questions: questions,
-        images: images,
-        model: model ?? this.model,
-        models: models,
-        mode: mode ?? this.mode,
-        modes: modes,
-        effort: effort ?? this.effort,
-        efforts: efforts,
-        commands: commands ?? this.commands,
-        compact: compact,
-        init: init,
-        context: context,
-        tasks: tasks,
-        account: account,
-      );
+  /// [effort] null clears it (the backend's default); omitted keeps it.
+  AgentSessionCapabilities copyWith({
+    String? model,
+    String? mode,
+    Object? effort = _keep,
+    List<AgentCommand>? commands,
+  }) => AgentSessionCapabilities(
+    permissions: permissions,
+    questions: questions,
+    images: images,
+    model: model ?? this.model,
+    models: models,
+    mode: mode ?? this.mode,
+    modes: modes,
+    effort: identical(effort, _keep) ? this.effort : effort as String?,
+    efforts: efforts,
+    commands: commands ?? this.commands,
+    compact: compact,
+    init: init,
+    context: context,
+    tasks: tasks,
+    account: account,
+  );
 }
 
 /// How full the context is, by category when the backend can tell.
@@ -361,25 +368,12 @@ sealed class AgentChannelPush {
 
 /// New events of an attached session.
 final class AgentEventsPush extends AgentChannelPush {
-  const AgentEventsPush(this.key, this.events, {this.instanceId, this.activeTurn});
-
-  factory AgentEventsPush.fromJson(Object? json) {
-    final map = asMapOrEmpty(json);
-    return AgentEventsPush(
-      asString(map['key']) ?? '',
-      asListOrEmpty(map['events']).map(asMapOrEmpty).toList(growable: false),
-      instanceId: asString(map['instanceId']),
-      activeTurn: AgentActiveTurn.tryFromJson(map['activeTurn']),
-    );
-  }
-
+  const AgentEventsPush(this.key, this.events, {this.turn});
   final String key;
   final List<JsonMap> events;
-  final String? instanceId;
-  final AgentActiveTurn? activeTurn;
 
-  AgentCancelTarget? get cancelTarget =>
-      AgentCancelTarget.tryFromJson({'instanceId': instanceId, 'turnToken': activeTurn?.turnToken});
+  /// The turn running after these events (null: none).
+  final AgentTurnTarget? turn;
 }
 
 /// The session ended on the Host (`ended`) or was closed (`closed`).
@@ -411,14 +405,14 @@ class AgentChannel {
   Future<AgentBackendsSnapshot> list({String lang = 'zh', bool refresh = false}) async =>
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
 
-  Future<AgentAttachment> create(String backend, {required String cwd, String lang = 'zh'}) async =>
-      AgentAttachment.fromJson(
-        await request('open', {
-          'backend': backend,
-          'target': {'kind': 'create', 'cwd': cwd},
-          'lang': lang,
-        }),
-      );
+  /// A null [cwd] starts in the Host's home folder.
+  Future<AgentAttachment> create(String backend, {String? cwd, String lang = 'zh'}) async => AgentAttachment.fromJson(
+    await request('open', {
+      'backend': backend,
+      'target': {'kind': 'create', 'cwd': ?cwd},
+      'lang': lang,
+    }),
+  );
 
   Future<AgentAttachment> resume(String backend, String sessionId, {String? cwd, String lang = 'zh'}) async =>
       AgentAttachment.fromJson(
@@ -451,35 +445,12 @@ class AgentChannel {
     }),
   );
 
-  /// Source-compatible wrapper. Missing targets are refused before connecting;
-  /// use [cancelTarget] to inspect the full queue receipt.
-  Future<void> cancel(String key, {AgentCancelTarget? target, String cause = 'user'}) async {
-    if (target == null) {
-      throw const DshRemoteException(
-        'agent-backends/cancel-target-required',
-        'Refresh the session and confirm which observed turn to cancel',
-      );
-    }
-    final receipt = await cancelTarget(key, target: target, cause: cause);
-    if (receipt.outcome == 'unknown' || receipt.outcome == 'failed') {
-      throw DshRemoteException(
-        receipt.outcome == 'unknown' ? 'agent-backends/cancel-result-unknown' : 'agent-backends/cancel-failed',
-        asString(receipt.error?['message']) ?? 'The Host reported cancellation as ${receipt.outcome}',
-        receipt.toJson(),
-      );
-    }
-  }
-
-  /// Sends exactly [target]. New observations, reconnects and lost replies never
-  /// retarget or repeat this intent. Even confirmed still needs a real turn.end.
-  Future<AgentCancelReceipt> cancelTarget(String key, {required AgentCancelTarget target, String cause = 'user'}) async {
-    if (cause != 'user' && cause != 'interrupt') throw ArgumentError.value(cause, 'cause', 'expected user or interrupt');
-    final receipt = AgentCancelReceipt.fromJson(
-      await request('cancel', {'key': key, 'cause': cause, 'target': target.toJson()}),
-    );
-    if (receipt.target != target) throw const DshProtocolException('agent-backends: cancellation target mismatch');
-    return receipt;
-  }
+  /// Stops [turn] (the one this client saw running); a turn that has
+  /// already ended is left alone.
+  Future<void> cancel(String key, {AgentTurnTarget? turn}) => request('cancel', {
+    'key': key,
+    if (turn != null) 'target': {'instanceId': turn.instanceId, 'turnToken': turn.turnToken},
+  });
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
@@ -589,7 +560,13 @@ class AgentChannel {
     }
     switch (message['op']) {
       case 'events':
-        _pushes.add(AgentEventsPush.fromJson(message));
+        _pushes.add(
+          AgentEventsPush(
+            asString(message['key']) ?? '',
+            asListOrEmpty(message['events']).map(asMapOrEmpty).toList(growable: false),
+            turn: _turnOf(message),
+          ),
+        );
       case 'closed':
         _pushes.add(AgentClosedPush(asString(message['key']) ?? '', asString(message['reason']) ?? 'closed'));
     }
@@ -682,3 +659,5 @@ Object? _agentJson(String path, DshHttpResponse response) {
     asString(error['message']) ?? '$path answered ${response.statusCode}',
   );
 }
+
+const _keep = Object();
