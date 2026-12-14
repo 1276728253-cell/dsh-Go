@@ -2,6 +2,7 @@
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
+//   GET  /dsh-go/v1/agent-backends/image     the bytes of an image an event described (?key=, ?id=)
 //   WS   /dsh-go/v1/agent-backends/channel   open/attach sessions, their events, input and decisions
 //
 // Channel frames are JSON. Client requests carry an `id` and get one reply
@@ -13,7 +14,11 @@ import { AgentError, AgentHub } from './hub.js';
 
 export const AGENTS_ROOT = '/dsh-go/v1/agent-backends';
 export const AGENTS_CHANNEL_PATH = `${AGENTS_ROOT}/channel`;
+const SESSIONS_PATH = `${AGENTS_ROOT}/sessions`;
+const IMAGE_PATH = `${AGENTS_ROOT}/image`;
 const MAX_MESSAGE = 4 * 1024 * 1024;
+const MAX_IMAGE = 25 * 1024 * 1024;
+const STATUS = new Map([['unknown-backend', 404], ['not-live', 404], ['not-found', 404], ['too-large', 413]]);
 
 const TARGET_KINDS = new Set(['create', 'resume']);
 const PLACEMENTS = new Set(['turn', 'steer', 'followup', 'now']);
@@ -47,13 +52,19 @@ function decisionOf(raw) {
   return { kind: 'allow-once' };
 }
 
+function taskIdOf(message) {
+  const taskId = str(message.taskId, 512);
+  if (!taskId) throw bad('taskId is required');
+  return taskId;
+}
+
 export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
   let hub = injected;
   const getHub = () => hub ??= new AgentHub({ dataRoot: dataRoot(), logger: ctx.logger });
   let disposed = false;
 
   async function handle(req, res, path, url) {
-    if (path !== AGENTS_ROOT && path !== `${AGENTS_ROOT}/sessions`) return false;
+    if (path !== AGENTS_ROOT && path !== SESSIONS_PATH && path !== IMAGE_PATH) return false;
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       send(res, 405, { error: { code: 'method-not-allowed', message: 'method not allowed' } });
       return true;
@@ -63,13 +74,24 @@ export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
       if (path === AGENTS_ROOT) {
         const backends = await getHub().list({ locale, refresh: url.searchParams.get('refresh') === '1' });
         send(res, 200, { v: 1, backends, live: getHub().liveSessions() });
-      } else {
+      } else if (path === SESSIONS_PATH) {
         const backend = url.searchParams.get('backend') ?? '';
         const sessions = await getHub().sessions(backend, { cwd: url.searchParams.get('cwd') || undefined, locale });
         send(res, 200, { v: 1, sessions });
+      } else {
+        const ref = getHub().image(url.searchParams.get('key') ?? '', url.searchParams.get('id') ?? '');
+        const bytes = await ref.read();
+        if (bytes.byteLength > MAX_IMAGE) throw new AgentError('too-large', `the image is over ${MAX_IMAGE} bytes`);
+        res.writeHead(200, {
+          'content-type': ref.mediaType ?? 'application/octet-stream',
+          'content-length': bytes.byteLength,
+          'cache-control': 'private, max-age=3600',
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(req.method === 'HEAD' ? undefined : bytes);
       }
     } catch (error) {
-      send(res, error instanceof AgentError && error.code === 'unknown-backend' ? 404 : 500, {
+      send(res, (error instanceof AgentError && STATUS.get(error.code)) || 500, {
         error: { code: error instanceof AgentError ? error.code : 'agents-unavailable', message: String(error?.message ?? error) },
       });
     }
@@ -177,6 +199,34 @@ export function serve(connection, hub) {
       if (!mode) throw bad('mode is required');
       await hub.setMode(str(message.key, 1024) ?? '', mode);
       return {};
+    },
+    async effort(message) {
+      const effort = message.effort === null ? null : str(message.effort, 256);
+      if (effort === undefined || effort === '') throw bad('effort must be a level id or null');
+      return (await hub.setEffort(str(message.key, 1024) ?? '', effort)) ?? {};
+    },
+    async compact(message) {
+      await hub.compact(str(message.key, 1024) ?? '');
+      return {};
+    },
+    async init(message) {
+      await hub.init(str(message.key, 1024) ?? '');
+      return {};
+    },
+    async context(message) {
+      return hub.contextUsage(str(message.key, 1024) ?? '');
+    },
+    async 'task-stop'(message) {
+      return { stopped: await hub.stopTask(str(message.key, 1024) ?? '', taskIdOf(message)) };
+    },
+    async 'task-output'(message) {
+      return { text: await hub.taskOutput(str(message.key, 1024) ?? '', taskIdOf(message)) };
+    },
+    async account(message) {
+      return hub.account(str(message.key, 1024) ?? '');
+    },
+    async commands(message) {
+      return { commands: await hub.commands(str(message.key, 1024) ?? '') };
     },
   };
 
