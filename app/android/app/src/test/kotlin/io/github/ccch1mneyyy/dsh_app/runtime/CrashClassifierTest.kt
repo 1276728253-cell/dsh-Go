@@ -68,4 +68,42 @@ class CrashClassifierTest {
         assertFalse(matches(126, listOf(cwd, exec), ready = 1L))
         assertFalse(matches(126, listOf(cwd, exec, "No space left on device")))
     }
+
+    private val guestEnvLoaderError =
+        "/usr/bin/env: error while loading shared libraries: /lib/aarch64-linux-gnu/libc.so.6: file too short"
+
+    @Test fun guestEnvLoaderFailureIsLaunchEvidence() {
+        val failure = CrashClassifier.classify(127, null, 100L, 200L,
+            listOf(guestEnvLoaderError), false)
+        assertEquals(FailureKind.LAUNCH_FAILED, failure.kind)
+        assertEquals(guestEnvLoaderError, failure.summary)
+        assertFalse(failure.kind.counts)
+        assertTrue(CrashClassifier.classifyAfterTokenTimeout(true, failure))
+        assertFalse(CrashClassifier.isProotCompatibilityFailure(failure, listOf(guestEnvLoaderError)))
+    }
+
+    @Test fun safeModeKeepsGuestEnvLoaderEvidence() {
+        val failure = CrashClassifier.classify(127, null, 100L, 200L,
+            listOf(guestEnvLoaderError), true)
+        assertEquals(FailureKind.LAUNCH_FAILED, failure.kind)
+        assertEquals(guestEnvLoaderError, failure.summary)
+        assertTrue(failure.safeMode)
+        assertFalse(failure.kind.counts)
+    }
+
+    @Test fun guestEnvLoaderEvidenceStaysWithinItsLaunchBoundary() {
+        fun kind(code: Int = 127, ready: Long? = null, direct: Boolean = false,
+                 tail: List<String> = listOf(guestEnvLoaderError)) =
+            CrashClassifier.classify(code, ready, 100L, 200L, tail, false, direct).kind
+        assertEquals(FailureKind.KILLED, kind(ready = 1L))
+        assertEquals(FailureKind.KILLED, kind(code = 0))
+        assertEquals(FailureKind.KILLED, kind(code = 1))
+        assertEquals(FailureKind.KILLED, kind(direct = true))
+        assertEquals(FailureKind.KILLED, kind(tail = listOf(
+            guestEnvLoaderError.replace("/usr/bin/env:", "plugin:"))))
+        assertEquals(FailureKind.STARTUP_FAILED, kind(tail = listOf(guestEnvLoaderError) + fatal))
+        assertEquals(FailureKind.NO_SPACE, kind(tail = listOf(guestEnvLoaderError, "ENOSPC")))
+    }
+
 }
+
