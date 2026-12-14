@@ -566,9 +566,9 @@ export class AgentHub {
   }
 
   /** Signs a backend's CLI in on this host, before any session (login.js). */
-  authBackend(backend, action, loginId, force = false) {
+  authBackend(backend, action, loginId, force = false, methodId) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    return this.#login.auth(backend, action, loginId, force);
+    return this.#login.auth(backend, action, loginId, force, methodId);
   }
 
   async close(key) {

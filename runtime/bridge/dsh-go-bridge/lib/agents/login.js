@@ -1,8 +1,7 @@
 // Signing an agent CLI in from DSH Go before any session exists. Codex has a
 // device-code flow: the hub runs `codex login --device-auth` and hands the App
 // the link and one-time code it prints; the code never enters a session log.
-// agy only signs in interactively (`agy acp --login`, pasting a code back), so
-// the App can only point at the host terminal.
+// agy uses a short-lived ACP authentication process, without a conversation.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
@@ -10,13 +9,14 @@ import { delimiter, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { AgentError } from './errors.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
+import { agyAuth } from './agy-login.js';
 
 const DEVICE_URL = 'https://auth.openai.com/codex/device';
 const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code lives
 const MAX_OUTPUT = 64 * 1024;
 const CODEX = { backend: 'codex', method: 'device-code', command: 'codex login --device-auth', login: true };
 const CLAUDE = { backend: 'claude', method: 'host', command: 'claude login', login: false };
-const AGY = { backend: 'acp:agy', method: 'paste-code', command: 'agy acp --login', login: false, requiresTerminal: true };
+const AGY = { backend: 'acp:agy', method: 'acp', command: 'agy acp', login: true };
 const outputTail = output => output.split(/\r?\n/).map(cleanAgentDiagnostic)
   .filter(line => line.trim()).slice(-20);
 
@@ -68,7 +68,7 @@ function challenge(output) {
   return url === DEVICE_URL && /^[A-Za-z0-9-]{1,128}$/.test(code) ? { url, code } : null;
 }
 
-const view = job => ({ ...CODEX, loginId: job.id, state: job.state, ...job.challenge,
+const view = job => ({ ...(job.info ?? CODEX), loginId: job.id, state: job.state, ...job.challenge,
   ...(job.error ? { error: job.error } : {}), ...(job.tail ? { tail: job.tail } : {}) });
 const unfinished = job => job?.state === 'starting' || job?.state === 'waiting';
 
@@ -76,22 +76,20 @@ export class AgentLogin {
   #jobs = new Map(); // backend -> its latest login
   #checks = new Set();
   #onComplete;
+  #agyEnv;
   #stop = new AbortController();
 
-  constructor({ onComplete } = {}) { this.#onComplete = onComplete; }
+  constructor({ onComplete, agyEnv } = {}) { this.#onComplete = onComplete; this.#agyEnv = agyEnv; }
 
-  async auth(backend, action, loginId, force = false) {
+  async auth(backend, action, loginId, force = false, methodId) {
     if (backend === 'claude' && action === 'status') return { ...CLAUDE, auth: 'unknown' };
-    if (backend === 'acp:agy') {
-      if (action === 'login') throw new AgentError('auth-interactive-required', 'run agy acp --login on the host, then start a session');
-      return { ...AGY, auth: 'unknown' };
-    }
-    if (backend !== 'codex') throw new AgentError('unsupported', 'this backend has no host login');
+    if (backend !== 'codex' && backend !== 'acp:agy') throw new AgentError('unsupported', 'this backend has no host login');
     if (loginId !== undefined || action === 'cancel') {
       const job = this.#jobs.get(backend);
       if (job === undefined || job.id !== loginId) throw new AgentError('auth-flow-not-found', 'this login is no longer current');
       if (action === 'cancel' && unfinished(job)) {
         job.cancelled = true;
+        job.stop?.();
         job.child?.kill();
         await job.checking;
         await job.done;
@@ -99,6 +97,7 @@ export class AgentLogin {
       return view(job);
     }
     const current = this.#jobs.get(backend);
+    if (backend === 'acp:agy') return this.#agy(action, current, force, methodId);
     if (action === 'status') {
       let auth = 'unknown';
       if (!unfinished(current)) {
@@ -137,6 +136,36 @@ export class AgentLogin {
       }
     }
     this.#start(job, command);
+    return view(job);
+  }
+
+  async #agy(action, current, force, methodId) {
+    if (action === 'status') {
+      let result;
+      if (!unfinished(current)) {
+        const check = agyAuth({ action, signal: this.#stop.signal, env: this.#agyEnv });
+        const done = check.catch(() => {}); // Disposal waits for close even when the query fails.
+        this.#checks.add(done);
+        try { result = await check; }
+        finally { this.#checks.delete(done); }
+      }
+      const active = this.#jobs.get('acp:agy');
+      return unfinished(active) ? { ...view(active), auth: 'unknown' } : { ...AGY, ...result };
+    }
+    if (unfinished(current)) throw new AgentError('auth-busy', 'agy is already signing in');
+    const stop = new AbortController();
+    const job = { id: randomUUID(), state: 'starting', info: { ...AGY, methodId: methodId ?? 'oauth-personal' }, stop: () => stop.abort() };
+    this.#jobs.set('acp:agy', job);
+    job.done = agyAuth({ action, methodId, force, env: this.#agyEnv,
+      signal: AbortSignal.any([this.#stop.signal, stop.signal]),
+      onMethods: details => { job.info = { ...AGY, ...details }; },
+    }).then(() => {
+      job.state = job.cancelled ? 'cancelled' : 'completed';
+      if (job.state === 'completed') this.#onComplete?.('acp:agy');
+    }, error => {
+      job.state = job.cancelled ? 'cancelled' : error.code === 'auth-timeout' ? 'timed-out' : 'failed';
+      if (job.state === 'failed') { job.error = error.code; job.tail = error.tail; }
+    });
     return view(job);
   }
 
@@ -193,6 +222,7 @@ export class AgentLogin {
     const jobs = [...this.#jobs.values()];
     for (const job of jobs) {
       job.cancelled = true;
+      job.stop?.();
       job.child?.kill();
     }
     await Promise.all([

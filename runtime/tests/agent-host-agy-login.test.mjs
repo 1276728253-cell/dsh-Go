@@ -72,8 +72,15 @@ async function settledJob(f, started) {
   });
 }
 
-function exited(rows) {
-  for (const { pid } of rows.filter(row => row.event === 'spawn')) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+async function exited(rows) {
+  for (const { pid } of rows.filter(row => row.event === 'spawn')) {
+    // A closed pipe is not the OS process-exit observation; wait for this owned PID.
+    await reached(() => {
+      try { process.kill(pid, 0); return false; }
+      catch (error) { if (error.code === 'ESRCH') return true; throw error; }
+    });
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  }
 }
 
 async function changedUntil(root, read) {
@@ -98,7 +105,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     assert.deepEqual(f.methods(), ['initialize']);
     assert.deepEqual(f.calls().find(row => row.event === 'spawn').argv, ['acp']);
     assert.equal(f.calls().find(row => row.method === 'initialize').params.protocolVersion, 1);
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy status uses only the declared read-only capability`, options, async t => {
@@ -110,7 +117,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(view.auth, expected);
     }
     assert.deepEqual(f.methods(), Array.from({ length: 5 }, () => ['initialize', 'auth/status']).flat());
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy login recovers its default method and waits for close after authentication`, options, async t => {
@@ -130,7 +137,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     assert.equal((await f.auth({ action: 'status', loginId: started.loginId })).state, 'starting');
     f.release('release-close');
     assert.equal((await settledJob(f, started)).state, 'completed');
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy accepts an advertised explicit method through commands and Hub`, options, async t => {
@@ -138,7 +145,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const started = await f.auth({ action: 'login', methodId: 'gemini-api-key' });
     assert.equal((await settledJob(f, started)).state, 'completed');
     assert.equal(f.calls().find(row => row.method === 'authenticate').params.methodId, 'gemini-api-key');
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: only explicit force true performs declared logout before agy authentication`, options, async t => {
@@ -149,7 +156,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal((await settledJob(f, started)).state, 'completed');
       assert.deepEqual(f.methods().slice(before), force === true ? ['initialize', 'logout', 'authenticate'] : ['initialize', 'authenticate']);
     }
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy rejects unadvertised and terminal methods before forced logout`, options, async t => {
@@ -163,7 +170,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(view.error, 'auth-method-unsupported');
       assert.deepEqual(f.methods().slice(before), ['initialize']);
     }
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy never authenticates after missing or failed forced logout`, options, async t => {
@@ -177,7 +184,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(view.error, config.logout === false ? 'auth-logout-unsupported' : 'auth-command-failed');
       assert.deepEqual(f.methods().slice(before), config.logout === false ? ['initialize'] : ['initialize', 'logout']);
     }
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy rejects malformed explicit method ids before starting a process`, options, async t => {
@@ -201,7 +208,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(cancelled, false);
       f.release('release-close');
       assert.equal((await cancelling).state, 'cancelled');
-      exited(f.calls());
+      await exited(f.calls());
       f.release(phase === 'initialize' ? 'release-initialize' : 'finish');
       assert.equal((await f.auth({ action: 'status', loginId: recovered.loginId })).state, 'cancelled');
       assert.deepEqual(f.methods(), phase === 'initialize' ? ['initialize'] : ['initialize', 'authenticate']);
@@ -222,7 +229,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     f.release('release-close');
     await closing;
     await checking;
-    exited(f.calls());
+    await exited(f.calls());
     await assert.rejects(f.auth({ action: 'status' }), { code: 'disposed' });
     assert.equal(f.calls().filter(row => row.event === 'spawn').length, 2);
     assert.equal(f.methods().includes('authenticate'), false);
@@ -235,7 +242,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const response = f.calls().find(row => row.response?.id === 'client-request').response;
     assert.equal(response.error.code, -32601);
     assert.deepEqual(f.methods(), ['initialize', 'authenticate']);
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy exit zero without an authenticate response is a failed login`, options, async t => {
@@ -244,7 +251,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const view = await settledJob(f, started);
     assert.equal(view.state, 'failed');
     assert.equal(view.error, 'auth-command-failed');
-    exited(f.calls());
+    await exited(f.calls());
   });
 
   test(`${name}: agy authentication timeout closes its owned child before settling`, options, async t => {
@@ -260,6 +267,6 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     } finally { t.mock.timers.reset(); }
     f.release('release-close');
     assert.equal((await settledJob(f, started)).state, 'timed-out');
-    exited(f.calls());
+    await exited(f.calls());
   });
 }
