@@ -12,7 +12,7 @@
     "inventory", "occupancy", "native-ui", "native-stream",
     "native-media", "native-files", "plugin-config", "session-deletion",
     "companion", "companion-prompt-context", "companion-recall", "companion-signals",
-    "speech", "exec-hosts"
+    "speech", "exec-hosts", "agent-backends"
   ]
 }
 ```
@@ -35,6 +35,7 @@
 | `companion-signals` | `/companion/signals`、`/companion/signals/stream` |
 | `speech` | `/speech`、`/speech/tts`、`/speech/asr` |
 | `exec-hosts` | GET/HEAD `/exec-hosts`；WS `/exec-hosts/channel` 还要求本机 App 通道已启用 |
+| `agent-backends` | GET/HEAD `/agent-backends`、`/agent-backends/sessions`；WS `/agent-backends/channel` |
 
 能力只说明协议代码存在。删除前必须重新读取 `/sessions/deletion` 并取得 `supported: true`；回忆、signals、媒体与文件继续检查其既有运行状态、用户同意、归属和当前代次。固定列表既不授权删除，也不表示已经启用任何插件。GET 与 HEAD 都走已有 Connection 认证和 Host/Origin 守卫，响应 `Cache-Control: no-store`；其他方法是 405 `method-not-allowed`。
 
@@ -63,6 +64,35 @@ stdin 的 ACK 允许早于整帧发完；发送方逐帧等待 ACK，使 SSH 上
 单纯修改显示名不取消正在运行的命令。rc.1 的注册表没有公开的原位改名接口，已有注册的名称在下次 App 通道或注册表服务重挂时刷新；保存列表仍立即使用新名称。更新密码或私钥沿用 App 既有 SSH 语义：下一次认证读取新凭据，已认证连接不因全局账号或模型设置变更而中断。
 
 传输错误码为 `EXEC_HOST_APP_OFFLINE`、`EXEC_HOST_SSH_CONNECT_FAILED`、`EXEC_HOST_SSH_AUTH_FAILED`、`EXEC_HOST_SSH_HOST_KEY_UNTRUSTED`、`EXEC_HOST_SSH_HOST_KEY_CHANGED`、`EXEC_HOST_SSH_CHANNEL_CLOSED`、`EXEC_HOST_SSH_HOST_REMOVED`。上游引导阶段保留自己的错误码。App 的 `execHostBridgeStatusProvider` 按 saved SSH id 提供阶段；最终选择或浏览是否成功仍以上游 RPC 结果为准。
+
+## 外部 Agent 图片
+
+外部后端通道 `/dsh-go/v1/agent-backends/channel` 沿用 owner 鉴权和 `{id,ok,result|error}` 请求回执。图片通过既有 `submit` 传入；纯文字请求的格式和语义不变。
+
+```json
+{
+  "id": 7,
+  "op": "submit",
+  "key": "codex/session-id",
+  "input": {
+    "text": "请描述图片",
+    "clientMessageId": "message-id",
+    "images": [{"mediaType": "image/png", "base64": "<标准 base64>", "name": "picture.png"}]
+  }
+}
+```
+
+`images` 可省略或为空数组；非空时必须有后端的 `images` 能力。每项的 `mediaType` 与实际图片格式一致，`name` 可省略，最多 256 个字符；base64 使用标准字母表和补齐，不接受 data URL。主机从 PNG/JPEG/GIF/WebP 头部读取宽高，检查 `images.limits` 的类型、数量、单图与总字节、单边与总像素限制。此检查不等于完整解码，不会缩放或修复图片，也不会使用来端提供的主机路径或尺寸。
+
+`open` / `attach` / `capabilities` 返回的 `images` 是桥上的有效限制：单图和一次输入的图片总字节各取后端限额与 **2 MiB** 的较小者，其他限额仍来自后端。2 MiB 是桥的单帧 base64 传输预算，不是后端原始限额。完整 JSON 请求仍受既有 **4 MiB UTF-8** 帧限制，文字、JSON 转义和元数据也计入；客户端必须在发送前控制帧大小。超限不分块、不重发。
+
+主机将已接纳的图片暂存在私有临时目录，并交给后端真实 `ImageRef`。断开通道只 detach，不清除仍可能被后端读取的文件。明确 `accepted:false` 时立即清理该次图片；已接纳或结果不明的文件保留到会话关闭或后端结束。图片和图片 ID 仅在该主机进程的 live session 生命周期内有效，不承诺跨主机重启保存。强制结束主机进程后的临时目录回收由操作系统负责。
+
+历史和推送事件的 `images` 仅包含 `{id,width,height,name?,mediaType?,bytes?}`；不包含 `path`、`read` 或图片数据。原生 `image` 内容块也去除内联数据。后端没有返回 `ImageRef` 的输出块不构造虚假的可读取图片。已有 canonical `user.message.id` 与输入的 `clientMessageId` 匹配时，桥可补入已暂存图片的元数据；接纳回执本身不会生成用户消息。
+
+客户端按事件中的 ID 发送 `{id,op:"image.read",key,imageId}`，成功结果为 `{id,width,height,name?,mediaType?,bytes,base64}`。这是只读操作，只能读取当前会话已经记录的引用，不接受文件路径。单次最多返回 **2 MiB** 原始图片字节；未知 ID 返回 `image-not-found`，读取失败返回 `image-unavailable`，超限返回 `image-too-large`，会话已结束返回 `not-live`。若引用没有 `bytes`，必须先调用其 `read()` 才能知道实际大小；合同只提供整图读取，桥无法限制适配层内部为此次读取分配的内存。取字节不会把 base64 写回日志。
+
+图片输入格式错误为 `bad-image`，类型或能力不支持为 `unsupported`，数量或尺寸超限为 `image-limit`，字节超限为 `image-too-large`。上述拒绝均发生在调用后端之前。
 
 ## 看屏台词
 

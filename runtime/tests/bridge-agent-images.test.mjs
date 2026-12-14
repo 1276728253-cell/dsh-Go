@@ -4,7 +4,7 @@
 //   node --test runtime/tests/bridge-agent-images.test.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -16,6 +16,8 @@ import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAFklEQVR4nGP8z8Dwn4GBgYGJAQrgDAAxOwIE7x6DkQAAAABJRU5ErkJggg==';
 const GIF = 'R0lGODdhAgADAIEAAP8AAAAAAAAAAAAAACwAAAAAAgADAAAIBgABCBwYEAA7';
 const WEBP = 'UklGRjwAAABXRUJQVlA4IDAAAADQAQCdASoCAAMAAUAmJaACdLoB+AADsAD+8ut//NgVzXPv9//S4P0uD9Lg/9KQAAA=';
+const WEBP_LOSSLESS = 'UklGRhwAAABXRUJQVlA4TA8AAAAvAYAAEAcQ/Y8CBiKi/wEA';
+const WEBP_ALPHA = 'UklGRl4AAABXRUJQVlA4WAoAAAAQAAAAAQAAAgAAQUxQSAcAAAAAgICAgICAAFZQOCAwAAAA0AEAnQEqAgADAAFAJiWgAnS6AfgAA7AA/vLrf/zYFc1z7/f/0uD9Lg/S4P/SkAAA';
 const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAADAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDi6KKK+ZP3E//Z';
 const pngBytes = Buffer.from(PNG, 'base64');
 const wireImage = (extra = {}) => ({ mediaType: 'image/png', base64: PNG, name: 'picture.png', ...extra });
@@ -82,8 +84,9 @@ async function setup(t, { imageLimits = limits, history = [], submit } = {}) {
 
 test('submit stages real ImageRefs, preserves lazy reads after disconnect, and removes files on close', async t => {
   const { hub, key, socket, session } = await setup(t);
-  for (const [mediaType, base64] of [['image/png', PNG], ['image/jpeg', JPEG], ['image/gif', GIF], ['image/webp', WEBP]]) {
-    const reply = await socket.request({ op: 'submit', key, input: { text: 'look', clientMessageId: mediaType,
+  for (const [mediaType, base64] of [['image/png', PNG], ['image/jpeg', JPEG], ['image/gif', GIF],
+    ['image/webp', WEBP], ['image/webp', WEBP_LOSSLESS], ['image/webp', WEBP_ALPHA]]) {
+    const reply = await socket.request({ op: 'submit', key, input: { text: 'look', clientMessageId: `picture-${session.submitted.length}`,
       images: [{ mediaType, base64, name: 'original', width: 999, height: 999, path: '/never/read/this' }] } });
     assert.equal(reply.ok, true, JSON.stringify(reply.error));
     const ref = session.submitted.at(-1).images?.[0];
@@ -143,7 +146,9 @@ test('refused input is cleaned immediately, but unknown delivery keeps its files
   const refused = await setup(t, { submit: () => ({ accepted: false, reason: 'busy' }) });
   const refusal = await refused.hub.submit(refused.key, { text: '', clientMessageId: 'no', images: [wireImage()] });
   assert.equal(refusal.accepted, false);
-  assert.equal(existsSync(refused.session.submitted[0].images?.[0].path ?? ''), false);
+  const refusedRef = refused.session.submitted[0].images?.[0];
+  assert.ok(refusedRef);
+  assert.equal(existsSync(dirname(refusedRef.path)), false);
   const uncertain = await setup(t, { submit: () => { throw new Error('delivery unknown'); } });
   await assert.rejects(uncertain.hub.submit(uncertain.key, { text: '', clientMessageId: 'maybe', images: [wireImage()] }), /delivery unknown/);
   const ref = uncertain.session.submitted[0].images?.[0];
@@ -227,4 +232,57 @@ test('backend disposal releases staging files even without a client close reques
   session.emit([{ type: 'session.status', status: 'disposed' }]);
   await hub.dispose();
   assert.equal(existsSync(dirname(ref.path)), false);
+});
+
+test('closing during asynchronous staging prevents a late backend invocation', async t => {
+  const { hub, key, session } = await setup(t);
+  const pending = hub.submit(key, { text: '', clientMessageId: 'closing', images: [wireImage()] });
+  const rejected = assert.rejects(pending, { code: 'not-live' });
+  await hub.close(key);
+  await rejected;
+  assert.equal(session.submitted.length, 0);
+});
+
+test('the vendored ACP adapter reads staged images and its canonical echo remains metadata-only', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'agent-image-acp-'));
+  const agent = join(directory, 'agent.cjs');
+  writeFileSync(agent, `
+const rl = require('node:readline').createInterface({ input: process.stdin });
+const send = value => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...value }) + '\\n');
+rl.on('line', line => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
+  if (m.method === 'session/new') return send({ id: m.id, result: { sessionId: 'picture' } });
+  if (m.method === 'session/prompt') {
+    const image = m.params.prompt.find(block => block.type === 'image');
+    if (image?.data !== ${JSON.stringify(PNG)} || image?.mimeType !== 'image/png') return send({ id: m.id, error: { code: -32602, message: 'wrong image bytes' } });
+    send({ method: 'session/update', params: { sessionId: 'picture', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'image received' } } } });
+    return send({ id: m.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`);
+  const real = await import('../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+  const stub = id => ({ id, descriptor: { label: id } });
+  const hub = new AgentHub({ dataRoot: directory, load: async () => ({ ...real,
+    claudeBackend: stub('claude'), codexBackend: stub('codex'),
+    ACP_PRESETS: [{ key: 'image', label: 'Image test', command: process.execPath, args: [agent] }],
+  }) });
+  t.after(async () => { await hub.dispose(); rmSync(directory, { recursive: true, force: true }); });
+  const key = await hub.start({ backendId: 'acp:image', target: { kind: 'create', cwd: directory } });
+  let settle;
+  const ended = new Promise(resolve => { settle = resolve; });
+  const timer = setTimeout(() => settle(false), 2000);
+  hub.attach(key, message => {
+    if (message.events?.some(event => event.type === 'turn.end')) settle(true);
+  });
+  const receipt = await hub.submit(key, { text: 'look', clientMessageId: 'image-1', images: [wireImage()] });
+  assert.equal(receipt.accepted, true);
+  try { assert.equal(await ended, true); } finally { clearTimeout(timer); }
+  const events = hub.attach(key, () => {}).events;
+  const user = events.find(event => event.type === 'user.message');
+  assert.equal(user.id, 'image-1');
+  assert.equal(user.images?.length, 1);
+  assert.equal((await hub.readImage(key, user.images[0].id)).base64, PNG);
+  assert.equal(JSON.stringify(events).includes(PNG), false);
+  assert.ok(events.some(event => event.type === 'assistant.message' && event.blocks.some(block => block.text === 'image received')));
 });

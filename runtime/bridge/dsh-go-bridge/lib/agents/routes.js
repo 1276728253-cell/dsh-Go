@@ -1,4 +1,4 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/multi-backend-agents.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/bridge-contract.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
@@ -152,7 +152,13 @@ export function serve(connection, hub) {
       const clientMessageId = str(message.input?.clientMessageId, 256);
       if (text === undefined || !clientMessageId) throw bad('input.text and input.clientMessageId are required');
       const placement = PLACEMENTS.has(message.placement) ? message.placement : 'turn';
-      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId }, placement);
+      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId,
+        ...(message.input.images === undefined ? {} : { images: message.input.images }) }, placement);
+    },
+    async 'image.read'(message) {
+      const imageId = str(message.imageId, 256);
+      if (!imageId) throw bad('imageId is required');
+      return hub.readImage(str(message.key, 1024) ?? '', imageId);
     },
     async cancel(message) {
       return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user');

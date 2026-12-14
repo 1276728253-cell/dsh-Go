@@ -11,18 +11,16 @@
 // refused, and an input whose delivery is unknown is never sent again.
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { AgentError } from './errors.js';
+import { imageLimits } from './image-input.js';
+import { SessionImages } from './images.js';
+
+export { AgentError } from './errors.js';
 
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 const DETECT_TTL_MS = 30_000;
 const DETECT_TIMEOUT_MS = 20_000;
 const MAX_LOG = 20_000;
-
-export class AgentError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
 
 const withTimeout = (promise, ms, fallback) => {
   let timer;
@@ -45,6 +43,7 @@ export class AgentHub {
   #reaper;
   #load;
   #disposed = false;
+  #imageDisposals = new Set();
 
   constructor({ dataRoot, logger, appVersion, maxLive = 4, idleMs = 30 * 60_000, load } = {}) {
     this.#dataRoot = dataRoot;
@@ -152,10 +151,10 @@ export class AgentHub {
       await session.dispose().catch(() => {});
       return key;
     }
-    const live = { key, backendId, session, log: [], clients: new Set(), lastActive: Date.now() };
+    const live = { key, backendId, session, log: [], clients: new Set(), lastActive: Date.now(), images: new SessionImages() };
     this.#live.set(key, live);
     // Read history and subscribe in one tick: nothing falls between them.
-    live.log.push(...await session.history());
+    live.log.push(...live.images.events(await session.history()));
     live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
     return key;
   }
@@ -173,7 +172,7 @@ export class AgentHub {
     return {
       permissions: capabilities.permissions !== undefined,
       questions: capabilities.questions !== undefined,
-      images: capabilities.images?.limits ?? null,
+      images: imageLimits(capabilities.images?.limits),
       models: capabilities.models === undefined ? null : {
         current: capabilities.models.current().model,
         options: await capabilities.models.list().catch(() => []),
@@ -193,7 +192,28 @@ export class AgentHub {
   async submit(key, input, placement = 'turn') {
     const live = this.#require(key);
     live.lastActive = Date.now();
-    return live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement);
+    let staged;
+    if (input.images !== undefined) {
+      staged = await live.images.stage(input.images, live.session.capabilities.images?.limits);
+      if (this.#live.get(key) !== live) {
+        await staged?.release();
+        throw new AgentError('not-live', 'this session is no longer running on the host');
+      }
+    }
+    if (staged) live.images.rememberInput(input.clientMessageId, staged.images);
+    const receipt = await live.session.submit({ text: input.text, clientMessageId: input.clientMessageId,
+      ...(staged ? { images: staged.images } : {}) }, placement);
+    // A queued input can read its files later. An exception is also not proof
+    // of refusal: retain those files until close, without retrying delivery.
+    if (staged && receipt.accepted === false) {
+      live.images.forgetInput(input.clientMessageId);
+      await staged.release();
+    }
+    return receipt;
+  }
+
+  readImage(key, id) {
+    return this.#require(key).images.read(id);
   }
 
   cancel(key, cause = 'user') {
@@ -232,12 +252,14 @@ export class AgentHub {
     live.unsubscribe?.();
     for (const client of live.clients) client({ op: 'closed', key, reason: 'closed' });
     await live.session.dispose().catch(() => {});
+    await this.#disposeImages(live);
   }
 
   async dispose() {
     this.#disposed = true;
     clearInterval(this.#reaper);
     await Promise.all([...this.#live.keys()].map(key => this.close(key)));
+    await Promise.all([...this.#imageDisposals]);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
   }
@@ -258,6 +280,7 @@ export class AgentHub {
 
   #receive(live, batch) {
     live.lastActive = Date.now();
+    batch = live.images.events(batch);
     for (const event of batch) {
       if (event.type === 'assistant.attempt.end') {
         live.log = live.log.filter(e => !(e.type === 'assistant.delta' && e.attemptId === event.attemptId));
@@ -272,7 +295,18 @@ export class AgentHub {
       this.#live.delete(live.key);
       live.unsubscribe?.();
       for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
+      void this.#disposeImages(live);
     }
+  }
+
+  #disposeImages(live) {
+    const disposal = live.images.dispose();
+    this.#imageDisposals.add(disposal);
+    disposal.then(() => this.#imageDisposals.delete(disposal), error => {
+      this.#imageDisposals.delete(disposal);
+      this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? 'unknown'})`);
+    });
+    return disposal;
   }
 
   #require(key) {
