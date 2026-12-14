@@ -471,7 +471,12 @@ class _Rpc implements RemoteRpcClient {
         }
         result = {'accepted': true};
       case 'cancel':
-        result = <String, Object?>{};
+        result = {
+          'cancelId': 'cancel-1',
+          'target': request['target'],
+          'outcome': 'skipped',
+          'reason': 'target-no-longer-active',
+        };
       case 'close':
         host.closes++; result = <String, Object?>{};
         for (final entry in watches.entries.toList()) {
