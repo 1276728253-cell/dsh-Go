@@ -71,15 +71,14 @@ export function mountAgentHost(ctx, { hub: injected } = {}) {
     if (disposed) throw new AgentError('disposed', 'agent hub is closed');
     return hub ??= new AgentHub({
       dataRoot: join(process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), 'dsh-go', 'agents'), logger: ctx.logger,
-      mcpServers: async cwd => [await ask.server(cwd)],
+      mcpServers: async (cwd, context) => [await ask.server(cwd, context)],
     });
   };
   ctx.provide(SERVICE, createAgentRemote(ctx, { getHub }));
   ctx.inject(['typert'], registryCtx => { registryCtx.get('typert').register(AGENT_REMOTE_METADATA); });
-  ctx.effect(() => () => {
+  ctx.effect(() => async () => {
     disposed = true;
-    ask.close();
-    return hub?.dispose();
+    await Promise.all([ask.close(), hub?.dispose()]);
   }, 'dsh-go-bridge: agent sessions');
   return { getHub };
 }

@@ -127,6 +127,14 @@ agy 从 `https://antigravity.google/cli/install.sh` 下载到临时文件，下�
 
 安装成功不等于已登录、沙箱可用或模型请求成功。安装器不自动 open、login、submit，不改 backend/host，不修改用户模型或权限选择。PRoot/tawcroot 中原生二进制、Pi 后续工具下载和真实登录仍需单独验证。
 
+## 外部 Agent 主机登录
+
+`auth` 带 `backend` 时登录宿主上的 CLI，不需要会话；带 `key` 时仍是会话自己的登录。
+
+- Codex：`{op:'auth',backend:'codex',action:'status'}` 跑 `codex login status`，回 `auth:'ok'|'missing'|'unknown'`；环境里有 `OPENAI_API_KEY` / `CODEX_API_KEY` 算 `ok`。`action:'login'` 在未登录时启动一次 `codex login --device-auth`，立即回 `{loginId,state:'starting'}`；之后用 `status` + `loginId` 轮询，识别出官方提示后为 `state:'waiting'`，带 `url`（只会是 `https://auth.openai.com/codex/device`）和 `code`。结束时 `state` 为 `completed`、`failed`、`cancelled` 或 `timed-out`（15 分钟），完成后清掉 Codex 的检测缓存。已登录时 `login` 报 `auth-already-signed-in`（设备登录会先清掉现有登录）；同时只有一个登录，第二个报 `auth-busy`。`cancel` + `loginId` 结束这次登录。
+- agy：只能在终端里交互登录。`status` 回 `{method:'paste-code',command:'agy acp --login',requiresTerminal:true,auth:'unknown'}`，`login` 报 `auth-interactive-required`。
+- 链接和验证码只在内存里，不进会话日志、事件或安装进度。
+
 ## 外部 Agent 会话费用
 
 `GET /dsh-go/v1/agent-backends` 的 `live` 列表、channel 的 `list.live`、`open` / `attach` 快照和 `events` 信封都携带 `cost`：没有收到费用报告时为 `null`，否则为公开 `CostReport` 的完整 `{amount,currency,source}`。`amount` 保留原值（含 0 和有限负值），`currency` 保留后端单位，不默认 USD；`source` 为 `backend` 或 `estimate`。客户端应整份替换报告，不把累计金额再次相加；旧主机省略该字段也表示未知。
