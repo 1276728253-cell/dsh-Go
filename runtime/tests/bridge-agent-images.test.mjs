@@ -146,19 +146,21 @@ test('refused input is cleaned immediately, but unknown delivery keeps its files
   await gone(ref);
 });
 
-test('an echo of the input without images still describes the staged ones', async t => {
-  const { hub, key, session } = await setup(t, { submit(input, session) {
-    session.emit([{ type: 'user.message', id: input.clientMessageId, anchor: 'u', seq: 1, time: 1, source: 'user', text: input.text,
-      blocks: [{ type: 'text', text: input.text }] }]);
-    return { accepted: true };
-  } });
-  await hub.submit(key, { text: '', clientMessageId: 'confirmed', images: [wireImage()] });
-  const event = hub.attach(key, () => {}).events.find(e => e.type === 'user.message');
-  assert.equal(event.id, 'confirmed');
-  assert.deepEqual(Object.keys(event.images[0]).sort(), ['height', 'id', 'mediaType', 'name', 'width']);
-  assert.deepEqual(Buffer.from(await hub.image(key, event.images[0].id).read()), pngBytes);
-  assert.equal(session.submitted.length, 1);
-});
+for (const echoed of [undefined, []]) {
+  test(`an echo of the input with ${echoed ? 'an empty images list' : 'no images'} still describes the staged ones`, async t => {
+    const { hub, key, session } = await setup(t, { submit(input, session) {
+      session.emit([{ type: 'user.message', id: input.clientMessageId, anchor: 'u', seq: 1, time: 1, source: 'user', text: input.text,
+        ...(echoed ? { images: echoed } : {}), blocks: [{ type: 'text', text: input.text }] }]);
+      return { accepted: true };
+    } });
+    await hub.submit(key, { text: '', clientMessageId: 'confirmed', images: [wireImage()] });
+    const event = hub.attach(key, () => {}).events.find(e => e.type === 'user.message');
+    assert.equal(event.id, 'confirmed');
+    assert.deepEqual(Object.keys(event.images[0]).sort(), ['height', 'id', 'mediaType', 'name', 'width']);
+    assert.deepEqual(Buffer.from(await hub.image(key, event.images[0].id).read()), pngBytes);
+    assert.equal(session.submitted.length, 1);
+  });
+}
 
 test('backend disposal releases staging files even without a client close request', async t => {
   const { hub, key, session } = await setup(t);

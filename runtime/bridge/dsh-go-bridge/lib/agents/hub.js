@@ -25,6 +25,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
@@ -104,9 +105,9 @@ export class AgentHub {
       dataDir: join(this.#dataRoot, 'backends', backendId.replace(/[^A-Za-z0-9._-]/g, '-')),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
-      debug: message => logger?.debug?.(`agents: ${message}`),
-      warn: message => logger?.warn?.(`agents: ${message}`),
-      stderr: line => logger?.debug?.(`agents[${backendId}]: ${line}`),
+      debug: message => logger?.debug?.(`agents: ${cleanAgentDiagnostic(message)}`),
+      warn: message => logger?.warn?.(`agents: ${cleanAgentDiagnostic(message)}`),
+      stderr: line => logger?.debug?.(`agents[${backendId}]: ${cleanAgentDiagnostic(line)}`),
     };
   }
 
@@ -114,15 +115,17 @@ export class AgentHub {
   async list({ locale, refresh = false, cwd = process.cwd() } = {}) {
     const { module, backends } = await this.#backends();
     const rows = await Promise.all([...backends.values()].map(async backend => {
+      const host = this.#host(backend.id, cwd, locale);
       const cached = this.#detected.get(backend.id);
-      let detection = !refresh && cached && Date.now() - cached.at < DETECT_TTL_MS ? cached.detection : undefined;
+      let detection = !refresh && cached?.cwd === cwd && cached.locale === host.locale()
+        && Date.now() - cached.at < DETECT_TTL_MS ? cached.detection : undefined;
       if (detection === undefined) {
         detection = await withTimeout(
-          backend.detect(this.#host(backend.id, cwd, locale)).catch(() => ({ installed: false })),
+          backend.detect(host).catch(() => ({ installed: false })),
           DETECT_TIMEOUT_MS,
           { installed: false, hint: 'detection timed out' },
         );
-        this.#detected.set(backend.id, { at: Date.now(), detection });
+        this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
       }
       return {
         id: backend.id,
@@ -218,24 +221,34 @@ export class AgentHub {
       await session.dispose().catch(() => {});
       return key;
     }
-    let history;
-    try {
-      history = await session.history();
-      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    } catch (error) {
-      await session.dispose().catch(() => {});
-      throw error;
-    }
-    // Publish only a complete session; map the history and subscribe in one tick.
     const live = {
       key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
       staged: new StagedImages(), inputImages: new Map(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
     };
-    this.#live.set(key, live);
+    // Events that arrive while the history loads wait for it; their seq
+    // orders and deduplicates them against the seed.
+    let buffered = [];
+    let history;
+    try {
+      live.unsubscribe = session.subscribe(batch => (buffered ? buffered.push(batch) : this.#receive(live, batch)));
+      history = await session.history();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    } catch (error) {
+      live.unsubscribe?.();
+      await session.dispose().catch(() => {});
+      throw error;
+    }
+    // Publish only a complete seed, then the buffered events past it.
+    const watermark = history.reduce((max, event) => (event.seq === undefined ? max : Math.max(max, event.seq)), -Infinity);
     this.#updateTurns(live, history);
     live.log = history.map(event => this.#relay(live, event));
-    live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
+    this.#live.set(key, live);
+    for (const batch of buffered) {
+      const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
+      if (fresh.length) this.#receive(live, fresh);
+    }
+    buffered = null;
     return key;
   }
 
@@ -484,7 +497,7 @@ export class AgentHub {
     if (this.#live.get(live.key) !== live) return;
     this.#updateTurns(live, batch);
     this.#publish(live, batch);
-    if (live.session.status === 'disposed') {
+    if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
       this.#live.delete(live.key);
       void this.#retire(live, false);
       live.unsubscribe?.();
@@ -511,13 +524,16 @@ export class AgentHub {
       if (event.type === 'assistant.attempt.end') {
         live.log = live.log.filter(e => !(e.type === 'assistant.delta' && e.attemptId === event.attemptId));
       } else if (event.type === 'tool.result') {
-        live.log = live.log.filter(e => !(e.type === 'tool.output' && e.callId === event.callId));
+        live.log = live.log.filter(e => !(e.type === 'tool.output' && e.callId === event.callId && e.parentCallId === event.parentCallId));
       }
       live.log.push(event);
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
     const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, events };
-    for (const client of live.clients) client(message);
+    for (const client of live.clients) {
+      if (this.#live.get(live.key) !== live) break;
+      client(message);
+    }
   }
 
   #updateTurns(live, batch) {
@@ -560,7 +576,7 @@ export class AgentHub {
     let images = event.images;
     if (event.type === 'user.message' && live.inputImages.has(event.id)) {
       // An echo without images (ACP) still shows the ones its input carried.
-      images ??= live.inputImages.get(event.id);
+      if (!images?.length) images = live.inputImages.get(event.id);
       live.inputImages.delete(event.id);
     }
     if (!IMAGE_EVENTS.has(event.type) || !images?.length) return event;
