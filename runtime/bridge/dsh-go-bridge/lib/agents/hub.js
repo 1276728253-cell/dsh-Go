@@ -257,6 +257,7 @@ export class AgentHub {
   }
 
   #receive(live, batch) {
+    if (this.#live.get(live.key) !== live) return;
     live.lastActive = Date.now();
     for (const event of batch) {
       if (event.type === 'assistant.attempt.end') {
