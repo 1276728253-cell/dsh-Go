@@ -58,16 +58,17 @@ async function executeRgBody(args, ctx) {
       else paths.push(arg);
     }
   } catch (error) { return unsupported(error.message); }
+  const stdin = !files && !json && paths.length === 1 && paths[0] === '-';
   if (sort && !files) return unsupported('在 --files 以外排序');
   if (nullPaths && !files) return unsupported('在 --files 以外输出 NUL 路径分隔符');
   if (!files && !json && globs.some(value => !value.startsWith('!'))) return unsupported('非 JSON 输出的正向 include glob');
   normalized.push(...globs.map(value => `--glob=${value}`));
   for (const path of paths) {
     if (!files && !json && path.includes('\n')) return unsupported('含换行符的搜索路径');
-    // just-bash 3.6.0 不接受 --；绝对化以短横开头的字面路径，防止再解析成选项。
-    normalized.push(path.startsWith('-') ? ctx.fs.resolvePath(ctx.cwd, path) : path);
+    // just-bash 3.6.0 不接受 --；除单个 stdin 标记外，绝对化短横开头的字面路径。
+    normalized.push(!stdin && path.startsWith('-') ? ctx.fs.resolvePath(ctx.cwd, path) : path);
   }
-  if (!files && !json && !options.includes('--text') && !options.includes('-a')) {
+  if (!files && !json && !stdin && !options.includes('--text') && !options.includes('-a')) {
     for (const path of paths) {
       const absolute = ctx.fs.resolvePath(ctx.cwd, path);
       if ((await ctx.fs.stat(absolute)).isFile && (await ctx.fs.readFileBuffer(absolute)).includes(0)) return unsupported('默认二进制文件搜索；可明确使用 --text');
