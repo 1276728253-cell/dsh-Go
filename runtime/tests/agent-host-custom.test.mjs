@@ -9,6 +9,8 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
 import { serve } from '../agent-host/lib/agents/routes.js';
+import { AgentHub as BridgeAgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { serve as serveBridge } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 
 class Socket extends EventEmitter {
   pending = new Map();
@@ -24,7 +26,7 @@ class Socket extends EventEmitter {
   }
 }
 
-function fixture(t) {
+function fixture(t, Hub = AgentHub) {
   const root = mkdtempSync(join(tmpdir(), 'custom-acp-'));
   const hubs = [], specs = [], opened = [], detected = [];
   const backend = (id, label = id) => ({
@@ -47,7 +49,7 @@ function fixture(t) {
     createAcpBackend(spec) { specs.push(spec); return backend(`acp:${spec.key}`, spec.label); },
   };
   const makeHub = (load = async () => module) => {
-    const hub = new AgentHub({ dataRoot: root, load });
+    const hub = new Hub({ dataRoot: root, load });
     hubs.push(hub);
     return hub;
   };
@@ -114,6 +116,42 @@ test('invalid persisted configuration is reported and never replaced with an emp
   await assert.rejects(hub.addCustomAgent(spec('A')), { code: 'custom-agents-invalid' });
   assert.equal(readFileSync(path, 'utf8'), '{broken');
 });
+
+for (const [name, Hub, serveChannel] of [['host', AgentHub, serve], ['bridge', BridgeAgentHub, serveBridge]]) {
+  test(`${name}: invalid persisted structures reject the whole file without replacing it`, async t => {
+    const stored = { key: 'custom-persisted', ...spec('Saved agent') };
+    const cases = [null, {}, [null], [spec('Missing key')], [{ ...stored, key: 'agy' }],
+      [{ ...stored, key: 'custom-' }], [{ ...stored, key: 'custom-bad\0key' }],
+      [{ ...stored, args: 'acp' }], [stored, { ...stored, label: 'Duplicate' }],
+      [stored, { ...stored, key: 'custom-second', command: 'bad\0command' }]];
+    for (const raw of cases) {
+      const { hub, root, detected, opened } = fixture(t, Hub);
+      const path = join(root, 'custom-acp.json');
+      const original = `${JSON.stringify(raw)}\n`;
+      writeFileSync(path, original);
+      await assert.rejects(hub.customAgents(), { code: 'custom-agents-invalid' });
+      await assert.rejects(hub.addCustomAgent(spec('New agent')), { code: 'custom-agents-invalid' });
+      await assert.rejects(hub.removeCustomAgent('acp:custom-persisted'), { code: 'custom-agents-invalid' });
+      assert.equal(readFileSync(path, 'utf8'), original);
+      assert.deepEqual([detected, opened], [[], []]);
+      writeFileSync(path, `${JSON.stringify([stored])}\n`);
+      assert.deepEqual(await hub.customAgents(), [{ id: 'acp:custom-persisted', ...spec('Saved agent') }]);
+    }
+  });
+
+  test(`${name}: owner channel returns the persisted configuration error`, async t => {
+    const { hub, root } = fixture(t, Hub);
+    const path = join(root, 'custom-acp.json');
+    writeFileSync(path, '{}');
+    const socket = new Socket();
+    serveChannel(socket, hub);
+    t.after(() => socket.emit('close'));
+    const reply = await socket.request({ id: 1, op: 'custom-agents' });
+    assert.equal(reply.ok, false);
+    assert.equal(reply.error.code, 'custom-agents-invalid');
+    assert.equal(readFileSync(path, 'utf8'), '{}');
+  });
+}
 
 test('the owner channel exposes custom configuration through add, list and remove', async t => {
   const { hub } = fixture(t);
