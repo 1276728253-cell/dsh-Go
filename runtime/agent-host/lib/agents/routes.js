@@ -111,7 +111,7 @@ export function serve(connection, hub) {
       const deliver = message => {
         push(message);
         // A held terminal must follow its snapshot before releasing this attachment.
-        if (message.op === 'closed' && current()) {
+        if (message.op === 'closed') {
           attached.delete(key);
           attachment.detach();
         }
