@@ -73,6 +73,11 @@ test('真实tool-bash展示同源命令清单及现有sandbox审批参数', asyn
   assert.match(tool.description, /退出码 126/);
   assert.match(tool.description, /已经完成的写入不会回滚/);
   assert.ok(tool.parameters.properties.sandbox_permissions);
+  const linuxCommands = ctx.subprocess.capabilities.linuxCommands;
+  assert.ok(linuxCommands.length > 0);
+  assert.ok(tool.description.includes(`可选的 App 内 Linux 支持转交命令：${linuxCommands.join(', ')}。`));
+  assert.match(tool.description, /当前虚拟 shell 本身没有系统进程、PTY、Python 或 WASM/);
+  assert.match(tool.description, /请先在 App 中启用 Linux 并等待环境就绪；具体程序是否已安装以执行结果为准/);
 });
 
 test('默认read-only真实tool-bash读成功、写失败，输出原拒绝标记', async () => {
