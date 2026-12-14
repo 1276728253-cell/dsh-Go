@@ -631,6 +631,10 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
 
+    # Replacement items are literal arguments, not JavaScript dollar templates.
+    change('chunks/chunk-EQQGPAXI.js', 'return n.replaceAll(u,s)',
+           'return n.replaceAll(u,()=>s)')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
