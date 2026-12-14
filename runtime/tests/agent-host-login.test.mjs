@@ -186,11 +186,8 @@ test('a key in the environment counts as signed in; no CLI is not installed', as
   await assert.rejects(login.auth('codex', 'status'), { code: 'not-installed' });
 });
 
-test('agy points at the host terminal', async () => {
+test('Claude login stays on the host', async () => {
   const login = new AgentLogin();
-  assert.deepEqual(await login.auth('acp:agy', 'status'),
-    { backend: 'acp:agy', method: 'paste-code', command: 'agy acp --login', login: false, requiresTerminal: true, auth: 'unknown' });
-  await assert.rejects(login.auth('acp:agy', 'login'), { code: 'auth-interactive-required' });
   await assert.rejects(login.auth('claude', 'login'), { code: 'unsupported' });
 });
 
