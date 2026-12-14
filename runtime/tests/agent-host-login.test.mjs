@@ -335,7 +335,7 @@ test('failed login commands report a redacted bounded output tail and an error c
     assert.equal(failed.tail.length, 20);
     assert.equal(failed.tail[0], 'earlier line 10');
     assert.equal(failed.tail.at(-1), 'final failure detail');
-    assert.ok(failed.tail.every(line => line.length <= 4096));
+    assert.equal(failed.tail.at(-2), 'x'.repeat(5000));
     assert.doesNotMatch(failed.tail.join('\n'), /fixture-secret|fixture-bearer|fixture-query/);
     assert.ok(failed.tail.some(line => line.includes('[redacted]')));
   });

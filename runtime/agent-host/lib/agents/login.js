@@ -17,7 +17,7 @@ const MAX_OUTPUT = 64 * 1024;
 const CODEX = { backend: 'codex', method: 'device-code', command: 'codex login --device-auth', login: true };
 const CLAUDE = { backend: 'claude', method: 'host', command: 'claude login', login: false };
 const AGY = { backend: 'acp:agy', method: 'paste-code', command: 'agy acp --login', login: false, requiresTerminal: true };
-const outputTail = output => output.split(/\r?\n/).map(line => cleanAgentDiagnostic(line).slice(0, 4096))
+const outputTail = output => output.split(/\r?\n/).map(cleanAgentDiagnostic)
   .filter(line => line.trim()).slice(-20);
 
 /** Codex's executable; npm's Windows shim runs through its JS entry, never a shell. */
