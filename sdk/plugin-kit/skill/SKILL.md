@@ -51,7 +51,7 @@ whenToUse: The user wants to add something of their own to the dsh-go phone app 
    P="${DSH_HOME:-$HOME/.dsh}/dsh-go/plugins/local-quote"
    mkdir -p "$(dirname "$P")" && cp -r "${DSH_HOME:-$HOME/.dsh}/skills/dsh-go-plugin/template" "$P"
    ```
-2. **改名**：`package.json` 的 `name`、`cordis.patch.yml` 的 `name`、`lib/index.js` 的 `name` 三处一致，用 `local-` 开头，小写字母、数字和 `-`。
+2. **改名**：`package.json` 的 `name`、`cordis.patch.yml` 的 `id` 与 `name`、`lib/index.js` 的 `name` 四处一致，用 `local-` 开头，小写字母、数字和 `-`。patch 的 `id` 在同一主机配置中须唯一，避免多个本地插件占用同一配置项。
 3. **写清单**（`package.json` → `dshGo`，见下表），只声明用得到的；`wants` 只要真读的内容。
 4. **写处理**（`lib/index.js`）：一律写在 `ctx.inject(['dshGo'], (ctx) => { … })` 里。
 5. **自查**，改到没有「错误」为止：
