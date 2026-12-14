@@ -85,7 +85,7 @@ function lastMatch(rules, absolute, directory) {
 export function validateRgGlobs(globs) { for (const glob of globs) globRule(glob); }
 
 class SelectionLimitError extends Error {}
-const filesystemErrorCodes = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'ELOOP', 'EMFILE', 'ENFILE', 'EIO', 'ESTALE']);
+const filesystemErrorCodes = new Set(['EACCES', 'EPERM', 'ENOENT', 'ENOTDIR', 'EISDIR', 'ELOOP', 'EMFILE', 'ENFILE', 'EIO', 'ESTALE']);
 export function isRgFilesystemError(error) {
   const code = typeof error?.code === 'string' ? error.code : /^([A-Z]+):/.exec(error?.message ?? '')?.[1];
   return filesystemErrorCodes.has(code);
