@@ -83,3 +83,13 @@ test('explicit limits override the phone defaults', async t => {
   for (let i = 0; i < 3; i++) await hub.start(create);
   assert.equal(sessions.length, 3);
 });
+
+test('lent MCP servers learn the session key and end with the session', async t => {
+  const contexts = [];
+  const { hub } = fixture(t, { options: { mcpServers: async (_cwd, context) => { contexts.push(context); return []; } } });
+  const key = await hub.start(create);
+  assert.equal(contexts[0].key, key);
+  assert.equal(contexts[0].signal.aborted, false);
+  await hub.close(key);
+  assert.equal(contexts[0].signal.aborted, true);
+});
