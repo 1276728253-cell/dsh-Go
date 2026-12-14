@@ -44,11 +44,11 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
     if (snapshot case AsyncData(value: null)) return const SizedBox.shrink();
     final choice = ref.watch(agentBackendChoiceProvider);
     final backends = snapshot.value?.backends ?? const <AgentBackendInfo>[];
-    // Native adapters always show (they explain how to get them); ACP agents
-    // only once installed, the rest fold under 「更多」.
+    // Native adapters and agy always show (they explain how to get them);
+    // other ACP agents only once installed, the rest fold under 「更多」.
     final shown = [
       for (final b in backends)
-        if (!b.acp || b.installed || b.id == choice) b,
+        if (!b.acp || b.id == 'acp:agy' || b.installed || b.id == choice) b,
     ];
     final more = [
       for (final b in backends)
