@@ -495,6 +495,14 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change(wc, 'i===" "||i==="\t"||i==="\\r"?',
            'i===" "||i==="\t"||i==="\\r"||i==="\\v"||i==="\\f"?')
 
+    # EOF ends a cut record in each input file, including repeated operands.
+    # Keep the shared reader and the command-wide output/work budgets intact.
+    cut = 'chunks/chunk-DPZVOEUP.js'
+    change(cut, 'import{c as E}from"./chunk-CHHWTPDH.js";',
+           'import{b as E}from"./chunk-CHHWTPDH.js";')
+    change(cut, 'let t=await E(o,u,{cmdName:"cut"});if(!t.ok)return t.error;let m=(s?N(t.content):t.content).split(`\n`);m.length>0&&m[m.length-1]===""&&m.pop();',
+           'let t=await E(o,u,{cmdName:"cut",stopOnError:!0});if(t.exitCode!==0)return{stdout:"",stderr:t.stderr,exitCode:t.exitCode};let m=t.files.flatMap(n=>{let e=(s?N(n.content):n.content).split(`\n`);return e.length>0&&e[e.length-1]===""&&e.pop(),e});')
+
     # Refine every prefix in a tied, finite large Number group. Choosing exact
     # comparison for only some prefix spellings could make ordering cyclic.
     # In this group, the finite magnitude bounds the true exponent by the
