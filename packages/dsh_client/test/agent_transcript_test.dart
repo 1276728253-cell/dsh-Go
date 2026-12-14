@@ -298,6 +298,16 @@ void main() {
     expect(lane.transcript.items.whereType<ToolChatItem>().single.name, 'grep');
   });
 
+  test('a live session names its running turn for a cancel', () {
+    final running = AgentLiveSession.fromJson({
+      'key': 'codex/s1',
+      'instanceId': 'i1',
+      'activeTurn': {'turn': 3, 'turnToken': 7},
+    });
+    expect(running.turn, (instanceId: 'i1', turnToken: 7));
+    expect(AgentLiveSession.fromJson({'key': 'codex/s1', 'instanceId': 'i1', 'activeTurn': null}).turn, isNull);
+  });
+
   test('an input the backend claims without a user message is recorded', () {
     final transcript = AgentTranscript()
       ..reset([

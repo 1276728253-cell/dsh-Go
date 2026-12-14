@@ -90,6 +90,16 @@ class AgentBackendInfo {
 }
 
 /// A session running on the Host.
+/// The running turn a client saw, which a cancel names so it cannot stop a
+/// later one.
+typedef AgentTurnTarget = ({String instanceId, int turnToken});
+
+AgentTurnTarget? _turnOf(JsonMap map) {
+  final instanceId = asString(map['instanceId']);
+  final token = asInt(asMap(map['activeTurn'])?['turnToken']);
+  return instanceId == null || token == null ? null : (instanceId: instanceId, turnToken: token);
+}
+
 class AgentLiveSession {
   const AgentLiveSession({
     required this.key,
@@ -99,6 +109,7 @@ class AgentLiveSession {
     required this.status,
     this.model,
     this.title,
+    this.turn,
   });
 
   factory AgentLiveSession.fromJson(Object? json) {
@@ -111,8 +122,12 @@ class AgentLiveSession {
       status: asString(map['status']) ?? 'idle',
       model: asString(map['model']),
       title: asString(map['title']),
+      turn: _turnOf(map),
     );
   }
+
+  /// The turn running when this was read.
+  final AgentTurnTarget? turn;
 
   /// `<backendId>/<sessionId>`: the handle the channel addresses it by.
   final String key;
@@ -353,9 +368,12 @@ sealed class AgentChannelPush {
 
 /// New events of an attached session.
 final class AgentEventsPush extends AgentChannelPush {
-  const AgentEventsPush(this.key, this.events);
+  const AgentEventsPush(this.key, this.events, {this.turn});
   final String key;
   final List<JsonMap> events;
+
+  /// The turn running after these events (null: none).
+  final AgentTurnTarget? turn;
 }
 
 /// The session ended on the Host (`ended`) or was closed (`closed`).
@@ -427,7 +445,12 @@ class AgentChannel {
     }),
   );
 
-  Future<void> cancel(String key) => request('cancel', {'key': key});
+  /// Stops [turn] (the one this client saw running); a turn that has
+  /// already ended is left alone.
+  Future<void> cancel(String key, {AgentTurnTarget? turn}) => request('cancel', {
+    'key': key,
+    if (turn != null) 'target': {'instanceId': turn.instanceId, 'turnToken': turn.turnToken},
+  });
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
@@ -541,6 +564,7 @@ class AgentChannel {
           AgentEventsPush(
             asString(message['key']) ?? '',
             asListOrEmpty(message['events']).map(asMapOrEmpty).toList(growable: false),
+            turn: _turnOf(message),
           ),
         );
       case 'closed':

@@ -159,6 +159,9 @@ class AgentChatController extends Notifier<AgentChatView> {
   var _revision = 0;
   var _commandsRevision = 0;
   Completer<void>? _idle;
+
+  /// The running turn as last seen: what 停止 names.
+  AgentTurnTarget? _turn;
   late HostRef _host;
   late String _backend;
 
@@ -210,6 +213,7 @@ class AgentChatController extends Notifier<AgentChatView> {
   Future<void> _attach(String key) async => _adopt(await _channel!.attach(key));
 
   void _adopt(AgentAttachment attachment) {
+    _turn = attachment.session.turn;
     _transcript.reset(attachment.events);
     _commandsRevision = _transcript.commandsRevision;
     _settlePending();
@@ -244,7 +248,8 @@ class AgentChatController extends Notifier<AgentChatView> {
 
   void _onPush(AgentChannelPush push) {
     switch (push) {
-      case AgentEventsPush(:final key, :final events) when key == state.session?.key:
+      case AgentEventsPush(:final key, :final events, :final turn) when key == state.session?.key:
+        _turn = turn;
         _transcript.apply(events);
         _settlePending();
         for (final toast in _transcript.takeToasts()) {
@@ -357,7 +362,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     final key = state.session?.key;
     if (key == null) return;
     state = _view(stopping: true);
-    await _guard(() => _channel!.cancel(key));
+    await _guard(() => _channel!.cancel(key, turn: _turn));
   }
 
   /// Stops the running turn, then starts a new one with [text] once it has
