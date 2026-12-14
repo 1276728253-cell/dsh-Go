@@ -1193,10 +1193,15 @@ def write_archive(entries, out, args, *, layered=False):
                 ti.linkname = e.link
                 tar.addfile(ti)
             else:
-                data = e.read()
-                ti.size = len(data)
-                file_bytes += len(data)
-                tar.addfile(ti, io.BytesIO(data))
+                if e.data is not None:
+                    ti.size = len(e.data)
+                    tar.addfile(ti, io.BytesIO(e.data))
+                else:
+                    # Keep large npm payloads on disk while tarfile copies them.
+                    with open(e.path, "rb") as source:
+                        ti.size = os.fstat(source.fileno()).st_size
+                        tar.addfile(ti, source)
+                file_bytes += ti.size
     if comp is not None:
         comp.stdin.close()
         if comp.wait() != 0:
