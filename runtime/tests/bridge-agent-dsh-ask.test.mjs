@@ -2,9 +2,14 @@
 // A scripted session controller stands in for DSH.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/agents/dsh-ask.js';
+import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 
 const reply = text => ({ type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text }] } } } });
 const ended = (seq, kind = 'completed', message) => ({ type: 'turn/end', seq, data: { reason: { kind, ...(message ? { error: { message } } : {}) } } });
@@ -214,4 +219,80 @@ test('the lent MCP server answers ask_dsh through the loopback endpoint, which w
   await exited;
   for (let i = 0; i < 100 && dsh.calls.at(-1)[0] !== 'cancel'; i++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(dsh.calls.at(-1), ['cancel', 's1']);
+});
+
+test('an ACP agent waits twice through the real MCP and returns DSH output to the hub', { timeout: 10_000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ask-acp-chain-')), agent = join(dir, 'agent.cjs');
+  writeFileSync(agent, String.raw`
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const send = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+let child, closed, stopping, seq = 0, toolCalls = 0;
+const replies = new Map();
+const rpc = (method, params) => new Promise(resolve => {
+  if (method === 'tools/call') toolCalls++;
+  const id = ++seq; replies.set(id, resolve);
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+});
+const stop = () => stopping ??= (async () => {
+  if (!child) return;
+  const kill = setTimeout(() => child.kill('SIGKILL'), 1000);
+  child.stdin.end();
+  try { return await closed; } finally { clearTimeout(kill); }
+})();
+const input = createInterface({ input: process.stdin });
+input.once('close', () => void stop());
+process.once('SIGTERM', () => void stop().finally(() => process.exit()));
+process.once('exit', () => child?.kill());
+input.on('line', async line => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (m.method === 'session/new') {
+    const entry = m.params.mcpServers.find(server => server.name === 'dsh');
+    child = spawn(entry.command, entry.args, { env: { ...process.env, ...Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }, stdio: ['pipe', 'pipe', 'inherit'] });
+    closed = once(child, 'close');
+    createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); replies.get(m.id)?.(m.result); });
+    await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+    return send({ id: m.id, result: { sessionId: 'chain' } });
+  }
+  if (m.method === 'session/prompt') {
+    const first = await rpc('tools/call', { name: 'ask_dsh', arguments: { prompt: m.params.prompt[0].text } });
+    const session_id = first.content[0].text.match(/session_id (\S+)/)[1];
+    const second = await rpc('tools/call', { name: 'ask_dsh', arguments: { session_id, prompt: '' } });
+    const exit = await stop();
+    send({ method: 'session/update', params: { sessionId: 'chain', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify({ first, second, exit, toolCalls, pid: process.pid }) } } } });
+    send({ id: m.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`);
+  const real = await import('../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+  const dsh = longTask(t), state = dsh.state.bind(dsh);
+  let reads = 0;
+  // Finish at the second call's state boundary, independent of subprocess notification timing.
+  dsh.state = async () => { if (++reads === 2) dsh.finish(); return state(); };
+  const service = createDshAsk(() => dsh, { maxWaitMs: 25 });
+  const hub = new AgentHub({ dataRoot: dir, mcpServers: async (cwd, context) => [await service.server(cwd, context)],
+    load: async () => ({ ...real, ACP_PRESETS: [{ key: 'chain', label: 'Chain', command: process.execPath, args: [agent] }] }) });
+  try {
+    const key = await hub.start({ backendId: 'acp:chain', target: { kind: 'create', cwd: dir } });
+    const events = [], bus = new EventEmitter(), finished = once(bus, 'end', { signal: t.signal });
+    hub.attach(key, frame => { for (const event of frame.events ?? []) { events.push(event); if (event.type === 'turn.end') bus.emit('end', event); } });
+    assert.deepEqual(await hub.submit(key, { text: 'long job', clientMessageId: 'ask-chain-once' }), { accepted: true });
+    assert.deepEqual((await finished)[0].reason, { kind: 'completed' });
+    const result = JSON.parse(events.find(event => event.type === 'assistant.message').blocks[0].text);
+    assert.notEqual(result.first.isError, true); assert.match(result.first.content[0].text, /still working/);
+    assert.notEqual(result.second.isError, true); assert.match(result.second.content[0].text, /finished during the gap/);
+    assert.deepEqual(result.exit, [0, null]);
+    assert.equal(result.toolCalls, 2);
+    assert.equal(dsh.calls.filter(call => call[0] === 'create').length, 1);
+    assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+    assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait'), [['wait', 4], ['wait', 4]]);
+    assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+    assert.equal(events.filter(event => event.type === 'user.message').length, 1);
+    await hub.close(key);
+    assert.throws(() => process.kill(result.pid, 0), { code: 'ESRCH' });
+  } finally {
+    await hub.dispose(); service.close(); rmSync(dir, { recursive: true, force: true });
+  }
 });
