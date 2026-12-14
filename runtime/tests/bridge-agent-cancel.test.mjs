@@ -233,6 +233,46 @@ test('an overlapping reused adapter number cannot release the cancellation fence
   } finally { await f.cleanup(); }
 });
 
+test('cancellation inherits ambiguity created before its target was reserved', async () => {
+  const f = await fixture();
+  try {
+    f.begin(1);
+    const target = f.begin(1), reply = f.hold();
+    const cancelled = f.hub.cancel(f.key, 'user', target);
+    await tick();
+    f.end(1); // This may be the first start's end, not the cancelled target's.
+    reply.resolve({ outcome: 'confirmed', stillQueued: [] });
+    assert.deepEqual((await cancelled).target, target);
+    assert.equal((await f.submit()).dropped, true);
+    assert.equal(f.session.submitted.length, 0);
+    assert.equal(f.snapshot().activeTurn.turnToken, target.turnToken);
+    f.end(1); // Counting indistinguishable ends is not a target identity proof.
+    assert.equal((await f.submit()).dropped, true);
+    assert.equal(f.snapshot().events.filter(event => event.type === 'turn.end').length, 2);
+  } finally { await f.cleanup(); }
+});
+
+test('overlapping-number ambiguity survives moving the active pointer to a different number', async () => {
+  const f = await fixture();
+  try {
+    const target = f.begin(1), reply = f.hold();
+    const cancelled = f.hub.cancel(f.key, 'user', target);
+    await tick();
+    f.begin(1);
+    const current = f.begin(2);
+    f.end(1); // Could belong to either of the two starts numbered 1.
+    reply.resolve({ outcome: 'confirmed', stillQueued: [] });
+    assert.deepEqual((await cancelled).target, target);
+    assert.equal((await f.submit()).dropped, true);
+    assert.equal(f.session.submitted.length, 0);
+    assert.equal(f.snapshot().activeTurn.turnToken, current.turnToken);
+    f.end(2);
+    assert.equal(f.snapshot().activeTurn, null);
+    assert.equal((await f.submit()).dropped, true);
+    assert.equal(f.snapshot().events.filter(event => event.type === 'turn.end').length, 2);
+  } finally { await f.cleanup(); }
+});
+
 test('an already-ended target does not hide the end of a later reused adapter number', async () => {
   const f = await fixture();
   try {
