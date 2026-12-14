@@ -3,7 +3,8 @@
   "want": [
     "tzdata",
     "ca-certificates",
-    "git"
+    "git",
+    "curl"
   ],
   "packages": [
     {
@@ -14,6 +15,17 @@
       "sha256": "8a0a754aaafed72cc8efb8c1731808133284a84fbfc76a4fcc73fce9e01b4187",
       "size": 138884,
       "installedSize": 330,
+      "upgradesBase": null,
+      "neededBy": "requested"
+    },
+    {
+      "package": "curl",
+      "version": "8.5.0-2ubuntu10.16",
+      "architecture": "arm64",
+      "filename": "pool/main/c/curl/curl_8.5.0-2ubuntu10.16_arm64.deb",
+      "sha256": "b3f66040e895d5a2bb9eb3fca5d98766997348080e445c209a29b1819a9a7d60",
+      "size": 221812,
+      "installedSize": 556,
       "upgradesBase": null,
       "neededBy": "requested"
     },
@@ -60,6 +72,17 @@
       "installedSize": 877,
       "upgradesBase": null,
       "neededBy": "git"
+    },
+    {
+      "package": "libcurl4t64",
+      "version": "8.5.0-2ubuntu10.16",
+      "architecture": "arm64",
+      "filename": "pool/main/c/curl/libcurl4t64_8.5.0-2ubuntu10.16_arm64.deb",
+      "sha256": "41fa5964da7f422e0729d2355317254e3ee1a28eda9eba70423ed43f77cc7477",
+      "size": 337276,
+      "installedSize": 940,
+      "upgradesBase": null,
+      "neededBy": "curl"
     },
     {
       "package": "liberror-perl",

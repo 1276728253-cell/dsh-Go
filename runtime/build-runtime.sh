@@ -52,7 +52,7 @@ UBUNTU_VERSION="${UBUNTU_VERSION:-24.04.5}"
 PROOT_VERSION="5.1.107.105"
 TALLOC_VERSION="2.5.0"
 SHMEM_VERSION="0.7"
-UBUNTU_EXTRA="${UBUNTU_EXTRA:-tzdata ca-certificates git}"   # extra noble debs (+ dependency closure)
+UBUNTU_EXTRA="${UBUNTU_EXTRA:-tzdata ca-certificates git curl}"   # extra noble debs (+ dependency closure)
 PYTHON_VERSION="${PYTHON_VERSION:-3.12.15}"
 PBS_RELEASE="${PBS_RELEASE:-20261021}"    # astral-sh/python-build-standalone release tag
 COMPRESS="${COMPRESS:-xz}"          # xz | gz
@@ -193,7 +193,7 @@ termux_deb() {  # $1 = package, $2 = version, $3 = termux arch; echoes path
   printf '%s' "$dest"
 }
 
-# Extra Ubuntu noble packages (tzdata, ca-certificates, git and their dependency closure).
+# Extra Ubuntu noble packages (tzdata, ca-certificates, git, curl and their dependency closure).
 # Chain of trust: InRelease of noble / noble-updates / noble-security verified with gpgv against
 # ubuntu-archive-keyring.gpg from the checksum-verified Ubuntu Base tarball -> Packages.xz hash
 # -> each .deb hash. The resolved set is pinned in runtime/locks/ubuntu-noble-<arch>.json
