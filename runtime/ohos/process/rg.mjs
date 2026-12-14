@@ -32,7 +32,11 @@ async function executeRgBody(args, ctx) {
   try {
     for (let index = 0; index < args.length; index++) {
       const arg = args[index];
-      if (literal) { paths.push(arg); continue; }
+      if (literal) {
+        if (!files && !patternSeen) { normalized.push(`--regexp=${pattern(arg)}`); patternSeen = true; }
+        else paths.push(arg);
+        continue;
+      }
       if (arg === '--') { literal = true; continue; }
       if (arg === '--no-config') continue;
       if (arg === '--sort=modified' || arg === '--sort=path') { sort = arg.slice(7); continue; }
