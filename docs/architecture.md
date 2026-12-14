@@ -281,6 +281,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 ### 5.3 设计与协议规范登记表（`docs/design/` 全量登记）
 - **桥接与原生插件**：
   - [`docs/design/bridge-contract.md`](design/bridge-contract.md) — Bridge `/dsh-go/v1/*` HTTP/WS 协议契约
+  - [`docs/design/multi-backend-agents.md`](design/multi-backend-agents.md) — 外部 Agent 的主机所有权、事件顺序、输入与取消、ask_dsh
   - [`docs/design/native-plugins-protocol.md`](design/native-plugins-protocol.md) — 原生插件协议 v1（清单/调用/流/媒体/文件）
   - [`docs/design/native-plugins-views.md`](design/native-plugins-views.md) — 声明式插件视图 DSL、组件与预算规格
   - [`docs/design/dsh-ui-live-cards.md`](design/dsh-ui-live-cards.md) — 模型交互卡（dsh-ui v2）：本地重算、公式、函数图、题目、表单、计时器与清单
