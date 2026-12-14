@@ -41,6 +41,8 @@ export class AgentHub {
   #module;
   #detected = new Map();
   #live = new Map();
+  #opening = Promise.resolve();
+  #closing = new Set();
   #installing;
   #reaper;
   #load;
@@ -138,26 +140,43 @@ export class AgentHub {
   }
 
   /** Open a session (or find the live one) and return its key; attach to receive its events. */
-  async start({ backendId, target, locale }) {
+  async start(options) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    // Serialize process transitions; already running sessions stay independent.
+    const opening = this.#opening.then(() => this.#start(options));
+    this.#opening = opening.catch(() => {});
+    return opening;
+  }
+
+  async #start({ backendId, target, locale }) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
-    this.#makeRoom();
+    await this.#makeRoom();
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const session = await backend.open(target, this.#host(backendId, cwd, locale));
     const key = `${backendId}/${session.ref.sessionId}`;
-    if (this.#live.has(key)) {
-      // Two clients resumed the same session at once: keep the first.
-      await session.dispose().catch(() => {});
+    let live;
+    try {
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      if (this.#live.has(key)) {
+        await session.dispose().catch(() => {});
+        return key;
+      }
+      const history = await session.history();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+      live = { key, backendId, session, log: [...history], clients: new Set(), lastActive: Date.now() };
+      this.#live.set(key, live);
+      live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
       return key;
+    } catch (error) {
+      if (live && this.#live.get(key) === live) this.#live.delete(key);
+      live?.unsubscribe?.();
+      await session.dispose().catch(() => {});
+      throw error;
     }
-    const live = { key, backendId, session, log: [], clients: new Set(), lastActive: Date.now() };
-    this.#live.set(key, live);
-    // Read history and subscribe in one tick: nothing falls between them.
-    live.log.push(...await session.history());
-    live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
-    return key;
   }
 
   /** Attach to a live session: its log so far, then every later batch. */
@@ -231,13 +250,17 @@ export class AgentHub {
     this.#live.delete(key);
     live.unsubscribe?.();
     for (const client of live.clients) client({ op: 'closed', key, reason: 'closed' });
-    await live.session.dispose().catch(() => {});
+    const closing = live.session.dispose().catch(() => {});
+    this.#closing.add(closing);
+    try { await closing; }
+    finally { this.#closing.delete(closing); }
   }
 
   async dispose() {
     this.#disposed = true;
     clearInterval(this.#reaper);
-    await Promise.all([...this.#live.keys()].map(key => this.close(key)));
+    await Promise.all([this.#opening, ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
   }
@@ -286,11 +309,12 @@ export class AgentHub {
   }
 
   /** Make room for one more process: close the longest-idle unattached session. */
-  #makeRoom() {
+  async #makeRoom() {
+    await Promise.all(this.#closing);
     if (this.#live.size < this.#maxLive) return;
     const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
     if (victim === undefined) throw new AgentError('too-many-sessions', `at most ${this.#maxLive} agent sessions can run on this host at once`);
-    void this.close(victim.key);
+    await this.close(victim.key);
   }
 
   #reap() {
