@@ -1,15 +1,18 @@
 // Publish only complete sessions; in-flight opens and closes retain ownership.
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { AgentHub as BridgeAgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const create = { backendId: 'codex', target: { kind: 'create', cwd: '/w' } };
 
-function fixture(t, hooks = {}) {
+function fixture(t, hooks = {}, Hub = AgentHub) {
   const root = mkdtempSync(join(tmpdir(), 'agent-start-'));
   const sessions = [];
   const backend = { id: 'codex', async open(target) {
@@ -24,7 +27,7 @@ function fixture(t, hooks = {}) {
     await hooks.open?.(session);
     return session;
   } };
-  const hub = new AgentHub({ dataRoot: root, maxLive: 1, load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }) });
+  const hub = new Hub({ dataRoot: root, maxLive: 1, load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [], closeAllCodexHubs: hooks.unload }) });
   t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
   return { hub, sessions };
 }
@@ -127,3 +130,39 @@ test('an explicit close interleaved with opening retains its process slot until 
   }
   assert.ok(observations.every(row => row.processesBeforeDisposal === 1), JSON.stringify(observations));
 });
+
+// Session release leaves the vendor's shared process for async module unload.
+for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeAgentHub]]) {
+  test(`${name}: dispose waits for the vendor child to close`, async t => {
+    const child = spawn(process.execPath, ['-e', `
+      process.on('message', message => {
+        if (message === 'close') process.send('closing');
+        if (message === 'release') process.disconnect();
+      });
+      process.send('ready');
+    `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    const order = [];
+    const exited = once(child, 'close').then(() => { order.push('child-close'); });
+    const { hub, sessions } = fixture(t, { unload: () => {
+      if (child.connected) child.send('close');
+      return exited;
+    } }, Hub);
+    let stopped;
+    try {
+      assert.equal((await once(child, 'message'))[0], 'ready');
+      await hub.start(create);
+      const closing = once(child, 'message');
+      stopped = hub.dispose().then(() => { order.push('disposed'); });
+      assert.equal((await closing)[0], 'closing');
+      assert.equal(sessions[0].status, 'disposed');
+      assert.deepEqual([...order], [], 'module unload is still waiting for the child');
+      child.send('release');
+      await stopped;
+      assert.deepEqual(order, ['child-close', 'disposed']);
+    } finally {
+      if (child.connected) child.send('release');
+      await exited;
+      await stopped;
+    }
+  });
+}
