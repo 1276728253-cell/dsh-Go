@@ -22,7 +22,7 @@ if (args[0] === 'config') {
   return;
 }
 if (args[0] === 'root') { console.log(path.join(root, 'global', 'node_modules')); return; }
-const packages = args.filter(arg => /^(@openai\/codex|@earendil-works\/pi-coding-agent|pi-acp)@/.test(arg));
+const packages = args.filter(arg => ['@openai/codex@', '@earendil-works/pi-coding-agent@', 'pi-acp@'].some(prefix => arg.startsWith(prefix)));
 const id = packages.some(p => p.startsWith('@openai/')) ? 'codex' : 'pi';
 if (process.env.STUBBORN) {
   process.on('SIGTERM', () => {});
@@ -128,7 +128,7 @@ test('per-backend installs coalesce requests and isolate progress while refreshi
     ]);
     console.log(JSON.stringify({before,results,a,b,p,after:await hub.list()}));
   `);
-  assert.ok(result.results.every(value => value.ok));
+  assert.ok(result.results.every(value => value.ok), JSON.stringify(result.results));
   const installs = result.calls.filter(call => call.args[0] === 'install');
   assert.equal(installs.length, 2);
   assert.ok(installs.every(call => call.args.includes('--global')));
@@ -146,12 +146,14 @@ test('per-backend installs coalesce requests and isolate progress while refreshi
 
 test('npm success cannot hide a missing Pi package or an invisible command', async () => {
   for (const options of [{ skipPackage: 'pi-acp' }, { skipCommand: 'pi' }, { skipCommand: 'pi-acp' }]) {
-    const { result, progress } = await fixture(`
+    const { result, progress, calls } = await fixture(`
       const progress=[];
       const result=await hub.install('acp:pi',e=>progress.push(e));
       console.log(JSON.stringify({result,progress}));
     `, options);
     assert.equal(result.ok, false);
+    assert.equal(calls.filter(call => call.args[0] === 'install').length, 1);
+    assert.doesNotMatch(result.tail.join('\n'), /SyntaxError/);
     assert.equal(progress.at(-1).stage, 'failed');
   }
 });
