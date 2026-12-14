@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../l10n/l10n.dart';
+import 'agent_settings_state.dart';
 import 'chat_state.dart' show PendingPrompt, SendMode;
 import 'connection_state.dart';
 import 'hosts_state.dart';
@@ -218,6 +219,25 @@ class AgentChatController extends Notifier<AgentChatView> {
     _commandsRevision = _transcript.commandsRevision;
     _settlePending();
     state = _view(session: attachment.session, capabilities: attachment.capabilities, connected: true);
+    // The agent's settings page offers what its sessions offer.
+    unawaited(ref.read(agentChatDefaultsProvider(_backend).notifier).learn(attachment.capabilities));
+  }
+
+  /// Opens a new session, set up as the agent's settings choose for new chats.
+  Future<void> _create(AgentChannel channel) async {
+    final attachment = await channel.create(_backend, cwd: _cwd(), lang: _lang);
+    _adopt(attachment);
+    await _remember(attachment.session.key);
+    final defaults = await readAgentChatDefaults(_host, _backend);
+    bool differs(List<AgentOption> options, String? current, String? pick) =>
+        pick != null && pick != current && options.any((option) => option.id == pick);
+    var caps = state.capabilities;
+    if (differs(caps.models, caps.model, defaults.model)) await setModel(defaults.model!);
+    caps = state.capabilities;
+    if (differs(caps.modes, caps.mode, defaults.mode)) await setMode(defaults.mode!);
+    // After the model: its thinking levels are the ones that count.
+    caps = state.capabilities;
+    if (differs(caps.efforts, caps.effort, defaults.effort)) await setEffort(defaults.effort);
   }
 
   void _retry(Duration delay) {
@@ -333,11 +353,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     );
     state = _view(opening: state.session == null);
     try {
-      if (state.session == null) {
-        final attachment = await channel.create(_backend, cwd: _cwd(), lang: _lang);
-        _adopt(attachment);
-        await _remember(attachment.session.key);
-      }
+      if (state.session == null) await _create(channel);
       final receipt = await channel.submit(
         state.session!.key,
         trimmed,
@@ -366,9 +382,7 @@ class AgentChatController extends Notifier<AgentChatView> {
       if (state.session == null) {
         if (!await _reattach()) return false;
         state = _view(opening: true);
-        final attachment = await channel.create(_backend, cwd: _cwd(), lang: _lang);
-        _adopt(attachment);
-        await _remember(attachment.session.key);
+        await _create(channel);
       }
       if (!state.capabilities.login) return false;
       unawaited(

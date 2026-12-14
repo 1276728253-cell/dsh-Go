@@ -17,6 +17,7 @@ import '../../common/segmented_pill.dart';
 import '../../common/sheet_title_bar.dart';
 import '../../common/smooth_size.dart';
 import '../../features/feature_format.dart' show formatWhen;
+import '../../remote/agent_settings_page.dart';
 import '../../settings/settings_widgets.dart' show InfoRow, SettingsTile;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
@@ -50,7 +51,7 @@ _ModeTone _toneOf(String mode) => switch (mode) {
 
 /// What a mode does, for Claude Code's and Codex's own modes when the backend
 /// sent no description.
-String? _modeHint(L10n l10n, String backend, String mode) => switch ((backend, mode)) {
+String? agentModeHint(L10n l10n, String backend, String mode) => switch ((backend, mode)) {
   ('claude', 'default') => l10n.agentControlModeDefault,
   ('claude', 'acceptEdits') => l10n.agentControlModeAcceptEdits,
   ('claude', 'plan') => l10n.agentControlModePlan,
@@ -411,7 +412,7 @@ class _SessionSheetState extends ConsumerState<_SessionSheet> {
             for (final option in caps.modes)
               _OptionTile(
                 option: option,
-                hint: _modeHint(l10n, view.backendId, option.id),
+                hint: agentModeHint(l10n, view.backendId, option.id),
                 selected: option.id == view.mode,
                 onPick: () => unawaited(_controller.setMode(option.id)),
               ),
@@ -454,32 +455,42 @@ class _SessionSheetState extends ConsumerState<_SessionSheet> {
           children: [InfoRow(label: l10n.agentControlCost, value: agentMoney(cost))],
         ),
       if (_account case final account?) _section(l10n.agentControlAccount, children: [_AccountRows(future: account)]),
-      if (caps.init || view.session != null)
-        _section(
-          l10n.commonMore,
-          children: [
-            if (view.session != null)
-              SettingsTile(
-                icon: AppIcons.swap,
-                tinted: false,
-                title: l10n.agentHandoffTitle,
-                subtitle: l10n.agentHandoffHint,
-                onTap: () {
-                  Feel.tick();
-                  Navigator.of(context).pop(true);
-                },
-              ),
-            if (caps.init)
-              SettingsTile(
-                icon: AppIcons.instructions,
-                tinted: false,
-                title: l10n.agentControlInit(view.backendId == 'claude' ? 'CLAUDE.md' : 'AGENTS.md'),
-                subtitle: l10n.agentControlInitHint,
-                chevron: false,
-                onTap: view.running ? null : _init,
-              ),
-          ],
-        ),
+      _section(
+        l10n.commonMore,
+        children: [
+          if (view.session != null)
+            SettingsTile(
+              icon: AppIcons.swap,
+              tinted: false,
+              title: l10n.agentHandoffTitle,
+              subtitle: l10n.agentHandoffHint,
+              onTap: () {
+                Feel.tick();
+                Navigator.of(context).pop(true);
+              },
+            ),
+          if (caps.init)
+            SettingsTile(
+              icon: AppIcons.instructions,
+              tinted: false,
+              title: l10n.agentControlInit(view.backendId == 'claude' ? 'CLAUDE.md' : 'AGENTS.md'),
+              subtitle: l10n.agentControlInitHint,
+              chevron: false,
+              onTap: view.running ? null : _init,
+            ),
+          SettingsTile(
+            icon: AppIcons.settings,
+            tinted: false,
+            title: l10n.agentSettingsTitle,
+            subtitle: l10n.agentSettingsEntryHint,
+            onTap: () {
+              final navigator = Navigator.of(context);
+              navigator.pop();
+              unawaited(navigator.push(AgentSettingsPage.route(view.backendId)));
+            },
+          ),
+        ],
+      ),
     ];
 
     return SafeArea(

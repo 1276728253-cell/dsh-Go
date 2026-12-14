@@ -575,8 +575,9 @@ class AgentChannel {
   Future<AgentBackendAuthView> backendAuthStatus(String backend, {String? loginId}) async => AgentBackendAuthView.fromJson(
     await request('auth', {'backend': backend, 'action': 'status', 'loginId': ?loginId}));
 
-  Future<AgentBackendAuthView> loginBackend(String backend) async =>
-      AgentBackendAuthView.fromJson(await request('auth', {'backend': backend, 'action': 'login'}));
+  /// [force] signs the current account out first (switching accounts); without it a signed-in CLI refuses.
+  Future<AgentBackendAuthView> loginBackend(String backend, {bool force = false}) async => AgentBackendAuthView.fromJson(
+    await request('auth', {'backend': backend, 'action': 'login', if (force) 'force': true}));
 
   Future<AgentBackendAuthView> cancelBackendLogin(String backend, String loginId) async =>
       AgentBackendAuthView.fromJson(await request('auth', {'backend': backend, 'action': 'cancel', 'loginId': loginId}));

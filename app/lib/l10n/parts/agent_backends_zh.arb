@@ -101,29 +101,12 @@
       }
     }
   },
-  "agentLoginBrowserHint": "{name} 还没登录。用浏览器登录一次，主机就能用它了。",
-  "@agentLoginBrowserHint": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "agentLoginWithBrowser": "用浏览器登录",
   "agentLoginStarting": "正在获取登录码…",
   "agentLoginEnterCode": "在浏览器里登录，然后输入这串代码",
   "agentLoginTapToCopy": "点按复制",
   "agentLoginOpenPage": "打开登录页",
   "agentLoginOnHost": "{name} 要在主机上登录：在主机的终端里运行这条命令。",
   "@agentLoginOnHost": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "agentLoginUnknown": "看不出 {name} 有没有登录。需要的话，开始对话后它会提示你登录。",
-  "@agentLoginUnknown": {
     "placeholders": {
       "name": {
         "type": "String"
