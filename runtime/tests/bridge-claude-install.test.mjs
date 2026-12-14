@@ -37,7 +37,7 @@ console.log('downloading SDK');
 if (process.env.EXTRA_OUTPUT) console.log(process.env.EXTRA_OUTPUT);
 const failure = process.env.FAILURE;
 if (failure && !args.some(arg => arg.includes('registry.npmmirror.com'))) {
-  console.error(args[0] === 'add' ? 'ERR_PNPM_META_FETCH_FAIL' : 'npm error code ' + failure);
+  console.error(args[0] === 'add' ? 'ERR_PNPM_META_FETCH_FAIL request failed: ' + failure : 'npm error code ' + failure);
   if (process.env.LIFECYCLE) console.error('npm error command sh -c install.js');
   console.error('request to https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk failed');
   process.exit(1);
@@ -146,6 +146,7 @@ test('a public registry download failure gets one mirror attempt', async () => {
 test('auth errors, private registries and an existing mirror do not trigger fallback', async () => {
   for (const options of [
     { failure: 'E401', pnpm: true },
+    { failure: 'E401', npm: false, pnpm: true },
     { failure: 'ETIMEDOUT', lifecycle: true },
     { failure: 'ETIMEDOUT', registry: 'https://packages.example.test/' },
     { failure: 'ETIMEDOUT', scope: 'https://packages.example.test/' },

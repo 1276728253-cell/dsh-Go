@@ -10,7 +10,9 @@ import { pathToFileURL } from 'node:url';
 const PACKAGE = '@anthropic-ai/claude-agent-sdk';
 const NPMJS = 'https://registry.npmjs.org/';
 const MIRROR = 'https://registry.npmmirror.com/';
-const DOWNLOAD_ERRORS = new Set(['ETIMEDOUT', 'ESOCKETTIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'E502', 'E503', 'E504', 'ERR_PNPM_META_FETCH_FAIL', 'ERR_PNPM_FETCH_502', 'ERR_PNPM_FETCH_503', 'ERR_PNPM_FETCH_504']);
+const NETWORK_ERRORS = new Set(['ETIMEDOUT', 'ESOCKETTIMEDOUT', 'ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH']);
+const DOWNLOAD_ERRORS = new Set([...NETWORK_ERRORS, 'E502', 'E503', 'E504', 'ERR_PNPM_FETCH_502', 'ERR_PNPM_FETCH_503', 'ERR_PNPM_FETCH_504']);
+const STOP_GRACE_MS = 1000;
 
 export function claudeSdkDir(dataRoot) {
   return join(dataRoot, 'claude-sdk');
@@ -75,24 +77,45 @@ function cleanLine(line) {
 function runManager(manager, args, { cwd, signal, onLine } = {}) {
   return new Promise(resolve => {
     const tail = [];
-    let stdout = '', failureCode, lifecycle = false, child;
+    let stdout = '', failureCode, lifecycle = false, child, killTimer;
     const keep = raw => {
       const line = cleanLine(raw);
       if (!line.trim()) return;
       failureCode = /^npm (?:ERR!|error) code ([A-Z0-9_]+)/.exec(line)?.[1]
         ?? /\b(ERR_PNPM_[A-Z0-9_]+)\b/.exec(line)?.[1] ?? failureCode;
+      if (line.includes('ERR_PNPM_META_FETCH_FAIL')) {
+        // This wrapper also covers non-network failures; only an explicit
+        // network reason on the same error line permits a mirror attempt.
+        failureCode = line.match(/\bE[A-Z_]+\b/g)?.find(code => NETWORK_ERRORS.has(code)) ?? failureCode;
+      }
       lifecycle ||= /^npm (?:ERR!|error) command\b/.test(line) || /\b(?:ELIFECYCLE|ERR_PNPM_RECURSIVE_RUN_FIRST_FAIL)\b/.test(line);
       tail.push(line);
       if (tail.length > 20) tail.shift();
       onLine?.(line);
     };
+    if (signal?.aborted) { resolve({ code: null, tail }); return; }
+    const grouped = process.platform !== 'win32';
     try {
-      child = spawn(manager.file, [...manager.args, ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
+      child = spawn(manager.file, [...manager.args, ...args], { cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: grouped });
     } catch (error) {
       keep(error.message);
       resolve({ code: null, tail });
       return;
     }
+    const terminate = name => {
+      if (!child.pid) return;
+      try {
+        if (grouped) process.kill(-child.pid, name);
+        else child.kill(name);
+      } catch (error) { if (error.code !== 'ESRCH') keep(error.message); }
+    };
+    const abort = () => {
+      terminate('SIGTERM');
+      // Await close, even when the package manager ignores graceful shutdown.
+      killTimer = setTimeout(() => terminate('SIGKILL'), STOP_GRACE_MS);
+      killTimer.unref?.();
+    };
+    signal?.addEventListener('abort', abort, { once: true });
     for (const [name, stream] of [['stdout', child.stdout], ['stderr', child.stderr]]) {
       let pending = '';
       const flush = () => { if (name === 'stdout' && pending.trim()) stdout = pending.trim(); keep(pending); pending = ''; };
@@ -107,7 +130,11 @@ function runManager(manager, args, { cwd, signal, onLine } = {}) {
       stream.on('end', () => { if (pending) flush(); });
     }
     child.on('error', error => keep(error.message));
-    child.on('close', code => resolve({ code, tail, failureCode, lifecycle, stdout }));
+    child.on('close', code => {
+      clearTimeout(killTimer);
+      signal?.removeEventListener('abort', abort);
+      resolve({ code, tail, failureCode, lifecycle, stdout });
+    });
   });
 }
 
@@ -150,5 +177,5 @@ export async function installClaudeSdk(dataRoot, version, { signal, onProgress }
   if (signal?.aborted) result.tail.push('SDK installation was cancelled.');
   else if (result.code === 0 && !ok) result.tail.push(`Expected ${PACKAGE}@${version} was not installed.`);
   progress(ok ? 'complete' : 'failed');
-  return ok ? { ok: true } : { ok: false, tail: result.tail };
+  return ok ? { ok: true } : { ok: false, tail: result.tail.slice(-20) };
 }

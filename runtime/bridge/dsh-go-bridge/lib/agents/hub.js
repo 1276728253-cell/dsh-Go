@@ -281,7 +281,10 @@ export class AgentHub {
     this.#disposed = true;
     this.#installAbort?.abort();
     clearInterval(this.#reaper);
-    await Promise.all([...this.#live.keys()].map(key => this.close(key)));
+    await Promise.all([
+      ...[...this.#live.keys()].map(key => this.close(key)),
+      this.#installing?.catch(() => {}),
+    ]);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
   }
