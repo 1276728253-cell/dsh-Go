@@ -1043,10 +1043,22 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
           rolledBackLikes.remove(target);
         }
         final rolledBackOverrides = {...state.overrides};
-        if (prevOverride == null) {
+        final currentOverride = state.overrides[target]!;
+        final restoredOverride = identical(currentOverride, nextOverrides[target])
+            ? prevOverride
+            : ItemStatsOverride(
+                downloads: currentOverride.downloads,
+                likes: prevOverride?.likes,
+                reactions: currentOverride.reactions,
+                recordedAt: currentOverride.recordedAt,
+              );
+        if (restoredOverride == null ||
+            (restoredOverride.downloads == null &&
+                restoredOverride.likes == null &&
+                restoredOverride.reactions == null)) {
           rolledBackOverrides.remove(target);
         } else {
-          rolledBackOverrides[target] = prevOverride;
+          rolledBackOverrides[target] = restoredOverride;
         }
         state = state.copyWith(
           likedTargets: rolledBackLikes,
@@ -1144,10 +1156,22 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
           rolledBackMyReactions[target] = prevTags;
         }
         final rolledBackOverrides = {...state.overrides};
-        if (prevOverride == null) {
+        final currentOverride = state.overrides[target]!;
+        final restoredOverride = identical(currentOverride, nextOverrides[target])
+            ? prevOverride
+            : ItemStatsOverride(
+                downloads: currentOverride.downloads,
+                likes: currentOverride.likes,
+                reactions: prevOverride?.reactions,
+                recordedAt: currentOverride.recordedAt,
+              );
+        if (restoredOverride == null ||
+            (restoredOverride.downloads == null &&
+                restoredOverride.likes == null &&
+                restoredOverride.reactions == null)) {
           rolledBackOverrides.remove(target);
         } else {
-          rolledBackOverrides[target] = prevOverride;
+          rolledBackOverrides[target] = restoredOverride;
         }
         state = state.copyWith(
           myReactions: rolledBackMyReactions,
