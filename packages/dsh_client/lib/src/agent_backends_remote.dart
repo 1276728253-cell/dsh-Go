@@ -33,6 +33,7 @@ class _AgentRemoteOperation {
   final reply = Completer<Object?>();
   bool current = true;
   String? openedKey;
+  String? attachmentKey;
   _AgentRemoteWatch? watch;
 }
 
@@ -56,6 +57,7 @@ class _AgentRemoteChannel {
   final DshClient client;
   final _pushes = StreamController<AgentChannelPush>.broadcast();
   final _watches = <String, _AgentRemoteWatch>{};
+  final _attaching = <String, _AgentRemoteOperation>{};
   final _pending = <_AgentRemoteOperation>{};
   bool _closed = false;
   Future<void>? _pendingDown;
@@ -85,6 +87,8 @@ class _AgentRemoteChannel {
     } finally {
       operation.current = false;
       _pending.remove(operation);
+      final key = operation.attachmentKey;
+      if (key != null && identical(_attaching[key], operation)) _attaching.remove(key);
     }
   }
 
@@ -107,11 +111,15 @@ class _AgentRemoteChannel {
 
   Future<Object?> _attach(String key, _AgentRemoteOperation operation) async {
     if (key.isEmpty) throw const DshRemoteException('agent-backends/bad-request', 'key is required');
+    operation.attachmentKey = key;
+    _attaching[key] = operation;
     // Existing attachment loss must reach listeners before a replacement
     // snapshot. A new key must also preserve the loss of other attachments.
     final pendingDown = _pendingDown;
     if (pendingDown != null) await pendingDown;
-    if (_closed || !operation.current) throw const DshClosedException('agent attachment is no longer current');
+    if (_closed || !operation.current || !identical(_attaching[key], operation)) {
+      throw const DshClosedException('agent attachment is no longer current');
+    }
     final previous = _watches[key];
     if (previous != null) unawaited(_remove(previous, const DshClosedException('agent attachment replaced')));
     final watch = _AgentRemoteWatch(key, client.mux.open(agentBackendsWatchEndpoint, {'request': {'key': key}}));
@@ -188,6 +196,11 @@ class _AgentRemoteChannel {
   }
 
   Future<void> _detach(String key) async {
+    final pending = _attaching.remove(key);
+    if (pending != null) {
+      pending.current = false;
+      if (!pending.reply.isCompleted) pending.reply.completeError(const DshClosedException('agent attachment detached'));
+    }
     final watch = _watches[key];
     if (watch != null) await _remove(watch, const DshClosedException('agent attachment detached'));
   }
