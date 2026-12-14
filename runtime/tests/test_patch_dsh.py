@@ -800,6 +800,66 @@ class PatchDsh(unittest.TestCase):
         self.assertIn("no pin for DSH 1.0.0", result.stdout)
         self.assertEqual(read(self.target), ORIGINAL)
 
+    def test_input_fingerprint_reads_large_raw_patch_in_bounded_chunks(self):
+        contents = {
+            "large.diff": DIFF.encode() + b"#" + b"x" * (3 * 1024 * 1024) + b"\r\n# \xc3\xa9\r\n",
+            "empty.diff": b"",
+            "guard.diff": DIFF.encode(),
+        }
+        version = "0.3.0-rc.1"
+        by_file = {REL: {"before": sha(ORIGINAL), "after": sha("patched")}}
+        pins = {"patches": {name: {version: by_file} for name in contents}}
+        expected = {"schema": 1, "target": "android", "dshVersion": version, "patches": []}
+        for name, data in contents.items():
+            Path(self.patches, name).write_bytes(data)
+            expected["patches"].append({"name": name, "sha256": hashlib.sha256(data).hexdigest(),
+                                        "pins": by_file})
+        reads = []
+
+        class ObservedFile:
+            def __init__(self, file):
+                self.file = file
+
+            def read(self, size=-1):
+                data = self.file.read(size)
+                reads.append((size, len(data)))
+                return data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return self.file.__exit__(*args)
+
+        def observed_open(path, mode):
+            file = open(path, mode)
+            self.addCleanup(file.close)
+            return ObservedFile(file)
+
+        with mock.patch.object(rtbuild, "open", observed_open, create=True):
+            inputs, identity = rtbuild.dsh_patch_inputs(pins, self.patches, list(contents), "android", version)
+        self.assertEqual(inputs, expected)
+        encoded = json.dumps(expected, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(identity, hashlib.sha256(encoded).hexdigest())
+        self.assertEqual(sum(size for _, size in reads), sum(map(len, contents.values())))
+        self.assertTrue(all(0 <= request <= 1024 * 1024 and size <= 1024 * 1024
+                            for request, size in reads), reads)
+
+    def test_input_fingerprint_propagates_file_and_pin_errors(self):
+        version = "0.3.0-rc.1"
+        pins = {"patches": {"guard.diff": {version: {}}}}
+        with self.assertRaises(FileNotFoundError):
+            rtbuild.dsh_patch_inputs(pins, self.patches, ["missing.diff"], "android", version)
+        with self.assertRaises(KeyError):
+            rtbuild.dsh_patch_inputs(pins, self.patches, ["guard.diff"], "android", "missing-version")
+        failure = OSError(errno.EIO, "patch read failed")
+        opened = mock.mock_open(read_data=b"")
+        opened.return_value.read.side_effect = failure
+        with mock.patch.object(rtbuild, "open", opened, create=True):
+            with self.assertRaises(OSError) as caught:
+                rtbuild.dsh_patch_inputs(pins, self.patches, ["guard.diff"], "android", version)
+        self.assertIs(caught.exception, failure)
+
     def test_android_input_fingerprint_excludes_unselected_patch_bytes(self):
         self.target_fixture()
         report = os.path.join(self.tmp.name, "fingerprint.json")
