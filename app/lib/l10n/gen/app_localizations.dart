@@ -7460,6 +7460,12 @@ abstract class L10n {
   /// **'预设「{missing}」没有加载，这次新对话先用「{used}」'**
   String chatPresetFallback(String missing, String used);
 
+  /// No description provided for @chatPresetFallbackNoDefault.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有设默认预设，这次新对话先用「{used}」'**
+  String chatPresetFallbackNoDefault(String used);
+
   /// No description provided for @chatSendMode.
   ///
   /// In zh, this message translates to:

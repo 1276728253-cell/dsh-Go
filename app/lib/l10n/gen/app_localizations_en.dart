@@ -4233,6 +4233,11 @@ class L10nEn extends L10n {
   }
 
   @override
+  String chatPresetFallbackNoDefault(String used) {
+    return 'No default preset is set, so this chat starts in “$used”';
+  }
+
+  @override
   String get chatSendMode => 'Send mode';
 
   @override

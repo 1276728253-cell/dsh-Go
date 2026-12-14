@@ -42,6 +42,14 @@
       }
     }
   },
+  "chatPresetFallbackNoDefault": "No default preset is set, so this chat starts in “{used}”",
+  "@chatPresetFallbackNoDefault": {
+    "placeholders": {
+      "used": {
+        "type": "String"
+      }
+    }
+  },
   "chatSendMode": "Send mode",
   "chatSteer": "Steer",
   "chatSteerHint": "The AI sees it next step, without interrupting",

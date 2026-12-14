@@ -720,7 +720,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     // (hidden, or gone with its plugin) to the offered one. It goes with the
     // create itself: a Host default that is gone would fail that first.
     final presets = ref.read(agentPresetsProvider).value;
-    final preset = newChatPresetToApply(presets, ref.read(pendingNewChatModesProvider).preset);
+    final picked = ref.read(pendingNewChatModesProvider).preset;
+    final preset = newChatPresetToApply(presets, picked);
     final attempt = Object();
     bool ownsCreation() => identical(_creating, attempt) && isCurrent();
     setState(() {
@@ -735,9 +736,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             .create(
               agentPreset: preset,
               onPresetFallback: (missing, used) {
-                if (missing == null || !ownsCreation()) return;
+                if (!ownsCreation()) return;
                 final name = presets?.where((p) => p.id == used).firstOrNull?.name ?? used;
-                _toast(appL10n.chatPresetFallback(missing, name));
+                _toast(
+                  missing == null
+                      ? appL10n.chatPresetFallbackNoDefault(name)
+                      : appL10n.chatPresetFallback(missing, name),
+                );
               },
             );
       } catch (e) {
@@ -766,7 +771,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             );
         if (!ownsCreation() || ref.read(pendingSessionFolderProvider) != pendingFolder) return null;
       }
+      // Picked again while the session was being made: switched to after,
+      // as any pick was before it went with the create.
+      final repicked = ref.read(pendingNewChatModesProvider).preset;
+      final latest = ref.read(agentPresetsProvider).value;
       final setup = OwedSetup(
+        preset: repicked == picked
+            ? null
+            : newChatPresetToApply(latest, repicked) ?? defaultPreset(newChatPresets(latest))?.id,
         permission: newChatPermissionToApply(
           ref.read(permissionStateProvider(null)).value,
           ref.read(pendingNewChatModesProvider).permission,

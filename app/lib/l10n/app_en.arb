@@ -1228,6 +1228,7 @@
   "chatBackToBottom": "Back to bottom",
   "chatCreateFailed": "Couldn’t create chat",
   "chatPresetFallback": "Preset “{missing}” isn’t loaded, so this chat starts in “{used}”",
+  "chatPresetFallbackNoDefault": "No default preset is set, so this chat starts in “{used}”",
   "chatSendMode": "Send mode",
   "chatSteer": "Steer",
   "chatSteerHint": "The AI sees it next step, without interrupting",

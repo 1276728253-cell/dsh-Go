@@ -3,6 +3,8 @@
 // session before its prompt — and does not send under defaults the person
 // did not choose when applying fails, not even after a restart.
 
+import 'dart:async';
+
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/models_state.dart' show pendingModelProvider;
 import 'package:dsh_app/state/new_chat_modes.dart';
@@ -129,6 +131,25 @@ void main() {
     expect(harness.sessions.createdPresets, ['minimal'], reason: 'the preset goes with the create');
     expect(host.calls('agentPresets/select'), isEmpty);
     expect(host.calls('commands/execute').map((a) => (a['agentId'], a['line'])), [('fresh', '/permission read-only')]);
+    expect(harness.controllers['fresh']!.sent, ['你好']);
+    expect(_container(tester).read(pendingNewChatModesProvider).isEmpty, isTrue);
+  });
+
+  testWidgets('a pick changed while the session is being made is switched to before the prompt', (tester) async {
+    final host = _Host();
+    final harness = ChatHarness(created: 'fresh', newChatCatalogs: true);
+    final gate = harness.sessions.gate = Completer<void>();
+    await _pump(tester, harness, host);
+    await _pick(tester, '标准模式', '极简模式');
+    await _send(tester, '你好');
+    expect(harness.sessions.createdPresets, ['minimal']);
+
+    await _pick(tester, '极简模式', '标准模式');
+    gate.complete();
+    await pumpFrames(tester, 8);
+    expect(host.calls('agentPresets/select'), [
+      {'agentId': 'fresh', 'agentPreset': 'standard'},
+    ]);
     expect(harness.controllers['fresh']!.sent, ['你好']);
     expect(_container(tester).read(pendingNewChatModesProvider).isEmpty, isTrue);
   });

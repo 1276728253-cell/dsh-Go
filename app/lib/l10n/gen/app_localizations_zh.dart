@@ -4012,6 +4012,11 @@ class L10nZh extends L10n {
   }
 
   @override
+  String chatPresetFallbackNoDefault(String used) {
+    return '没有设默认预设，这次新对话先用「$used」';
+  }
+
+  @override
   String get chatSendMode => '发送方式';
 
   @override

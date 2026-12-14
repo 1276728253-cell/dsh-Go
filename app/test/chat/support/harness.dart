@@ -291,6 +291,9 @@ class FakeSessions extends SessionsController {
   /// The preset each create asked for (null: the Host's default).
   final createdPresets = <String?>[];
 
+  /// Holds each create until completed.
+  Completer<void>? gate;
+
   /// What the session list says.
   var listed = const <SessionSummary>[];
 
@@ -305,6 +308,7 @@ class FakeSessions extends SessionsController {
   }) async {
     creates++;
     createdPresets.add(agentPreset);
+    await gate?.future;
     return created;
   }
 

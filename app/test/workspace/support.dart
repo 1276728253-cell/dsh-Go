@@ -147,6 +147,11 @@ class FakeWorkspaceHost extends DshCarrier {
       case 'session/create':
         if (presets case final presets?) {
           final preset = request['agentPreset'] ?? defaultPreset;
+          if (preset == null) {
+            return _fail('agent-preset/no-default', {
+              'available': [for (final p in presets) p['id']],
+            });
+          }
           if (!presets.any((p) => p['id'] == preset)) {
             return _fail('agent-preset/not-found', {
               'agentPreset': preset,

@@ -229,6 +229,17 @@ void main() {
       );
       expect(fallbacks, [('ops-ptc', 'standard')]);
 
+      // No default at all: the same, with nothing to name as missing.
+      host.defaultPreset = null;
+      await createSessionInWorkspace(
+        client,
+        null,
+        cwd: '/root/workspace',
+        onPresetFallback: (missing, used) => fallbacks.add((missing, used)),
+      );
+      expect(fallbacks.last, (null, 'standard'));
+      host.defaultPreset = 'ops-ptc';
+
       // A preset that loads is asked for by name and never retried; with
       // nothing left that loads, the Host's own error stands.
       host.calls.clear();
