@@ -217,7 +217,8 @@ export function serve(connection, hub) {
       const clientMessageId = str(message.input?.clientMessageId, 256);
       if (text === undefined || !clientMessageId) throw bad('input.text and input.clientMessageId are required');
       const placement = PLACEMENTS.has(message.placement) ? message.placement : 'turn';
-      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId }, placement);
+      const images = message.input.images;
+      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId, ...(images === undefined ? {} : { images }) }, placement);
     },
     async cancel(message) {
       return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user', cancelTargetOf(message.target));

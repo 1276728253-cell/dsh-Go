@@ -10,6 +10,8 @@
 // Events leave the hub as JSON, so an image ref in an event becomes a
 // descriptor ({id, width, height, mediaType?, name?}); the ref itself stays
 // here (the newest MAX_IMAGES per session) for the image route to read.
+// Images a client attaches to an input are staged as files the backend reads
+// (image-input.js) and are described the same way in that input's echo.
 //
 // Nothing here retries: a submission the backend refused is reported as
 // refused, and an input whose delivery is unknown is never sent again.
@@ -23,7 +25,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
+import { decodeImages, imageLimits, StagedImages } from './image-input.js';
+
+export { AgentError };
 
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 const DETECT_TTL_MS = 30_000;
@@ -33,13 +39,6 @@ const MAX_IMAGES = 200;
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
 // Capabilities the App only needs to know exist.
 const FLAGS = ['permissions', 'questions', 'compact', 'init', 'context', 'tasks', 'account', 'fork', 'rewind'];
-
-export class AgentError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
 
 const withTimeout = (promise, ms, fallback) => {
   let timer;
@@ -228,6 +227,7 @@ export class AgentHub {
     // Publish only a complete session; map the history and subscribe in one tick.
     const live = {
       key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
+      staged: new StagedImages(), inputImages: new Map(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
     };
     this.#live.set(key, live);
@@ -252,7 +252,7 @@ export class AgentHub {
     const { capabilities } = this.#require(key).session;
     return {
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
-      images: capabilities.images?.limits ?? null,
+      images: imageLimits(capabilities.images?.limits),
       models: capabilities.models === undefined ? null : {
         current: capabilities.models.current().model,
         options: await capabilities.models.list().catch(() => []),
@@ -287,17 +287,16 @@ export class AgentHub {
       if (previous.fingerprint !== fingerprint) throw new AgentError('input-id-conflict', 'clientMessageId already belongs to a different input');
       return previous.promise;
     }
+    // A malformed or oversized image is refused before the id is taken.
+    const images = input.images === undefined ? [] : decodeImages(input.images, live.session.capabilities.images?.limits);
     const entry = { fingerprint };
     const record = (state, detail = {}) => {
       entry.receipt = { type: 'input.delivery', clientMessageId: input.clientMessageId, placement, state, time: Date.now(), ...detail };
       this.#publish(live, [entry.receipt]);
     };
-    // Reserve the id before invoking the backend, including synchronous callbacks.
+    // Reserve the id before staging or invoking the backend, including synchronous callbacks.
     // Keep it for this live session even after the replay log is trimmed.
-    entry.promise = Promise.resolve().then(() => (live.cancellation
-      ? { accepted: false, dropped: true, reason: 'a cancellation is still unsettled for this session' }
-      : live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement)),
-    ).then(result => {
+    entry.promise = Promise.resolve().then(() => this.#deliver(live, input, images, placement)).then(result => {
       record(result.accepted ? 'accepted' : 'refused', { result });
       return result;
     }, error => {
@@ -308,6 +307,32 @@ export class AgentHub {
     live.submissions.set(input.clientMessageId, entry);
     record('received');
     return entry.promise;
+  }
+
+  /** Stage the images, then hand the input to the backend unless the session closed or a cancel fences it. */
+  async #deliver(live, input, images, placement) {
+    const refuse = async (reason, staged) => {
+      await staged?.release();
+      return { accepted: false, dropped: true, reason };
+    };
+    let staged;
+    try {
+      if (images.length > 0) staged = await live.staged.stage(images);
+    } catch (error) {
+      return refuse(String(error?.message ?? error));
+    }
+    if (this.#live.get(live.key) !== live) return refuse('this session is no longer running on the host', staged);
+    if (live.cancellation) return refuse('a cancellation is still unsettled for this session', staged);
+    if (staged) live.inputImages.set(input.clientMessageId, staged.refs);
+    const result = await live.session.submit({ text: input.text, clientMessageId: input.clientMessageId,
+      ...(staged ? { images: staged.refs } : {}) }, placement);
+    // Only a definite refusal frees the files now: a queued input may read them
+    // later, and an exception does not prove the backend never took them.
+    if (staged && result.accepted === false) {
+      live.inputImages.delete(input.clientMessageId);
+      await staged.release();
+    }
+    return result;
   }
 
   /** Structured facts from the retained log for another backend (docs/design/bridge-contract.md). */
@@ -422,9 +447,8 @@ export class AgentHub {
     if (live === undefined) return;
     this.#live.delete(key);
     live.unsubscribe?.();
+    const closing = this.#retire(live, true);
     for (const client of live.clients) client({ op: 'closed', key, reason: 'closed' });
-    const closing = live.session.dispose().catch(() => {}).finally(() => this.#closing.delete(closing));
-    this.#closing.add(closing);
     await closing;
   }
 
@@ -460,9 +484,20 @@ export class AgentHub {
     this.#publish(live, batch);
     if (live.session.status === 'disposed') {
       this.#live.delete(live.key);
+      void this.#retire(live, false);
       live.unsubscribe?.();
       for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
     }
+  }
+
+  /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
+  #retire(live, disposeBackend) {
+    const closing = (async () => {
+      if (disposeBackend) await live.session.dispose().catch(() => {});
+      await live.staged.dispose().catch(error => this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? error})`));
+    })().finally(() => this.#closing.delete(closing));
+    this.#closing.add(closing);
+    return closing;
   }
 
   /** Log events and push them, with the session's current turn, to its clients. */
@@ -520,10 +555,16 @@ export class AgentHub {
 
   /** The event as JSON can carry it: image refs become descriptors, the refs are remembered. */
   #relay(live, event) {
-    if (!IMAGE_EVENTS.has(event.type) || !event.images?.length) return event;
+    let images = event.images;
+    if (event.type === 'user.message' && live.inputImages.has(event.id)) {
+      // An echo without images (ACP) still shows the ones its input carried.
+      images ??= live.inputImages.get(event.id);
+      live.inputImages.delete(event.id);
+    }
+    if (!IMAGE_EVENTS.has(event.type) || !images?.length) return event;
     return {
       ...event,
-      images: event.images.map(ref => {
+      images: images.map(ref => {
         live.images.delete(ref.id);
         live.images.set(ref.id, ref);
         if (live.images.size > MAX_IMAGES) live.images.delete(live.images.keys().next().value);
