@@ -5,6 +5,9 @@
   "agentApiKeyUse": "用 API Key",
   "agentApiKeyClaudeHint": "Anthropic 官方，或 DeepSeek、Kimi、智谱等兼容服务",
   "agentApiKeyCodexHint": "OpenAI 官方，或兼容 Responses 接口的服务",
+  "agentApiKeyUseGemini": "用 Gemini API Key",
+  "agentApiKeyGeminiHint": "在 Google AI Studio 创建的 Key",
+  "agentApiKeyGeminiHelper": "在 Google AI Studio 创建；只保存在主机上，保存后不会再显示",
   "agentApiKeyNewChatsOnly": "换了以后，新开的对话才会用；已经开着的对话不变。",
   "agentApiKeySwitched": "之后新开的对话会用 {name} 的 API Key",
   "@agentApiKeySwitched": {

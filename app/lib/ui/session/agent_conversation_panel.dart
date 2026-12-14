@@ -21,15 +21,21 @@
 // A new chat (no session yet) shows what is known — where it will run, the
 // agent's version — and the shortcuts as a list, as 快捷入口 does without a
 // conversation.
+//
+// The chat's title opens it as 对话详情 does DSH's ([openAgentDetail]): the
+// column beside the chat on a wide window, a sheet on a medium one, a page
+// ([AgentDetailPage]) on a phone.
 
 import 'dart:async';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../state/adaptive_layout_state.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/quick_panel_state.dart';
@@ -40,7 +46,9 @@ import '../chat/agent/agent_handoff_sheet.dart';
 import '../chat/agent/agent_history_sheet.dart';
 import '../chat/agent/agent_lane_page.dart';
 import '../chat/agent/agent_mark.dart';
-import '../chat/agent/agent_session_sheet.dart';
+import '../chat/agent/agent_mode_sheet.dart';
+import '../chat/agent/agent_model_sheet.dart';
+import '../chat/agent/agent_usage_sheet.dart';
 import '../chat/chat_header.dart' show ChatHeader;
 import '../chat/dock/goal_bar.dart' show goalHeadline;
 import '../chat/model_sheet.dart' show effortLabel;
@@ -51,13 +59,20 @@ import '../chat/widgets/live_clock.dart';
 import '../common/fade_in.dart';
 import '../common/list_page_row.dart';
 import '../common/page_hero.dart' show HeroStat;
+import '../common/sheet_title_bar.dart';
+import '../common/side_insets.dart';
 import '../common/status_dot.dart' show StatusTone;
 import '../common/think_glyph.dart';
 import '../remote/agent_settings_page.dart';
+import '../shell/adaptive/adaptive_layout.dart';
+import '../shell/adaptive/adaptive_scaffold.dart';
+import '../shell/adaptive/detail_sheet.dart';
 import '../shell/drawer/drawer_destination.dart';
+import '../shell/page_frame.dart' show GlassIconButton;
 import '../shell/quick_panel.dart' show DrawerDestinationLook;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'agent_account_card.dart';
 import 'conversation_overview.dart';
 import 'conversation_panel.dart';
 import 'session_detail_page.dart';
@@ -234,6 +249,121 @@ class AgentDetailPanel extends StatelessWidget {
   );
 }
 
+/// Opens 对话详情 of the agent's conversation in the window's form, as
+/// [SessionDetailPage.open] does DSH's: beside the chat (folded when [toggle]
+/// and it already shows), the sheet, or a page. [pane] picks the pane first.
+void openAgentDetail(BuildContext context, {String? pane, bool toggle = false}) {
+  final container = ProviderScope.containerOf(context, listen: false);
+  if (pane != null) container.read(agentPaneProvider.notifier).select(pane);
+  final prefs = container.read(layoutPrefsProvider);
+  final layout =
+      AdaptiveChrome.layoutOf(context) ??
+      AdaptiveLayout.resolve(
+        window: MediaQuery.sizeOf(context),
+        padding: MediaQuery.paddingOf(context),
+        hasSession: true,
+        sidebarOpen: prefs.sidebarOpen,
+        panelOpen: prefs.panelOpen,
+      );
+  final panel = container.read(layoutPrefsProvider.notifier);
+  final navigator = Navigator.of(context);
+  switch (layout.detail) {
+    case DetailPresentation.panel:
+      navigator.popUntil((route) => route.isFirst);
+      panel.setPanelOpen(!(toggle && layout.panelShown && pane == null));
+    case DetailPresentation.page:
+      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const AgentDetailPage())));
+    case DetailPresentation.sheet:
+      unawaited(
+        showDetailSheet(context, builder: (_) => const _AgentDetailSheet(), onWide: () => panel.setPanelOpen(true)),
+      );
+  }
+}
+
+/// 对话详情 on a phone: SessionDetailPage's bar (‹, the name), then
+/// [AgentConversationPanel]; what takes you back to the chat closes it.
+class AgentDetailPage extends StatelessWidget {
+  const AgentDetailPage({super.key});
+
+  @override
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: dshSystemOverlay(Theme.of(context).brightness),
+    child: AppBackdrop(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: SideSafeArea(
+          child: SafeArea(
+            left: false,
+            right: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 56,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        GlassIconButton(
+                          icon: AppIcons.back,
+                          tooltip: context.l10n.commonBack,
+                          onPressed: () => Navigator.of(context).maybePop(),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Semantics(
+                            header: true,
+                            child: Text(
+                              context.l10n.hubSessionDetails,
+                              textAlign: TextAlign.center,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                        ),
+                        // Mirrors the back key: the title stays centred.
+                        const SizedBox(width: 8 + 44),
+                      ],
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: ConversationPanelClose(
+                    onClose: () => Navigator.of(context).maybePop(),
+                    child: const AgentConversationPanel(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 对话详情 in the medium window's sheet: its title (which drags it), then the panel.
+class _AgentDetailSheet extends StatelessWidget {
+  const _AgentDetailSheet();
+
+  @override
+  Widget build(BuildContext context) {
+    final title = SheetTitleBar(context.l10n.hubSessionDetails);
+    return Column(
+      children: [
+        DetailSheetScope.maybeOf(context)?.dragArea(title) ?? title,
+        Expanded(
+          child: ConversationPanelClose(
+            onClose: () => Navigator.of(context).maybePop(),
+            child: const AgentConversationPanel(),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 // -----------------------------------------------------------------------------
 // 信息
 
@@ -282,6 +412,8 @@ class _Overview extends StatelessWidget {
             onChanges: files.isEmpty ? null : () => onPane(AgentConversationPanel.changes),
           ),
         _Basics(view: view, version: version, started: started, onHandOff: onHandOff),
+        if (view.capabilities.account && view.session != null)
+          AgentAccountCard(key: ValueKey(view.session!.key), backendId: view.backendId),
         if (goal != null || todos.isNotEmpty)
           _Progress(goal: goal, todos: todos, onMore: () => onPane(AgentConversationPanel.progress)),
         if (lanes.isNotEmpty) _Subagents(lanes: lanes, onMore: () => onPane(AgentConversationPanel.subagents)),
@@ -370,7 +502,7 @@ class _Figures extends StatelessWidget {
     final steps = turns.fold(0, (sum, t) => sum + t.steps);
     final speed = speedFigure(tracesTokensPerSecond(turns));
     final usage = turns.expand((t) => t.spans).fold(TraceUsage.zero, (sum, s) => sum.add(s.usage));
-    void openContext() => unawaited(showAgentSessionSheet(context, focus: AgentSheetFocus.context));
+    void openContext() => unawaited(showAgentUsageSheet(context));
 
     Widget stat(Key key, Widget figure, VoidCallback? onTap) => Expanded(
       child: InkWell(
@@ -442,8 +574,9 @@ class _Figures extends StatelessWidget {
 }
 
 /// Where and how it runs: workspace, host, model, thinking depth, permission mode,
-/// usage limits, cost and the agent's version, its settings page; then handing it
-/// to another agent. The settable ones open the agent's session sheet there.
+/// usage limits, cost and the agent's version, its settings page; then writing its
+/// instruction file and handing it to another agent. The settable ones open their
+/// sheet (model, mode, usage).
 class _Basics extends ConsumerWidget {
   const _Basics({required this.view, required this.version, required this.started, required this.onHandOff});
 
@@ -482,8 +615,8 @@ class _Basics extends ConsumerWidget {
       if (window.utilization > (limit?.utilization ?? -1)) limit = window;
     }
     final cost = transcript.cost;
-    VoidCallback sheet(AgentSheetFocus focus) =>
-        () => unawaited(showAgentSessionSheet(context, focus: focus));
+    VoidCallback sheet(Future<void> Function(BuildContext context) show) =>
+        () => unawaited(show(context));
     return LayoutBuilder(
       builder: (context, constraints) {
         final under = panelValueUnder(context, constraints);
@@ -523,7 +656,7 @@ class _Basics extends ConsumerWidget {
                 icon: AppIcons.model,
                 title: l10n.shellPanelModel,
                 value: modelName,
-                onTap: caps.canSwitchModel ? sheet(AgentSheetFocus.model) : null,
+                onTap: caps.canSwitchModel ? sheet(showAgentModelSheet) : null,
               ),
             if (effort != null)
               setting(
@@ -531,7 +664,7 @@ class _Basics extends ConsumerWidget {
                 leading: ThinkGlyph(size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 title: l10n.engineFieldReasoningEffort,
                 value: effort,
-                onTap: caps.efforts.isNotEmpty ? sheet(AgentSheetFocus.model) : null,
+                onTap: caps.efforts.isNotEmpty ? sheet(showAgentModelSheet) : null,
               ),
             if (mode != null)
               setting(
@@ -539,7 +672,7 @@ class _Basics extends ConsumerWidget {
                 icon: AppIcons.permissions,
                 title: l10n.agentControlMode,
                 value: mode,
-                onTap: caps.modes.isNotEmpty ? sheet(AgentSheetFocus.mode) : null,
+                onTap: caps.modes.isNotEmpty ? sheet(showAgentModeSheet) : null,
               ),
             if (limit != null)
               setting(
@@ -547,9 +680,15 @@ class _Basics extends ConsumerWidget {
                 icon: AppIcons.chart,
                 title: l10n.agentControlLimits,
                 value: '${agentRateWindowLabel(l10n, limit.name)} ${formatPercent(limit.utilization.clamp(0.0, 1.0))}',
-                onTap: sheet(AgentSheetFocus.context),
+                onTap: sheet(showAgentUsageSheet),
               ),
-            if (cost != null) setting(icon: AppIcons.balance, title: l10n.agentControlCost, value: agentMoney(cost)),
+            if (cost != null)
+              setting(
+                icon: AppIcons.balance,
+                title: l10n.agentControlCost,
+                value: agentMoney(cost),
+                onTap: sheet(showAgentUsageSheet),
+              ),
             if (version != null)
               setting(
                 key: const ValueKey('agent-overview-version'),
@@ -563,6 +702,20 @@ class _Basics extends ConsumerWidget {
               title: l10n.agentSettingsTitle,
               onTap: () => unawaited(Navigator.of(context).push(AgentSettingsPage.route(view.backendId))),
             ),
+            if (caps.init && view.session != null)
+              setting(
+                key: const ValueKey('agent-overview-init'),
+                icon: AppIcons.instructions,
+                title: l10n.agentControlInit(view.backendId == 'claude' ? 'CLAUDE.md' : 'AGENTS.md'),
+                // It writes in the chat: back there to watch.
+                onTap: view.running
+                    ? null
+                    : () {
+                        Feel.tick();
+                        unawaited(ref.read(agentChatProvider.notifier).init());
+                        ConversationPanelClose.of(context);
+                      },
+              ),
             if (view.session != null)
               setting(
                 key: const ValueKey('agent-overview-handoff'),

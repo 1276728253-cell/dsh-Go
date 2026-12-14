@@ -20,15 +20,22 @@ import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
+import '../remote/agent_inventory_pages.dart';
+import '../remote/agent_settings_page.dart';
+import '../remote/agent_sign_in_page.dart';
+import '../session/agent_conversation_panel.dart' show AgentConversationPanel, openAgentDetail;
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../share/share_entry.dart' show AgentShareScope;
+import 'agent/agent_commands.dart';
 import 'agent/agent_docks.dart';
 import 'agent/agent_empty_state.dart';
 import 'agent/agent_history_sheet.dart';
 import 'agent/agent_lane_page.dart';
-import 'agent/agent_session_sheet.dart';
+import 'agent/agent_mode_sheet.dart';
+import 'agent/agent_model_sheet.dart';
+import 'agent/agent_usage_sheet.dart';
 import 'agent_chat_list.dart';
 import 'chat_chrome.dart';
 import 'chat_header.dart';
@@ -198,55 +205,62 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
     if (mode != null && mounted) _send(mode);
   }
 
-  /// What the App runs itself (the session's controls), then the backend's
-  /// own commands, which run as messages.
-  List<SlashCommand> _commandsOf(AgentChatView view) {
-    final l10n = context.l10n;
-    final caps = view.capabilities;
-    final own = [
-      (name: 'new', label: l10n.commonNewChat, description: l10n.agentSlashNewHint),
-      (name: 'clear', label: l10n.agentSlashClearLabel, description: l10n.agentSlashNewHint),
-      // Before a session opens, the Host's list says whether it signs in inside one.
-      if (caps.login || (view.session == null && _signsInInSession(view.backendId)))
-        (name: 'login', label: l10n.agentSlashLoginLabel, description: l10n.agentSlashLoginHint),
-      if (caps.canSwitchModel)
-        (name: 'model', label: l10n.stateModelLabel, description: l10n.stateCommandModelDescription),
-      if (caps.modes.isNotEmpty) (name: 'mode', label: l10n.agentSlashModeLabel, description: l10n.agentSlashModeHint),
-      if (caps.compact)
-        (name: 'compact', label: l10n.stateCompactLabel, description: l10n.stateCommandCompactDescription),
-      if (caps.init) (name: 'init', label: l10n.agentSlashInitLabel, description: l10n.agentSlashInitHint),
-      if (caps.context) (name: 'context', label: l10n.agentSlashContextLabel, description: l10n.agentSlashContextHint),
-      (name: 'status', label: l10n.agentSlashStatusLabel, description: l10n.agentSlashStatusHint),
-    ];
-    final names = {for (final c in own) c.name};
-    return [
-      for (final c in own)
-        SlashCommand(name: c.name, label: c.label, description: c.description, kind: SlashCommandKind.app),
-      for (final command in caps.commands)
-        if (!names.contains(command.name))
-          SlashCommand(
-            name: command.name,
-            label: command.name,
-            description: command.description ?? '',
-            hint: command.argumentHint?.trim().isEmpty ?? true ? null : command.argumentHint,
-          ),
-    ];
+  /// The agent's name, as the Host lists it.
+  String _label(String backendId) =>
+      ref.read(agentBackendsProvider).value?.backends.where((b) => b.id == backendId).firstOrNull?.label ?? backendId;
+
+  /// The palette ([agentSlashCommands]): the App's rows, then the agent's own.
+  List<SlashCommand> _commandsOf(AgentChatView view) =>
+      agentSlashCommands(context.l10n, view, agent: _label(view.backendId));
+
+  /// Whether `/login` runs the agent's own sign-in in the session; else it
+  /// opens the sign-in page. Before a session opens, the Host's list says.
+  bool _signsInInSession(AgentChatView view) =>
+      view.capabilities.login ||
+      (view.session == null &&
+          (ref
+                  .read(agentBackendsProvider)
+                  .value
+                  ?.backends
+                  .where((b) => b.id == view.backendId)
+                  .firstOrNull
+                  ?.loginInSession ??
+              false));
+
+  /// One of the App's rows (or an agent command that needs a screen).
+  void _runOwn(String name) {
+    final view = ref.read(agentChatProvider);
+    final backend = view.backendId;
+    void push(Route<void> route) => unawaited(Navigator.of(context).push(route));
+    switch (agentSlashAction(name)) {
+      case AgentSlashAction.login when _signsInInSession(view):
+        unawaited(_controller.send('/login'));
+      case AgentSlashAction.login:
+        push(AgentSignInPage.route(backend));
+      case AgentSlashAction.model:
+        unawaited(showAgentModelSheet(context));
+      case AgentSlashAction.mode:
+        unawaited(showAgentModeSheet(context));
+      case AgentSlashAction.usage:
+        unawaited(showAgentUsageSheet(context));
+      case AgentSlashAction.compact:
+        unawaited(_controller.compact());
+      case AgentSlashAction.init:
+        unawaited(_controller.init());
+      case AgentSlashAction.details:
+        openAgentDetail(context);
+      case AgentSlashAction.subagents:
+        openAgentDetail(context, pane: AgentConversationPanel.subagents);
+      case AgentSlashAction.history:
+        unawaited(showAgentHistorySheet(context, label: _label(backend)));
+      case AgentSlashAction.settings:
+        push(AgentSettingsPage.route(backend));
+      case AgentSlashAction.mcp:
+        push(AgentInventoryPage.route(backend, AgentInventoryPart.mcp));
+      case AgentSlashAction.newChat || null:
+        unawaited(_controller.newChat());
+    }
   }
-
-  bool _signsInInSession(String backendId) =>
-      ref.read(agentBackendsProvider).value?.backends.where((b) => b.id == backendId).firstOrNull?.loginInSession ??
-      false;
-
-  void _runOwn(String name) => unawaited(switch (name) {
-    'login' => _controller.send('/login'),
-    'model' => showAgentSessionSheet(context, focus: AgentSheetFocus.model),
-    'mode' => showAgentSessionSheet(context, focus: AgentSheetFocus.mode),
-    'context' => showAgentSessionSheet(context, focus: AgentSheetFocus.context),
-    'status' => showAgentSessionSheet(context),
-    'compact' => _controller.compact(),
-    'init' => _controller.init(),
-    _ => _controller.newChat(),
-  });
 
   PaletteContent? _palette(List<SlashCommand> commands) => _dismissedSlash != null
       ? null
@@ -339,7 +353,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                       backendId: view.backendId,
                       label: label,
                       opening: view.opening,
-                      onHistory: () => unawaited(showAgentHistorySheet(context, label: label)),
                       onSuggestion: _suggest,
                     ),
                   )
@@ -383,8 +396,10 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                       unawaited(controller.newChat());
                     }
                   : null,
-              onTitleTap: () => unawaited(showAgentHistorySheet(context, label: label)),
-              trailing: AgentSessionPill(view: view),
+              // The title opens the conversation's details, as DSH's does
+              // (on a wide window it folds and unfolds the panel beside us).
+              onTitleTap: () => openAgentDetail(context, toggle: true),
+              trailing: AgentModelChip(view: view),
               dshSession: false,
             ),
             palette: PopScope<Object?>(
@@ -400,7 +415,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                         key: ValueKey(palette is PaletteHint),
                         groupId: _composerGroup,
                         onTapOutside: (_) => _dismissPalette(),
-                        child: SlashPalette(content: palette, onPick: _pick),
+                        child: SlashPalette(content: palette, onPick: _pick, iconOf: agentSlashIcon),
                       ),
               ),
             ),
@@ -432,19 +447,23 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       AgentDocks(view: view),
-                      _RunStripSlot(activity: activity),
+                      // The mode stays a tap away beside the strip, as DSH's 「完全权限」 does.
+                      _RunStripSlot(
+                        activity: activity,
+                        accessory: agentShowsMode(view) ? AgentModeStripChip(view: view) : null,
+                      ),
                     ],
                   ),
                 ),
               ),
               // Off the default permission mode, the mode rides above the
-              // composer like DSH's 「完全权限」 pill (the strip has the place
-              // while a turn runs).
+              // composer like DSH's 「完全权限」 pill (beside the strip while a
+              // turn runs).
               SmoothSize(
                 duration: AppMotion.of(context, AppMotion.standard),
                 curve: AppMotion.std,
                 alignment: Alignment.bottomLeft,
-                child: activity == null && _showsMode(view)
+                child: activity == null && agentShowsMode(view)
                     ? Padding(
                         padding: const EdgeInsets.only(bottom: 8),
                         child: Align(
@@ -477,24 +496,13 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                 keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
                 accessory: fraction == null
                     ? null
-                    : ContextRing(
-                        fraction: fraction,
-                        onTap: () => unawaited(showAgentSessionSheet(context, focus: AgentSheetFocus.context)),
-                      ),
+                    : ContextRing(fraction: fraction, onTap: () => unawaited(showAgentUsageSheet(context))),
               ),
             ],
           ),
         ),
       ),
     );
-  }
-
-  /// The mode capsule shows only off the default (plan, auto-accept, full
-  /// access). Codex's default is `auto`; Claude's `auto` is not.
-  static bool _showsMode(AgentChatView view) {
-    final mode = view.mode;
-    if (view.capabilities.modes.isEmpty || mode == null || mode == 'default') return false;
-    return mode != 'auto' || view.backendId == 'claude';
   }
 }
 
@@ -583,10 +591,13 @@ RunActivity? _activityOf(AgentChatView view) {
 /// capsule is drawn whole (its lower part is under the composer, painted
 /// after it). The pet may stand on it; the whale tail steps aside then.
 class _RunStripSlot extends StatefulWidget {
-  const _RunStripSlot({required this.activity});
+  const _RunStripSlot({required this.activity, this.accessory});
 
   /// Null: nothing runs.
   final RunActivity? activity;
+
+  /// Right of the strip, as high as it, rising and sinking with it.
+  final Widget? accessory;
 
   @override
   State<_RunStripSlot> createState() => _RunStripSlotState();
@@ -643,15 +654,22 @@ class _RunStripSlotState extends State<_RunStripSlot> with SingleTickerProviderS
       builder: (context, child) => Align(alignment: Alignment.topCenter, heightFactor: _height.value, child: child),
       child: Padding(
         padding: const EdgeInsets.only(bottom: DockMetrics.gap),
-        child: PetPerch(
-          kind: PerchKind.strip,
-          active: activity != null,
-          child: occupied == null
-              ? ActivityStrip(activity: strip)
-              : ValueListenableBuilder<PerchKind?>(
-                  valueListenable: occupied,
-                  builder: (context, on, _) => ActivityStrip(activity: strip, whale: on != PerchKind.strip),
-                ),
+        child: Row(
+          children: [
+            Expanded(
+              child: PetPerch(
+                kind: PerchKind.strip,
+                active: activity != null,
+                child: occupied == null
+                    ? ActivityStrip(activity: strip)
+                    : ValueListenableBuilder<PerchKind?>(
+                        valueListenable: occupied,
+                        builder: (context, on, _) => ActivityStrip(activity: strip, whale: on != PerchKind.strip),
+                      ),
+              ),
+            ),
+            if (widget.accessory case final accessory?) ...[const SizedBox(width: 8), accessory],
+          ],
         ),
       ),
     );

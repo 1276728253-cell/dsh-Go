@@ -1839,6 +1839,15 @@ class L10nEn extends L10n {
   String get agentApiKeyCodexHint => 'OpenAI, or a service compatible with the Responses API';
 
   @override
+  String get agentApiKeyUseGemini => 'Use a Gemini API key';
+
+  @override
+  String get agentApiKeyGeminiHint => 'A key created in Google AI Studio';
+
+  @override
+  String get agentApiKeyGeminiHelper => 'Created in Google AI Studio; kept only on the host and not shown again';
+
+  @override
   String get agentApiKeyNewChatsOnly => 'Changes apply to new chats; chats already open keep theirs.';
 
   @override
@@ -2126,9 +2135,6 @@ class L10nEn extends L10n {
   String get agentSlashLoginLabel => 'Sign in';
 
   @override
-  String get agentSlashModeLabel => 'Mode';
-
-  @override
   String get agentSlashModeHint => 'Switch this agent\'s working mode';
 
   @override
@@ -2144,16 +2150,7 @@ class L10nEn extends L10n {
   String get agentSlashContextHint => 'See how much context is used';
 
   @override
-  String get agentSlashStatusLabel => 'Session';
-
-  @override
-  String get agentSlashStatusHint => 'Model, account and usage';
-
-  @override
   String get agentHandoffTitle => 'Continue in another agent';
-
-  @override
-  String get agentHandoffHint => 'Take this session\'s progress along; you review it first';
 
   @override
   String get agentHandoffIntro =>
@@ -2339,9 +2336,6 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get agentControlInitHint => 'Reads the project and notes how to build it and its conventions';
-
-  @override
   String get agentControlTasks => 'Background tasks';
 
   @override
@@ -2471,6 +2465,100 @@ class L10nEn extends L10n {
 
   @override
   String get agentCustomEntryHint => 'Add any command-line agent that speaks ACP';
+
+  @override
+  String get agentInventoryGroup => 'Extensions & instructions';
+
+  @override
+  String get agentInventoryMcp => 'MCP servers';
+
+  @override
+  String get agentInventorySkills => 'Skills & subagents';
+
+  @override
+  String get agentInventoryInstructions => 'Instruction files';
+
+  @override
+  String get agentInventoryAll => 'MCP servers, skills and instruction files';
+
+  @override
+  String get agentInventoryLater => 'Shown after a conversation';
+
+  @override
+  String get agentInventoryUpdateHost => 'Update the host';
+
+  @override
+  String get agentInventoryUpdateHostHint => 'Shown once DSH Go on the host is updated';
+
+  @override
+  String get agentInventoryFailed => 'Couldn\'t read';
+
+  @override
+  String agentInventoryCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count');
+    return '$_temp0';
+  }
+
+  @override
+  String get agentInventoryNone => 'None';
+
+  @override
+  String get agentInventoryNoMcp => 'No MCP servers connected';
+
+  @override
+  String get agentInventoryNoSkills => 'No skills or subagents';
+
+  @override
+  String get agentInventoryNoInstructions => 'No instruction files';
+
+  @override
+  String agentInventoryNote(String name) {
+    return 'What $name loaded in this conversation.';
+  }
+
+  @override
+  String get agentMcpConnected => 'Connected';
+
+  @override
+  String get agentMcpFailed => 'Failed';
+
+  @override
+  String get agentMcpPending => 'Connecting';
+
+  @override
+  String get agentMcpNeedsAuth => 'Needs sign-in';
+
+  @override
+  String get agentMcpDisabled => 'Off';
+
+  @override
+  String agentMcpTools(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count tools', one: '1 tool');
+    return '$_temp0';
+  }
+
+  @override
+  String get agentScopeProject => 'Project';
+
+  @override
+  String get agentScopeUser => 'User';
+
+  @override
+  String get agentScopeLocal => 'Local';
+
+  @override
+  String get agentInstructionNew => 'Not there yet; saving creates it';
+
+  @override
+  String get agentInstructionPlaceholder => 'Notes for the agent, like how to build and the conventions';
+
+  @override
+  String get agentInstructionLoadFailed => 'Couldn\'t read this file';
+
+  @override
+  String agentInstructionSaveFailed(String error) {
+    return 'Couldn\'t save: $error';
+  }
 
   @override
   String get agentSettingsTitle => 'Agent settings';
@@ -2619,10 +2707,160 @@ class L10nEn extends L10n {
   String get agentApiKeysUnsupported => 'This host doesn\'t take API keys yet. Update DSH Go there and try again.';
 
   @override
-  String get agentWelcomeSubtitle => 'Runs on the host and finishes even if you leave';
+  String get agentSlashGroupApp => 'App';
+
+  @override
+  String get agentSlashModelHint => 'Change the model and thinking depth';
+
+  @override
+  String get agentSlashDetailsLabel => 'Details';
+
+  @override
+  String get agentSlashDetailsHint => 'Progress, subagents and changes';
+
+  @override
+  String get agentSlashHistoryHint => 'Pick up a past session';
+
+  @override
+  String get agentCmdCost => 'Cost';
+
+  @override
+  String get agentCmdCostHint => 'What this session has cost';
+
+  @override
+  String get agentCmdUsage => 'Usage';
+
+  @override
+  String get agentCmdUsageHint => 'How much of your quota is used';
+
+  @override
+  String get agentCmdReview => 'Review';
+
+  @override
+  String get agentCmdReviewHint => 'Review changes and find problems';
+
+  @override
+  String get agentCmdSecurityReview => 'Security review';
+
+  @override
+  String get agentCmdSecurityReviewHint => 'Check changes for security issues';
+
+  @override
+  String get agentCmdPrComments => 'PR comments';
+
+  @override
+  String get agentCmdPrCommentsHint => 'Read a pull request\'s comments';
+
+  @override
+  String get agentCmdMcp => 'MCP';
+
+  @override
+  String get agentCmdMcpHint => 'See the connected MCP servers';
+
+  @override
+  String get agentCmdAgents => 'Subagents';
+
+  @override
+  String get agentCmdAgentsHint => 'See the subagents it sent out';
+
+  @override
+  String get agentCmdMemory => 'Memory';
+
+  @override
+  String get agentCmdMemoryHint => 'Edit its standing instructions';
+
+  @override
+  String get agentCmdTodos => 'To-dos';
+
+  @override
+  String get agentCmdTodosHint => 'See the current to-do list';
+
+  @override
+  String get agentCmdExport => 'Export';
+
+  @override
+  String get agentCmdExportHint => 'Export this conversation as text';
+
+  @override
+  String get agentCmdHooks => 'Hooks';
+
+  @override
+  String get agentCmdHooksHint => 'Commands that run around tool calls';
+
+  @override
+  String get agentCmdPlugin => 'Plugins';
+
+  @override
+  String get agentCmdPluginHint => 'Install and manage plugins';
+
+  @override
+  String get agentCmdAddDir => 'Add folder';
+
+  @override
+  String get agentCmdAddDirHint => 'Give it another folder to work in';
+
+  @override
+  String get agentCmdDiff => 'Changes';
+
+  @override
+  String get agentCmdDiffHint => 'See uncommitted changes in the workspace';
+
+  @override
+  String get agentCmdPlan => 'Plan';
+
+  @override
+  String get agentCmdPlanHint => 'Plan first, then do';
+
+  @override
+  String get agentCmdMention => 'Mention a file';
+
+  @override
+  String get agentCmdMentionHint => 'Bring a file into the conversation';
+
+  @override
+  String get agentCmdUndo => 'Undo';
+
+  @override
+  String get agentCmdUndoHint => 'Undo the last turn\'s changes';
+
+  @override
+  String get agentCmdGoal => 'Goal';
+
+  @override
+  String get agentCmdGoalHint => 'Set a goal and keep at it until done';
+
+  @override
+  String get agentCmdSchedule => 'Schedule';
+
+  @override
+  String get agentCmdScheduleHint => 'Schedule a task';
+
+  @override
+  String get agentCmdBrowser => 'Browser';
+
+  @override
+  String get agentCmdBrowserHint => 'Open and read web pages in a browser';
 
   @override
   String get agentWelcomeStarting => 'Starting…';
+
+  @override
+  String get agentIntroClaude => 'A coding agent powered by Claude';
+
+  @override
+  String get agentIntroCodex => 'OpenAI\'s coding agent';
+
+  @override
+  String get agentIntroAgy => 'Google\'s coding agent';
+
+  @override
+  String get agentIntroPi => 'A lightweight open-source coding agent';
+
+  @override
+  String get agentTipDetails => 'Tap the title at the top for progress, subagents and changes';
+
+  @override
+  String get agentTipHistory => 'Past sessions are in the sidebar; tap one to pick it up';
 
   @override
   String get agentSuggestExplain => 'Explain this project';

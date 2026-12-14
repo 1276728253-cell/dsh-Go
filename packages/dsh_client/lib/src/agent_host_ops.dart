@@ -157,3 +157,53 @@ class AgentHandoff {
   /// Commands it ran and how they exited (an exit code is not a passed test).
   final List<({String title, int? exitCode, bool failed})> checks;
 }
+
+/// What an open session has loaded on the Host: its MCP servers, skills,
+/// subagents and instruction files (`inventory`). Older Hosts answer
+/// `agent-backends/unknown-op` or `agent-backends/unsupported`.
+class AgentInventory {
+  const AgentInventory({
+    this.mcpServers = const [],
+    this.skills = const [],
+    this.subagents = const [],
+    this.instructionFiles = const [],
+  });
+
+  factory AgentInventory.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    // A row without its name (a file without its path) is left out.
+    List<T> rows<T>(String name, String id, T Function(JsonMap row, String id) read) => [
+      for (final row in asListOrEmpty(map[name]).map(asMapOrEmpty))
+        if (asString(row[id]) case final value? when value.isNotEmpty) read(row, value),
+    ];
+    return AgentInventory(
+      mcpServers: rows('mcpServers', 'name', (row, name) => (
+        name: name,
+        status: asString(row['status']) ?? 'pending',
+        toolCount: asInt(row['toolCount']),
+        scope: asString(row['scope']),
+      )),
+      skills: rows('skills', 'name', (row, name) => (
+        name: name,
+        description: asString(row['description']),
+        scope: asString(row['scope']),
+      )),
+      subagents: rows('subagents', 'name', (row, name) => (name: name, description: asString(row['description']))),
+      instructionFiles: rows('instructionFiles', 'path', (row, path) => (
+        path: path,
+        scope: asString(row['scope']) ?? 'project',
+        exists: asBool(row['exists']) ?? false,
+      )),
+    );
+  }
+
+  /// [status]: `connected`, `failed`, `pending`, `needs-auth` or `disabled`;
+  /// [scope]: `project`, `user` or `local`, when the agent tells.
+  final List<({String name, String status, int? toolCount, String? scope})> mcpServers;
+  final List<({String name, String? description, String? scope})> skills;
+  final List<({String name, String? description})> subagents;
+
+  /// CLAUDE.md / AGENTS.md the session reads; [scope] `project` or `user`. One
+  /// that does not exist yet is created by saving it.
+  final List<({String path, String scope, bool exists})> instructionFiles;
+}

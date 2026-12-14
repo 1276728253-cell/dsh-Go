@@ -3344,6 +3344,24 @@ abstract class L10n {
   /// **'OpenAI 官方，或兼容 Responses 接口的服务'**
   String get agentApiKeyCodexHint;
 
+  /// No description provided for @agentApiKeyUseGemini.
+  ///
+  /// In zh, this message translates to:
+  /// **'用 Gemini API Key'**
+  String get agentApiKeyUseGemini;
+
+  /// No description provided for @agentApiKeyGeminiHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 Google AI Studio 创建的 Key'**
+  String get agentApiKeyGeminiHint;
+
+  /// No description provided for @agentApiKeyGeminiHelper.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 Google AI Studio 创建；只保存在主机上，保存后不会再显示'**
+  String get agentApiKeyGeminiHelper;
+
   /// No description provided for @agentApiKeyNewChatsOnly.
   ///
   /// In zh, this message translates to:
@@ -3842,12 +3860,6 @@ abstract class L10n {
   /// **'登录'**
   String get agentSlashLoginLabel;
 
-  /// No description provided for @agentSlashModeLabel.
-  ///
-  /// In zh, this message translates to:
-  /// **'模式'**
-  String get agentSlashModeLabel;
-
   /// No description provided for @agentSlashModeHint.
   ///
   /// In zh, this message translates to:
@@ -3878,29 +3890,11 @@ abstract class L10n {
   /// **'看看上下文用了多少'**
   String get agentSlashContextHint;
 
-  /// No description provided for @agentSlashStatusLabel.
-  ///
-  /// In zh, this message translates to:
-  /// **'会话'**
-  String get agentSlashStatusLabel;
-
-  /// No description provided for @agentSlashStatusHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'模型、账号和用量'**
-  String get agentSlashStatusHint;
-
   /// No description provided for @agentHandoffTitle.
   ///
   /// In zh, this message translates to:
   /// **'换个 Agent 接着做'**
   String get agentHandoffTitle;
-
-  /// No description provided for @agentHandoffHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'把这次的进展带过去，你看过再发'**
-  String get agentHandoffHint;
 
   /// No description provided for @agentHandoffIntro.
   ///
@@ -4226,12 +4220,6 @@ abstract class L10n {
   /// **'生成 {file}'**
   String agentControlInit(String file);
 
-  /// No description provided for @agentControlInitHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'读一遍项目，写下构建方式和约定'**
-  String get agentControlInitHint;
-
   /// No description provided for @agentControlTasks.
   ///
   /// In zh, this message translates to:
@@ -4441,6 +4429,174 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'加一个支持 ACP 的命令行 agent'**
   String get agentCustomEntryHint;
+
+  /// No description provided for @agentInventoryGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'扩展与指令'**
+  String get agentInventoryGroup;
+
+  /// No description provided for @agentInventoryMcp.
+  ///
+  /// In zh, this message translates to:
+  /// **'MCP 服务器'**
+  String get agentInventoryMcp;
+
+  /// No description provided for @agentInventorySkills.
+  ///
+  /// In zh, this message translates to:
+  /// **'技能与子代理'**
+  String get agentInventorySkills;
+
+  /// No description provided for @agentInventoryInstructions.
+  ///
+  /// In zh, this message translates to:
+  /// **'指令文件'**
+  String get agentInventoryInstructions;
+
+  /// No description provided for @agentInventoryAll.
+  ///
+  /// In zh, this message translates to:
+  /// **'MCP 服务器、技能和指令文件'**
+  String get agentInventoryAll;
+
+  /// No description provided for @agentInventoryLater.
+  ///
+  /// In zh, this message translates to:
+  /// **'开一次对话后可看'**
+  String get agentInventoryLater;
+
+  /// No description provided for @agentInventoryUpdateHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要更新主机'**
+  String get agentInventoryUpdateHost;
+
+  /// No description provided for @agentInventoryUpdateHostHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新主机上的 DSH Go 后就能看到'**
+  String get agentInventoryUpdateHostHint;
+
+  /// No description provided for @agentInventoryFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没读到'**
+  String get agentInventoryFailed;
+
+  /// No description provided for @agentInventoryCount.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{{count} 个}}'**
+  String agentInventoryCount(int count);
+
+  /// No description provided for @agentInventoryNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有'**
+  String get agentInventoryNone;
+
+  /// No description provided for @agentInventoryNoMcp.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有连上 MCP 服务器'**
+  String get agentInventoryNoMcp;
+
+  /// No description provided for @agentInventoryNoSkills.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有技能和子代理'**
+  String get agentInventoryNoSkills;
+
+  /// No description provided for @agentInventoryNoInstructions.
+  ///
+  /// In zh, this message translates to:
+  /// **'没有指令文件'**
+  String get agentInventoryNoInstructions;
+
+  /// No description provided for @agentInventoryNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次对话里 {name} 加载的内容。'**
+  String agentInventoryNote(String name);
+
+  /// No description provided for @agentMcpConnected.
+  ///
+  /// In zh, this message translates to:
+  /// **'已连接'**
+  String get agentMcpConnected;
+
+  /// No description provided for @agentMcpFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接失败'**
+  String get agentMcpFailed;
+
+  /// No description provided for @agentMcpPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'连接中'**
+  String get agentMcpPending;
+
+  /// No description provided for @agentMcpNeedsAuth.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要登录'**
+  String get agentMcpNeedsAuth;
+
+  /// No description provided for @agentMcpDisabled.
+  ///
+  /// In zh, this message translates to:
+  /// **'已停用'**
+  String get agentMcpDisabled;
+
+  /// No description provided for @agentMcpTools.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{{count} 个工具}}'**
+  String agentMcpTools(int count);
+
+  /// No description provided for @agentScopeProject.
+  ///
+  /// In zh, this message translates to:
+  /// **'项目'**
+  String get agentScopeProject;
+
+  /// No description provided for @agentScopeUser.
+  ///
+  /// In zh, this message translates to:
+  /// **'用户'**
+  String get agentScopeUser;
+
+  /// No description provided for @agentScopeLocal.
+  ///
+  /// In zh, this message translates to:
+  /// **'本地'**
+  String get agentScopeLocal;
+
+  /// No description provided for @agentInstructionNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有，保存后创建'**
+  String get agentInstructionNew;
+
+  /// No description provided for @agentInstructionPlaceholder.
+  ///
+  /// In zh, this message translates to:
+  /// **'写给 Agent 的说明，比如构建方式和约定'**
+  String get agentInstructionPlaceholder;
+
+  /// No description provided for @agentInstructionLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没读到这个文件'**
+  String get agentInstructionLoadFailed;
+
+  /// No description provided for @agentInstructionSaveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没保存上：{error}'**
+  String agentInstructionSaveFailed(String error);
 
   /// No description provided for @agentSettingsTitle.
   ///
@@ -4694,17 +4850,317 @@ abstract class L10n {
   /// **'这台主机还不支持 API Key，更新主机上的 DSH Go 后再试'**
   String get agentApiKeysUnsupported;
 
-  /// No description provided for @agentWelcomeSubtitle.
+  /// No description provided for @agentSlashGroupApp.
   ///
   /// In zh, this message translates to:
-  /// **'在主机上运行，离开这里也会接着做完'**
-  String get agentWelcomeSubtitle;
+  /// **'App'**
+  String get agentSlashGroupApp;
+
+  /// No description provided for @agentSlashModelHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'换模型和思考深度'**
+  String get agentSlashModelHint;
+
+  /// No description provided for @agentSlashDetailsLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'详情'**
+  String get agentSlashDetailsLabel;
+
+  /// No description provided for @agentSlashDetailsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'进度、子代理和改动'**
+  String get agentSlashDetailsHint;
+
+  /// No description provided for @agentSlashHistoryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'接着做之前的会话'**
+  String get agentSlashHistoryHint;
+
+  /// No description provided for @agentCmdCost.
+  ///
+  /// In zh, this message translates to:
+  /// **'花费'**
+  String get agentCmdCost;
+
+  /// No description provided for @agentCmdCostHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看这次会话花了多少'**
+  String get agentCmdCostHint;
+
+  /// No description provided for @agentCmdUsage.
+  ///
+  /// In zh, this message translates to:
+  /// **'用量'**
+  String get agentCmdUsage;
+
+  /// No description provided for @agentCmdUsageHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看额度用了多少'**
+  String get agentCmdUsageHint;
+
+  /// No description provided for @agentCmdReview.
+  ///
+  /// In zh, this message translates to:
+  /// **'审查'**
+  String get agentCmdReview;
+
+  /// No description provided for @agentCmdReviewHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'审查改动，找出问题'**
+  String get agentCmdReviewHint;
+
+  /// No description provided for @agentCmdSecurityReview.
+  ///
+  /// In zh, this message translates to:
+  /// **'安全审查'**
+  String get agentCmdSecurityReview;
+
+  /// No description provided for @agentCmdSecurityReviewHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'检查改动里的安全问题'**
+  String get agentCmdSecurityReviewHint;
+
+  /// No description provided for @agentCmdPrComments.
+  ///
+  /// In zh, this message translates to:
+  /// **'PR 评论'**
+  String get agentCmdPrComments;
+
+  /// No description provided for @agentCmdPrCommentsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'读一下 PR 上的评论'**
+  String get agentCmdPrCommentsHint;
+
+  /// No description provided for @agentCmdMcp.
+  ///
+  /// In zh, this message translates to:
+  /// **'MCP'**
+  String get agentCmdMcp;
+
+  /// No description provided for @agentCmdMcpHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看连上的 MCP 服务器'**
+  String get agentCmdMcpHint;
+
+  /// No description provided for @agentCmdAgents.
+  ///
+  /// In zh, this message translates to:
+  /// **'子代理'**
+  String get agentCmdAgents;
+
+  /// No description provided for @agentCmdAgentsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看派出去的子代理'**
+  String get agentCmdAgentsHint;
+
+  /// No description provided for @agentCmdMemory.
+  ///
+  /// In zh, this message translates to:
+  /// **'记忆'**
+  String get agentCmdMemory;
+
+  /// No description provided for @agentCmdMemoryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑写给它的长期说明'**
+  String get agentCmdMemoryHint;
+
+  /// No description provided for @agentCmdTodos.
+  ///
+  /// In zh, this message translates to:
+  /// **'待办'**
+  String get agentCmdTodos;
+
+  /// No description provided for @agentCmdTodosHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看现在的待办'**
+  String get agentCmdTodosHint;
+
+  /// No description provided for @agentCmdExport.
+  ///
+  /// In zh, this message translates to:
+  /// **'导出'**
+  String get agentCmdExport;
+
+  /// No description provided for @agentCmdExportHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'把这次对话导出成文本'**
+  String get agentCmdExportHint;
+
+  /// No description provided for @agentCmdHooks.
+  ///
+  /// In zh, this message translates to:
+  /// **'钩子'**
+  String get agentCmdHooks;
+
+  /// No description provided for @agentCmdHooksHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'工具调用前后自动跑的命令'**
+  String get agentCmdHooksHint;
+
+  /// No description provided for @agentCmdPlugin.
+  ///
+  /// In zh, this message translates to:
+  /// **'插件'**
+  String get agentCmdPlugin;
+
+  /// No description provided for @agentCmdPluginHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'安装和管理插件'**
+  String get agentCmdPluginHint;
+
+  /// No description provided for @agentCmdAddDir.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加目录'**
+  String get agentCmdAddDir;
+
+  /// No description provided for @agentCmdAddDirHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'再给它一个能访问的目录'**
+  String get agentCmdAddDirHint;
+
+  /// No description provided for @agentCmdDiff.
+  ///
+  /// In zh, this message translates to:
+  /// **'改动'**
+  String get agentCmdDiff;
+
+  /// No description provided for @agentCmdDiffHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看工作区里还没提交的改动'**
+  String get agentCmdDiffHint;
+
+  /// No description provided for @agentCmdPlan.
+  ///
+  /// In zh, this message translates to:
+  /// **'计划'**
+  String get agentCmdPlan;
+
+  /// No description provided for @agentCmdPlanHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'先出方案，再动手'**
+  String get agentCmdPlanHint;
+
+  /// No description provided for @agentCmdMention.
+  ///
+  /// In zh, this message translates to:
+  /// **'提及文件'**
+  String get agentCmdMention;
+
+  /// No description provided for @agentCmdMentionHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'把一个文件加进对话'**
+  String get agentCmdMentionHint;
+
+  /// No description provided for @agentCmdUndo.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤销'**
+  String get agentCmdUndo;
+
+  /// No description provided for @agentCmdUndoHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'撤回上一轮的改动'**
+  String get agentCmdUndoHint;
+
+  /// No description provided for @agentCmdGoal.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标'**
+  String get agentCmdGoal;
+
+  /// No description provided for @agentCmdGoalHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'定个目标，一直做到完成'**
+  String get agentCmdGoalHint;
+
+  /// No description provided for @agentCmdSchedule.
+  ///
+  /// In zh, this message translates to:
+  /// **'定时'**
+  String get agentCmdSchedule;
+
+  /// No description provided for @agentCmdScheduleHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'安排一个定时任务'**
+  String get agentCmdScheduleHint;
+
+  /// No description provided for @agentCmdBrowser.
+  ///
+  /// In zh, this message translates to:
+  /// **'浏览器'**
+  String get agentCmdBrowser;
+
+  /// No description provided for @agentCmdBrowserHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'用浏览器打开和查看网页'**
+  String get agentCmdBrowserHint;
 
   /// No description provided for @agentWelcomeStarting.
   ///
   /// In zh, this message translates to:
   /// **'正在启动…'**
   String get agentWelcomeStarting;
+
+  /// No description provided for @agentIntroClaude.
+  ///
+  /// In zh, this message translates to:
+  /// **'由 Claude 驱动的编程 Agent'**
+  String get agentIntroClaude;
+
+  /// No description provided for @agentIntroCodex.
+  ///
+  /// In zh, this message translates to:
+  /// **'OpenAI 的编程 Agent'**
+  String get agentIntroCodex;
+
+  /// No description provided for @agentIntroAgy.
+  ///
+  /// In zh, this message translates to:
+  /// **'Google 的编程 Agent'**
+  String get agentIntroAgy;
+
+  /// No description provided for @agentIntroPi.
+  ///
+  /// In zh, this message translates to:
+  /// **'轻量的开源编程 Agent'**
+  String get agentIntroPi;
+
+  /// No description provided for @agentTipDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'点顶部的标题，看进度、子代理和改动'**
+  String get agentTipDetails;
+
+  /// No description provided for @agentTipHistory.
+  ///
+  /// In zh, this message translates to:
+  /// **'之前的会话在侧栏里，点一下就能接着做'**
+  String get agentTipHistory;
 
   /// No description provided for @agentSuggestExplain.
   ///

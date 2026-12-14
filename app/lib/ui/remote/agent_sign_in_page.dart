@@ -68,8 +68,15 @@ import 'agent_api_keys_page.dart';
   };
 }
 
-/// Claude Code and Codex can run on an API key instead of their account.
-bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex';
+/// Claude, Codex and agy (a Gemini key) can run on an API key instead of their account.
+bool agentTakesKeys(String backend) => backend == 'claude' || backend == 'codex' || backend == 'acp:agy';
+
+/// Where [backend]'s API keys come from, under the rows that lead to them.
+String agentApiKeyHint(L10n l10n, String backend) => switch (backend) {
+  'claude' => l10n.agentApiKeyClaudeHint,
+  'acp:agy' => l10n.agentApiKeyGeminiHint,
+  _ => l10n.agentApiKeyCodexHint,
+};
 
 class AgentSignInPage extends ConsumerStatefulWidget {
   const AgentSignInPage({super.key, required this.backendId, this.choose = false});
@@ -451,17 +458,14 @@ class _AgentSignInPageState extends ConsumerState<AgentSignInPage> {
           icon: AppIcons.terminal,
           title: l10n.agentSignInTerminal,
           subtitle: accountOk ? l10n.agentApiKeyAccountSignedIn : l10n.agentSignInTerminalOnce,
-          trailing: accountOk ? const SelectedMark() : null,
+          // agy on a Gemini key: the key row has the check.
+          trailing: accountOk && !keyActive ? const SelectedMark() : null,
         ),
       if (agentTakesKeys(_id))
         ListPageRow(
           icon: AppIcons.apiKey,
-          title: l10n.agentApiKeyUse,
-          subtitle: keyActive
-              ? agentSignInSummary(l10n, backend, keys: keys).text
-              : _id == 'claude'
-              ? l10n.agentApiKeyClaudeHint
-              : l10n.agentApiKeyCodexHint,
+          title: _id == 'acp:agy' ? l10n.agentApiKeyUseGemini : l10n.agentApiKeyUse,
+          subtitle: keyActive ? agentSignInSummary(l10n, backend, keys: keys).text : agentApiKeyHint(l10n, _id),
           trailing: keyActive ? const SelectedMark() : null,
           chevron: true,
           onTap: idle ? () => unawaited(_openKeys()) : null,

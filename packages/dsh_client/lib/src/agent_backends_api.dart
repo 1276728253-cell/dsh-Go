@@ -567,6 +567,15 @@ class AgentChannel {
 
   Future<JsonMap> account(String key) async => asMapOrEmpty(await request('account', {'key': key}));
 
+  Future<AgentInventory> inventory(String key) async => AgentInventory.fromJson(await request('inventory', {'key': key}));
+
+  /// One of [inventory]'s instruction files; empty when it does not exist yet.
+  Future<String> instructionFile(String key, String path) async =>
+      asString(asMapOrEmpty(await request('instruction-file', {'key': key, 'path': path}))['text']) ?? '';
+
+  Future<void> saveInstructionFile(String key, String path, String text) =>
+      request('instruction-file-save', {'key': key, 'path': path, 'text': text});
+
   Future<List<AgentCommand>> commands(String key) async => asListOrEmpty(
     asMapOrEmpty(await request('commands', {'key': key}))['commands'],
   ).map(AgentCommand.fromJson).toList(growable: false);
@@ -586,9 +595,10 @@ class AgentChannel {
       AgentApiKeys.fromJson(await request('api-keys', {'backend': backend}));
 
   /// Saves [key] (one already saved under [name] is replaced) and runs new sessions on it.
-  Future<AgentApiKeys> saveApiKey(String backend, {required String name, required String baseUrl, required String key,
+  /// An agy (Gemini) key has no [baseUrl] or [model].
+  Future<AgentApiKeys> saveApiKey(String backend, {required String name, String? baseUrl, required String key,
     String? model}) async => AgentApiKeys.fromJson(await request('api-key-save', {
-      'backend': backend, 'name': name, 'baseUrl': baseUrl, 'key': key, 'model': ?model}));
+      'backend': backend, 'name': name, 'baseUrl': ?baseUrl, 'key': key, 'model': ?model}));
 
   /// New sessions run on the key [id]; null goes back to the account sign-in.
   Future<AgentApiKeys> useApiKey(String backend, String? id) async =>

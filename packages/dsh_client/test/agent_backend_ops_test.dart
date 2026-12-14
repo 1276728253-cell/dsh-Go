@@ -150,12 +150,15 @@ void main() {
     await channel.useApiKey('claude', 'deepseek');
     await channel.removeApiKey('claude', 'deepseek');
     await channel.apiKeys('codex');
+    // A Gemini key for agy is a name and the key alone.
+    await channel.saveApiKey('acp:agy', name: 'Gemini', key: 'AIza-secret');
     expect(socket.sent.map((r) => {...r}..remove('id')), [
       {'op': 'api-key-save', 'backend': 'claude', 'name': 'DeepSeek', 'baseUrl': 'https://api.deepseek.com/anthropic', 'key': 'sk-secret'},
       {'op': 'api-key-use', 'backend': 'claude', 'keyId': null},
       {'op': 'api-key-use', 'backend': 'claude', 'keyId': 'deepseek'},
       {'op': 'api-key-remove', 'backend': 'claude', 'keyId': 'deepseek'},
       {'op': 'api-keys', 'backend': 'codex'},
+      {'op': 'api-key-save', 'backend': 'acp:agy', 'name': 'Gemini', 'key': 'AIza-secret'},
     ]);
   });
 
@@ -211,6 +214,29 @@ void main() {
       final raw = fields['cost'] as Map<String, Object?>?;
       expect((cost?.amount, cost?.currency, cost?.source), (raw?['amount'], raw?['currency'], raw?['source']));
     }
+  });
+
+  test('inventory keeps what each row names, and instruction files go up and come back by path', () async {
+    final (socket, channel) = fixture();
+    socket.result = {
+      'mcpServers': [{'name': 'github', 'status': 'connected', 'toolCount': 12, 'scope': 'user'}, {'name': 'figma', 'status': 'needs-auth', 'toolCount': null, 'scope': null}, {'status': 'failed'}],
+      'skills': [{'name': 'pdf', 'description': 'Read PDFs', 'scope': 'user'}],
+      'subagents': [{'name': 'reviewer'}],
+      'instructionFiles': [{'path': '/w/CLAUDE.md', 'scope': 'project', 'exists': false}],
+    };
+    final inventory = await channel.inventory('claude/s');
+    expect(inventory.mcpServers.map((s) => (s.name, s.status, s.toolCount, s.scope)), [('github', 'connected', 12, 'user'), ('figma', 'needs-auth', null, null)]);
+    expect((inventory.skills.single.description, inventory.subagents.single.description), ('Read PDFs', null));
+    expect(inventory.instructionFiles.map((f) => (f.path, f.scope, f.exists)), [('/w/CLAUDE.md', 'project', false)]);
+    socket.result = {'path': '/w/CLAUDE.md', 'text': '# Notes'};
+    expect(await channel.instructionFile('claude/s', '/w/CLAUDE.md'), '# Notes');
+    socket.result = {'path': '/w/CLAUDE.md'};
+    await channel.saveInstructionFile('claude/s', '/w/CLAUDE.md', '# Notes\n');
+    expect(socket.sent.map((r) => {...r}..remove('id')), [
+      {'op': 'inventory', 'key': 'claude/s'},
+      {'op': 'instruction-file', 'key': 'claude/s', 'path': '/w/CLAUDE.md'},
+      {'op': 'instruction-file-save', 'key': 'claude/s', 'path': '/w/CLAUDE.md', 'text': '# Notes\n'},
+    ]);
   });
 
   test('outer request failures stay exceptions and never become successful operation results', () async {

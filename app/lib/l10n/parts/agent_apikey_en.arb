@@ -5,6 +5,9 @@
   "agentApiKeyUse": "Use an API key",
   "agentApiKeyClaudeHint": "Anthropic, or a compatible provider such as DeepSeek, Kimi or Zhipu",
   "agentApiKeyCodexHint": "OpenAI, or a service compatible with the Responses API",
+  "agentApiKeyUseGemini": "Use a Gemini API key",
+  "agentApiKeyGeminiHint": "A key created in Google AI Studio",
+  "agentApiKeyGeminiHelper": "Created in Google AI Studio; kept only on the host and not shown again",
   "agentApiKeyNewChatsOnly": "Changes apply to new chats; chats already open keep theirs.",
   "agentApiKeySwitched": "New chats will use the {name} API key",
   "@agentApiKeySwitched": {

@@ -75,7 +75,6 @@
       }
     }
   },
-  "agentControlInitHint": "读一遍项目，写下构建方式和约定",
   "agentControlTasks": "后台任务",
   "agentControlTasksRunning": "{count} 个后台任务运行中",
   "@agentControlTasksRunning": {

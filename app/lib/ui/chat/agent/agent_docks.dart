@@ -30,7 +30,7 @@ import '../render/ansi_text.dart' show AnsiText;
 import '../run_info.dart' show formatClock, formatSpan;
 import '../usage_sheet.dart' show formatPercent, formatTokens;
 import '../widgets/live_clock.dart';
-import 'agent_session_sheet.dart';
+import 'agent_usage_sheet.dart';
 
 /// A task's name: the first line of its description, else its command.
 String _taskName(AgentTask task) {
@@ -370,7 +370,7 @@ class _LimitStrip extends StatelessWidget {
       final at? => l10n.agentControlLimitResets(formatWhen(at)),
       null => null,
     };
-    void open() => unawaited(showAgentSessionSheet(context, focus: AgentSheetFocus.context));
+    void open() => unawaited(showAgentUsageSheet(context));
     return Semantics(
       button: true,
       label: [title, ?reset].join(l10n.viewListSeparator),

@@ -2,32 +2,47 @@
 // new-chat page (ChatEmptyState) with the agent in its head.
 //
 // ```
-//                 ┌────┐
-//                 │ ✳  │          ← the agent's mark on a quiet tile
-//                 └────┘
-//              Claude Code
-//    在主机上运行，离开这里也会接着做完     ← 「正在启动…」 while it starts
-//             ( ◷ 历史会话 )
+//                   ✳              ← the agent's mark, bare, where the whale tail stands
+//              Claude Agent
+//         由 Claude 驱动的编程 Agent    ← 「正在启动…」 while it starts
+//          ( ▢ 在「dsh-app」中 ⌄ )
 //
 //   ┌ ▣ 讲讲这个项目 ┐ ┌ ▣ 找个 bug 修掉 ┐
 //   └ 结构、入口和运行 ┘ └ 复现、修好再验证 ┘
 //   ┌ ▣ 补几个测试   ┐ ┌ ▣ 看看最近的改动 ┐
 //   └ 挑最缺测试的地方 ┘ └ 提交和本地修改   ┘
+//    💡 点顶部的标题，看进度、子代理和改动   2/7 ›
 // ```
 //
 // While the agent starts, the cards wait dimmed as DSH's do while its engine
-// boots. No tip line: DSH's tips are about DSH.
+// boots. The tips are the ones true of this chat.
+
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
+import '../../../state/agent_backend_state.dart';
+import '../../../state/session_search.dart' show folderLabel;
 import '../../../state/settings_state.dart';
+import '../../../state/workspaces_state.dart' show selectedWorkspaceProvider, workspaceTitle;
 import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
+import '../../workspace/workspace_switcher.dart' show showWorkspaceSheet;
+import '../../workspace/workspaces_page.dart';
 import '../empty_actions.dart';
 import '../empty_state.dart';
 import 'agent_mark.dart';
+
+/// What the agent is, in a few words; null says nothing (a custom agent).
+String? agentIntro(L10n l10n, String backendId) => switch (backendId) {
+  'claude' => l10n.agentIntroClaude,
+  'codex' => l10n.agentIntroCodex,
+  'acp:agy' => l10n.agentIntroAgy,
+  'acp:pi' => l10n.agentIntroPi,
+  _ => null,
+};
 
 class AgentEmptyState extends ConsumerWidget {
   const AgentEmptyState({
@@ -35,7 +50,6 @@ class AgentEmptyState extends ConsumerWidget {
     required this.backendId,
     required this.label,
     required this.opening,
-    required this.onHistory,
     required this.onSuggestion,
   });
 
@@ -46,9 +60,6 @@ class AgentEmptyState extends ConsumerWidget {
 
   /// The agent is starting: the cards wait.
   final bool opening;
-
-  /// 「历史会话」: the agent's past sessions on this Host.
-  final VoidCallback onHistory;
 
   /// A card's prompt.
   final ValueChanged<String> onSuggestion;
@@ -84,24 +95,87 @@ class AgentEmptyState extends ConsumerWidget {
     ),
   ];
 
+  /// DSH's tips that hold here, and the agent chat's own. Claude and Codex
+  /// take a message mid-turn; an ACP agent does not.
+  static List<String> tips(L10n l10n, String backendId) => [
+    l10n.agentTipDetails,
+    l10n.agentTipHistory,
+    l10n.viewTipSlash,
+    l10n.viewTipContextRing,
+    l10n.viewTipQuickPanel,
+    if (!backendId.startsWith('acp:')) ...[l10n.viewTipSteer, l10n.viewTipMidRun],
+  ];
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final compact = DshThemeStyle.of(context).emptyState.layout == ThemeEmptyLayout.compact;
+    // Where the session will start, by its folder's name.
+    final workspace = ref.watch(selectedWorkspaceProvider);
+    final folder = workspace != null
+        ? workspaceTitle(workspace)
+        : folderLabel(ref.watch(agentNewChatCwdProvider)) ?? l10n.viewEmptyHostDefaultDirectory;
     return Align(
       alignment: const Alignment(0, -0.25),
       child: SingleChildScrollView(
         child: ChatEmptyState(
           connected: !opening,
           starting: opening,
-          hero: AgentMark(id: backendId, label: label, size: compact ? 44 : 52, quiet: true),
+          hero: _HeroMark(id: backendId, label: label, size: compact ? 34 : 44),
           title: label,
-          subtitle: opening ? l10n.agentWelcomeStarting : l10n.agentWelcomeSubtitle,
-          action: QuietChip(icon: AppIcons.history, label: l10n.agentBackendHistory, onTap: onHistory),
+          subtitle: opening ? l10n.agentWelcomeStarting : agentIntro(l10n, backendId) ?? '',
+          workspace: folder,
+          onWorkspace: () => showWorkspaceSheet(
+            context,
+            onManage: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const WorkspacesPage())),
+          ),
           suggestions: ref.watch(settingsProvider.select((s) => s.chatSuggestions)) ? suggestions(l10n) : const [],
-          tips: const [],
+          tips: tips(l10n, backendId),
           onSuggestion: (suggestion) => onSuggestion(suggestion.prompt),
         ),
+      ),
+    );
+  }
+}
+
+/// The agent's mark where DSH's whale tail stands: bare, lifted by a soft
+/// shadow of its own shape. An agent without one keeps its lettered tile.
+class _HeroMark extends StatelessWidget {
+  const _HeroMark({required this.id, required this.label, required this.size});
+
+  final String id;
+  final String label;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final mark = agentMarkOf(id, label: label);
+    if (mark == null) return AgentMark(id: id, label: label, size: size + 8, quiet: true);
+    final theme = Theme.of(context);
+    Widget image(Color? tint) => Image.asset(
+      mark.asset,
+      width: size,
+      height: size,
+      filterQuality: FilterQuality.medium,
+      color: tint ?? (mark.mono ? theme.colorScheme.onSurface : null),
+      colorBlendMode: tint != null || mark.mono ? BlendMode.srcIn : null,
+      excludeFromSemantics: true,
+    );
+    return ExcludeSemantics(
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: Transform.translate(
+              offset: Offset(0, size * 0.06),
+              child: ImageFiltered(
+                imageFilter: ImageFilter.blur(sigmaX: size * 0.09, sigmaY: size * 0.09),
+                child: image(Colors.black.withValues(alpha: theme.brightness == Brightness.dark ? 0.45 : 0.16)),
+              ),
+            ),
+          ),
+          image(null),
+        ],
       ),
     );
   }

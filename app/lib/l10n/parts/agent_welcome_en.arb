@@ -1,6 +1,11 @@
 {
-  "agentWelcomeSubtitle": "Runs on the host and finishes even if you leave",
   "agentWelcomeStarting": "Starting…",
+  "agentIntroClaude": "A coding agent powered by Claude",
+  "agentIntroCodex": "OpenAI's coding agent",
+  "agentIntroAgy": "Google's coding agent",
+  "agentIntroPi": "A lightweight open-source coding agent",
+  "agentTipDetails": "Tap the title at the top for progress, subagents and changes",
+  "agentTipHistory": "Past sessions are in the sidebar; tap one to pick it up",
   "agentSuggestExplain": "Explain this project",
   "agentSuggestExplainHint": "How it's built and run",
   "agentSuggestExplainPrompt": "Read the project in this folder and explain what it does, how the code is organized, where it starts, and how to run it locally.",

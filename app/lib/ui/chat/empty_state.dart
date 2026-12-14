@@ -24,7 +24,10 @@ class ChatSuggestion {
       _prompt = prompt,
       _defaultIndex = null;
 
-  const ChatSuggestion._default(this.icon, this._defaultIndex, this.tint) : _label = null, _prompt = null, _detail = null;
+  const ChatSuggestion._default(this.icon, this._defaultIndex, this.tint)
+    : _label = null,
+      _prompt = null,
+      _detail = null;
 
   final IconData icon;
   final SuggestionTint tint;
@@ -165,7 +168,6 @@ class ChatEmptyState extends StatelessWidget {
     this.hero,
     this.title,
     this.subtitle,
-    this.action,
   });
 
   final bool connected;
@@ -212,12 +214,8 @@ class ChatEmptyState extends StatelessWidget {
   final String? title;
 
   /// In place of the subtitle in every state, shown even where the theme
-  /// hides the connected one.
+  /// hides the connected one; empty shows none.
   final String? subtitle;
-
-  /// A quiet chip for the slot under the subtitle when neither a primary pill
-  /// nor the workspace chip takes it, starting included (an agent's 「历史会话」).
-  final Widget? action;
 
   /// 测试注入;默认取当前时间。
   final DateTime? now;
@@ -260,9 +258,9 @@ class ChatEmptyState extends StatelessWidget {
       color: theme.colorScheme.onSurface,
     );
     final greetingStyle = emptySpec.useReadingFontForGreeting
-        ? themeStyle.readingTextStyle(baseGreeting).copyWith(
-            fontSize: (compact ? 24 : 32) * themeStyle.typography.headingScale,
-          )
+        ? themeStyle
+              .readingTextStyle(baseGreeting)
+              .copyWith(fontSize: (compact ? 24 : 32) * themeStyle.typography.headingScale)
         : baseGreeting;
     final effectiveSlotGap = compact ? 10.0 : slotGap;
     final effectiveOptionsGap = compact ? 8.0 : optionsGap;
@@ -314,7 +312,7 @@ class ChatEmptyState extends StatelessWidget {
               onTapHint: l10n.viewEmptySwitchWorkspace,
             ),
           )
-        : action;
+        : null;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: sideMargin),
@@ -328,10 +326,11 @@ class ChatEmptyState extends StatelessWidget {
               // The pet stands on the composer below: one mascot a screen,
               // so the still whale tail fades while the pet is drawn. Its
               // room stays, so nothing moves when the pet comes and goes.
+              // A page's own head stands where the whale tail does.
               if (hero case final hero?)
                 enter(
                   Padding(
-                    padding: EdgeInsets.only(bottom: compact ? 8 : 18),
+                    padding: EdgeInsets.only(bottom: compact ? 8 : 12),
                     child: onLine(Align(alignment: blockAlign, child: hero)),
                   ),
                 )
@@ -371,7 +370,7 @@ class ChatEmptyState extends StatelessWidget {
                   ),
                 ),
               ),
-              if (emptySpec.showConnectedSubtitle || !connected || this.subtitle != null) ...[
+              if (subtitle.isNotEmpty && (emptySpec.showConnectedSubtitle || !connected || this.subtitle != null)) ...[
                 const SizedBox(height: 4),
                 enter(
                   onLine(
@@ -516,12 +515,7 @@ class ChatEmptyState extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       if (suggestions.isNotEmpty)
-        SuggestionCards(
-          suggestions: suggestions,
-          enabled: connected,
-          onSuggestion: onSuggestion,
-          firstIndex: order,
-        ),
+        SuggestionCards(suggestions: suggestions, enabled: connected, onSuggestion: onSuggestion, firstIndex: order),
       if (connected && tipList.isNotEmpty) ...[
         const SizedBox(height: tipGap),
         FadeSlideIn(
@@ -570,6 +564,7 @@ class _CollapsibleSuggestionsState extends State<_CollapsibleSuggestions> {
       Feel.tick();
       setState(() => _open = !_open);
     }
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,

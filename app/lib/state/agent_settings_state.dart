@@ -14,6 +14,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'agent_backend_state.dart';
 import 'connection_state.dart';
 import 'hosts_state.dart';
 
@@ -31,6 +32,20 @@ final agentApiKeysProvider = FutureProvider.autoDispose.family<AgentApiKeys?, St
   } finally {
     unawaited(channel.dispose());
   }
+}, retry: (_, _) => null);
+
+/// An answer from a Host older than the op it was asked.
+bool agentOpUnsupported(Object? error) =>
+    error is DshRemoteException &&
+    (error.code == 'agent-backends/unknown-op' || error.code == 'agent-backends/unsupported');
+
+/// What the open conversation with [backend] has loaded (its MCP servers,
+/// skills, subagents and instruction files); null without one. Fails with
+/// [agentOpUnsupported] on an older Host.
+final agentInventoryProvider = FutureProvider.autoDispose.family<AgentInventory?, String>((ref, backend) async {
+  final key = ref.watch(agentChatProvider.select((v) => v.backendId == backend ? v.session?.key : null));
+  if (key == null) return null;
+  return ref.read(agentChatProvider.notifier).inventory();
 }, retry: (_, _) => null);
 
 /// Installs [backend] on the Host (again, when it is there already). [onLine]
