@@ -258,6 +258,13 @@ void main() {
     });
   });
 
+  test('grouped formats preserve large exponential values', () {
+    expect(formatSheetNumber(1e21, '#,##0'), '1e+21');
+    expect(formatSheetNumber(-1e21, '#,##0.00'), '-1e+21');
+    expect(formatSheetNumber(1.25e21, '#,##0.00'), '1.25e+21');
+    expect(formatSheetNumber(1e20, '#,##0'), '100,000,000,000,000,000,000');
+  });
+
   test('number formats', () {
     expect(formatSheetNumber(3, null), '3');
     expect(formatSheetNumber(0.1 + 0.2, 'General'), '0.3');
