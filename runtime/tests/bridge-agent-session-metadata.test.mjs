@@ -74,3 +74,16 @@ test('explicit empty metadata is kept instead of reviving an older value', async
   session.emit([title('')]);
   assert.deepEqual(metadata(snapshot()), { model: '', title: '' });
 });
+
+test('a ready event supplies the saved title and a later omitted title does not erase it', async t => {
+  const { session, snapshot } = await fixture(t, [{ ...ready('initial'), title: 'Saved project' }]);
+  assert.equal(snapshot().title, 'Saved project');
+  session.emit([ready('next')]);
+  assert.deepEqual(metadata(snapshot()), { model: 'next', title: 'Saved project' });
+});
+
+test('an explicitly empty ready title clears the previous title', async t => {
+  const { session, snapshot } = await fixture(t, [ready('initial'), title('Old project')]);
+  session.emit([{ ...ready('next'), title: '' }]);
+  assert.deepEqual(metadata(snapshot()), { model: 'next', title: '' });
+});
