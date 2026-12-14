@@ -571,10 +571,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         });
       }
     });
-    // A create failure belongs to its host, and another host may keep the
-    // client (an unknown SSH host falls back to this one).
-    ref.listenManual(activeHostProvider, (_, _) {
-      if (_localError != null) setState(() => _localError = null);
+    // A create, and its failure, belong to their host, and another host may
+    // keep the client (an unknown SSH host falls back to this one).
+    ref.listenManual(activeHostProvider, (previous, next) {
+      if (previous == next || (_creating == null && _localError == null)) return;
+      setState(() {
+        _creating = null;
+        _localError = null;
+      });
     });
     // Saved drafts arrive a moment after launch.
     ref.listenManual(draftStoreProvider.select((s) => s.loaded), (_, loaded) {

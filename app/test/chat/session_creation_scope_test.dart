@@ -384,6 +384,29 @@ void main() {
     }
   });
 
+  for (final fail in [true, false]) {
+    testWidgets('a create still pending when the host changes is not the new host\'s (${fail ? 'failed' : 'made'})', (
+      tester,
+    ) async {
+      final c = await _CreationHarness.start(tester);
+      try {
+        await c.typeAndSend(tester, 'hello');
+        expect(c.busy(tester), isTrue);
+        // Same client: an unknown SSH host falls back to this one.
+        c.h.container.read(activeHostProvider.notifier).select(const HostRef.ssh('gone'));
+        await pumpFrames(tester);
+        expect(c.busy(tester), isFalse);
+        c.sessions.finish(0, error: fail ? const DshRemoteException('gateway/internal', 'EACCES old host') : null);
+        await pumpFrames(tester);
+        expect(find.byType(ErrorBanner), findsNothing);
+        expect(c.selected, isNull);
+        expect(c.input(tester), 'hello');
+      } finally {
+        await c.close(tester);
+      }
+    });
+  }
+
   testWidgets('a disposed creation cannot alter the remounted page or release its new creation', (tester) async {
     final c = await _CreationHarness.start(tester);
     try {
