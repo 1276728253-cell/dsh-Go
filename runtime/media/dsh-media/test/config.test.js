@@ -111,7 +111,8 @@ test('catalog entries have explicit evidence, conservative supported dimensions 
       const source = CATALOG.sources.find(item => item.id === id);
       assert.ok(source);
       assert.equal(source.level, 'official-page-read');
-      assert.match(source.retrieved ?? source.verifiedAt, /^2026-10-(28|30)$/);
+      if (id === 'silicon-video-minimax-h3') assert.equal(source.verifiedAt, '2026-12-14');
+      else assert.match(source.retrieved ?? source.verifiedAt, /^2026-10-(28|30)$/);
     }
     for (const [ratio, size] of Object.entries(model.aspectSizes)) {
       const [a, b] = ratio.split(':').map(Number);
@@ -215,7 +216,7 @@ test('catalog publishes exactly the eight provider presets the settings page off
     ['siliconflow-image', '硅基流动 · 图片', 'SiliconFlow · Image', 'siliconflow', 'silicon-image',
       'https://api.siliconflow.cn', '', ['Qwen/Qwen-Image', 'Qwen/Qwen-Image-Edit-2509'], 'image', 'siliconflow'],
     ['siliconflow-video', '硅基流动 · 视频', 'SiliconFlow · Video', 'siliconflow', 'silicon-video',
-      'https://api.siliconflow.cn', '', ['Wan-AI/Wan2.2-T2V-A14B', 'Wan-AI/Wan2.2-I2V-A14B'], 'video', 'siliconflow'],
+      'https://api.siliconflow.cn', '', ['MiniMaxAI/MiniMax-H3'], 'video', 'siliconflow'],
     ['openai-image', 'OpenAI · 图片', 'OpenAI · Image', 'openai', 'openai-gpt-image',
       'https://api.openai.com/v1', '', ['gpt-image-2', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-flare'], 'image', 'openai'],
     ['gemini-image', 'Gemini · 图片', 'Gemini · Image', 'gemini', 'openai-compatible',
