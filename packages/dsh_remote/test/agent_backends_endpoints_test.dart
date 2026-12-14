@@ -178,6 +178,36 @@ void main() {
     expect(f.host.closes, 0);
   });
 
+  for (final nextKey in [_key, 'codex/next']) {
+    test('a new attachment waits for the pending channel loss notification: $nextKey', () async {
+      final f = _Fixture(), order = <String>[];
+      await f.channel.attach(_key);
+      await f.channel.attach('codex/other');
+      await _turn();
+      final sub = f.channel.pushes.listen((push) {
+        if (push is AgentChannelDown) order.add('down');
+      });
+      addTearDown(sub.cancel);
+      final next = Completer<AgentAttachment>();
+      // Losing one attached stream retires the other. Start the next attach
+      // in that cleanup's microtask, before the deferred Down event.
+      f.host.afterClose = () => scheduleMicrotask(() {
+        unawaited(f.channel.attach(nextKey).then<void>((attachment) {
+          order.add('attachment');
+          next.complete(attachment);
+        }, onError: (Object error, StackTrace stack) => next.completeError(error, stack)));
+      });
+      final rpc = f.rpcs.single;
+      rpc.failWatch(rpc.watches.entries.singleWhere((entry) => entry.value == _key).key);
+      expect((await next.future).session.key, nextKey);
+      await _turn();
+      expect(order, ['down', 'attachment']);
+      expect(rpc.watches.values, [nextKey]);
+      expect(f.host.opens, 0);
+      expect(f.host.submissions, 0);
+    });
+  }
+
   test('disposing while open is in flight does not start a late watch or repeat open', () async {
     final f = _Fixture(), hold = _Gate();
     f.host.holdReply = hold;
@@ -266,6 +296,7 @@ class _Host {
   var imageReads = 0;
   String imagePayload = 'AQMFBw==';
   void Function()? afterOpen;
+  void Function()? afterClose;
   void Function(_Rpc, String)? afterWatch;
   _Gate? holdWatch;
   _Gate? holdReply;
@@ -273,8 +304,8 @@ class _Host {
   RemoteRpcException? watchFailure;
   RemoteRpcException? imageFailureOnce;
 
-  Map<String, Object?> snapshot() => {
-    'key': _key, 'backendId': 'codex', 'sessionId': 'live', 'cwd': '/work', 'status': 'idle',
+  Map<String, Object?> snapshot([String key = _key]) => {
+    'key': key, 'backendId': 'codex', 'sessionId': key.split('/').last, 'cwd': '/work', 'status': 'idle',
     'capabilities': <String, Object?>{}, 'events': List<Map<String, Object?>>.of(log),
   };
 }
@@ -296,6 +327,13 @@ class _Rpc implements RemoteRpcClient {
   void item(String id, Object? value) => _events.add(RemoteEvent('harness.remote.frame',
       {'streamId': id, 'hasValue': true, 'value': value}));
 
+  void failWatch(String id) {
+    watches.remove(id);
+    _events.add(RemoteEvent('harness.remote.stream.closed', {
+      'streamId': id, 'reason': 'failed', 'failure': {'code': 'watch-overflow', 'message': 'fixture watch ended'},
+    }));
+  }
+
   @override
   Future<Object?> call(String method, Object? params, {Duration? timeout}) async {
     final p = (params! as Map<String, Object?>).cast<String, Object?>();
@@ -312,7 +350,11 @@ class _Rpc implements RemoteRpcClient {
     }
     if (method == 'harness.remote.stream.close') {
       final id = p['streamId']! as String;
-      closedStreams.add(id); watches.remove(id); return null;
+      closedStreams.add(id); watches.remove(id);
+      final afterClose = host.afterClose;
+      host.afterClose = null;
+      afterClose?.call();
+      return null;
     }
     if (method == 'harness.remote.stream.open') {
       final id = p['streamId']! as String;
@@ -326,7 +368,8 @@ class _Rpc implements RemoteRpcClient {
         final hold = host.holdWatch;
         host.holdWatch = null;
         if (hold != null) { hold.id = id; hold.entered.complete(); await hold.release.future; }
-        item(id, host.badSnapshot ? {'op': 'events', 'key': _key, 'events': []} : {'op': 'attached', ...host.snapshot()});
+        item(id, host.badSnapshot ? {'op': 'events', 'key': watches[id], 'events': []} :
+            {'op': 'attached', ...host.snapshot(request['key']! as String)});
         host.afterWatch?.call(this, id);
       }
       return null;

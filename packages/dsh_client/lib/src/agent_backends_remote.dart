@@ -58,7 +58,7 @@ class _AgentRemoteChannel {
   final _watches = <String, _AgentRemoteWatch>{};
   final _pending = <_AgentRemoteOperation>{};
   bool _closed = false;
-  int _epoch = 0;
+  Future<void>? _pendingDown;
   Stream<AgentChannelPush> get pushes => _pushes.stream;
 
   Future<Object?> request(String op, Map<String, Object?> args, {required Duration timeout}) async {
@@ -105,11 +105,15 @@ class _AgentRemoteChannel {
     return result;
   }
 
-  Future<Object?> _attach(String key, _AgentRemoteOperation operation) {
+  Future<Object?> _attach(String key, _AgentRemoteOperation operation) async {
     if (key.isEmpty) throw const DshRemoteException('agent-backends/bad-request', 'key is required');
+    // Existing attachment loss must reach listeners before a replacement
+    // snapshot. A new key must also preserve the loss of other attachments.
+    final pendingDown = _pendingDown;
+    if (pendingDown != null) await pendingDown;
+    if (_closed || !operation.current) throw const DshClosedException('agent attachment is no longer current');
     final previous = _watches[key];
     if (previous != null) unawaited(_remove(previous, const DshClosedException('agent attachment replaced')));
-    _epoch++;
     final watch = _AgentRemoteWatch(key, client.mux.open(agentBackendsWatchEndpoint, {'request': {'key': key}}));
     operation.watch = watch;
     _watches[key] = watch;
@@ -151,7 +155,7 @@ class _AgentRemoteChannel {
     }
     switch (frame['op']) {
       case 'events':
-        if (frame['events'] is! List) {
+        if (frame['events'] is! List<Object?>) {
           _lost(watch, const DshProtocolException('agent watch returned invalid events'));
           return;
         }
@@ -172,9 +176,15 @@ class _AgentRemoteChannel {
     if (!watch.attached) { unawaited(_remove(watch, error)); return; }
     // AgentChannelDown means all this channel's attachments were lost.
     // It never closes another AgentChannel or the shared mux.
+    final delivered = Completer<void>();
+    final pendingDown = delivered.future;
+    _pendingDown = pendingDown;
     for (final current in _watches.values.toList()) { unawaited(_remove(current, error)); }
-    final epoch = ++_epoch;
-    Timer.run(() { if (!_closed && _epoch == epoch) _pushes.add(const AgentChannelDown()); });
+    Timer.run(() {
+      if (!_closed) _pushes.add(const AgentChannelDown());
+      if (identical(_pendingDown, pendingDown)) _pendingDown = null;
+      delivered.complete();
+    });
   }
 
   Future<void> _detach(String key) async {
