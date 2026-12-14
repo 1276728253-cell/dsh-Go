@@ -7,60 +7,110 @@ import { test } from 'node:test';
 import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/agents/dsh-ask.js';
 
 const reply = text => ({ type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text }] } } } });
+const ended = (seq, kind = 'completed', message) => ({ type: 'turn/end', seq, data: { reason: { kind, ...(message ? { error: { message } } : {}) } } });
+const idle = (cursor, text) => ({ reason: 'idle', state: { cursor }, output: { records: text === undefined ? [] : [reply(text)] } });
+const never = signal => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
 
+// `ends` are turn/end events; a page only shows those up to the request's throughSeq.
 function controller(waits, ends = []) {
   const calls = [];
+  let created = 0;
   return {
     calls,
-    async events() { return { records: ends.map(event => ({ type: 'event', event })) }; },
-    async create(request) { calls.push(['create', request]); return { sessionId: 's1' }; },
-    async state() { return { cursor: 4 }; },
-    async prompt(request) { calls.push(['prompt', request.sessionId, request.content[0].text]); return { accepted: true }; },
+    status: { cursor: 4, running: false, queue: [], pendingInput: [] },
+    async events(request) { return { records: ends.filter(event => event.seq <= request.throughSeq).map(event => ({ type: 'event', event })) }; },
+    async create(request) { calls.push(['create', request]); return { sessionId: `s${++created}` }; },
+    async state() { return this.status; },
+    async prompt(request) { calls.push(['prompt', request.sessionId, request.content[0].text]); this.requestId = request.requestId; return { accepted: true }; },
     async wait(request) { calls.push(['wait', request.afterSeq]); return waits.shift(); },
     async cancel(request) { calls.push(['cancel', request.sessionId]); },
+    async updateQueue(request) { calls.push(['remove', request.itemId]); },
   };
 }
+
+const ask = (dsh, prompt, sessionId) => askDsh(dsh, { prompt, sessionId, cwd: '/w' }, new AbortController().signal);
 
 test('askDsh runs one turn in a new session and returns the final reply', async () => {
   const dsh = controller([
     { reason: 'timeout', state: { cursor: 4 }, output: { records: [] } },
-    { reason: 'idle', state: { cursor: 5 }, output: { records: [] } }, // queued, no turn yet
+    idle(5), // queued, no turn yet
     { reason: 'idle', state: { cursor: 9 }, output: { records: [reply('42'), reply('earlier')] } },
-  ], [{ type: 'turn/end', seq: 2, data: { reason: { kind: 'completed' } } }]);
-  const answer = await askDsh(dsh, { prompt: 'six times seven?', cwd: '/w' }, new AbortController().signal);
-  assert.deepEqual(answer, { sessionId: 's1', reason: 'idle', text: '42' });
+  ], [ended(2), ended(9)]);
+  assert.deepEqual(await ask(dsh, 'six times seven?'), { sessionId: 's1', reason: 'idle', text: '42' });
   assert.deepEqual(dsh.calls, [['create', { cwd: '/w' }], ['prompt', 's1', 'six times seven?'], ['wait', 4], ['wait', 4], ['wait', 4]]);
 });
 
-test('a turn that ends in an error is reported as failed with its message', async () => {
-  const dsh = controller([{ reason: 'idle', state: { cursor: 8 }, output: { records: [] } }],
-    [{ type: 'turn/end', seq: 7, data: { reason: { kind: 'error', error: { message: 'no model' } } } }]);
-  assert.deepEqual(await askDsh(dsh, { prompt: 'hi', cwd: '/w' }, new AbortController().signal),
-    { sessionId: 's1', reason: 'failed', text: 'no model' });
+test('a turn that ends in an error fails, even after a partial reply', async () => {
+  const bare = controller([idle(8)], [ended(7, 'error', 'no model')]);
+  assert.deepEqual(await ask(bare, 'hi'), { sessionId: 's1', reason: 'failed', text: 'no model' });
+  const partial = controller([idle(8, 'half an answer')], [ended(7, 'error', 'context overflow')]);
+  assert.deepEqual(await ask(partial, 'hi'), { sessionId: 's1', reason: 'failed', text: 'context overflow' });
 });
 
-test('an empty prompt only waits on the named session; a cancelled ask stops its turn', async () => {
-  const waiting = controller([{ reason: 'input-required', state: { cursor: 5 }, output: { records: [] } }]);
-  assert.deepEqual(await askDsh(waiting, { prompt: '', sessionId: 's7' }, new AbortController().signal),
-    { sessionId: 's7', reason: 'input-required', text: '' });
-  assert.deepEqual(waiting.calls, [['wait', 4]]);
+test('the turn ending is read at the wait cursor, not past it', async () => {
+  // The next turn already failed when the ending is read; this one completed.
+  const dsh = controller([idle(8, 'done')], [ended(7), ended(11, 'error', 'later')]);
+  assert.deepEqual(await ask(dsh, 'hi'), { sessionId: 's1', reason: 'idle', text: 'done' });
+});
 
-  const abort = new AbortController();
-  const stuck = controller([]);
-  stuck.wait = async (_request, signal) => new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
-  const asking = askDsh(stuck, { prompt: 'long job', cwd: '/w' }, abort.signal);
-  setImmediate(() => abort.abort());
-  await assert.rejects(asking);
-  assert.deepEqual(stuck.calls.at(-1), ['cancel', 's1']);
+test('an empty prompt only waits; a busy session takes no new prompt', async () => {
+  const dsh = controller([{ reason: 'input-required', state: { cursor: 5 }, output: { records: [] } }]);
+  dsh.status = { cursor: 4, running: true, queue: [], pendingInput: ['approval'] };
+  assert.deepEqual(await ask(dsh, '', 's7'), { sessionId: 's7', reason: 'input-required', text: '' });
+  await assert.rejects(ask(dsh, 'another task', 's7'), { code: 'dsh-session-busy' });
+  assert.deepEqual(dsh.calls, [['wait', 4]]);
+});
+
+test('an abandoned ask withdraws its queued prompt, or stops its running turn', async () => {
+  const run = async queued => {
+    const dsh = controller([]);
+    dsh.wait = async (_request, signal) => never(signal);
+    const abort = new AbortController();
+    const asking = askDsh(dsh, { prompt: 'long job', sessionId: 's1' }, abort.signal);
+    setImmediate(() => {
+      if (queued) dsh.status = { ...dsh.status, queue: [{ id: 'other', rpcId: 'x' }, { id: 'mine', rpcId: dsh.requestId }] };
+      abort.abort();
+    });
+    await assert.rejects(asking);
+    return dsh.calls.at(-1);
+  };
+  assert.deepEqual(await run(true), ['remove', 'mine']);
+  assert.deepEqual(await run(false), ['cancel', 's1']);
+});
+
+async function localAsk(entry, prompt, sessionId) {
+  const response = await fetch(entry.env.DSH_ASK_URL, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${entry.env.DSH_ASK_TOKEN}` },
+    body: JSON.stringify({ prompt, sessionId, contextId: entry.env.DSH_ASK_CONTEXT }),
+  });
+  return { status: response.status, body: await response.json() };
+}
+
+test('an agent keeps its DSH session across calls and reopens, until it ends', async t => {
+  const dsh = controller(Array.from({ length: 5 }, (_, i) => idle(8 + i * 4, `reply ${i}`)), [8, 12, 16, 20, 24].map(seq => ended(seq)));
+  const ask = createDshAsk(() => dsh);
+  t.after(() => ask.close());
+  const scope = new AbortController();
+  const first = await ask.server('/a', { key: 'acp:agy/a', signal: scope.signal });
+  const [one, two] = await Promise.all([localAsk(first, 'one'), localAsk(first, 'two')]);
+  assert.deepEqual([one.body, two.body].map(body => [body.sessionId, body.text]), [['s1', 'reply 0'], ['s1', 'reply 1']]);
+  assert.equal((await localAsk(first, 'explicit', 'chosen')).body.sessionId, 'chosen');
+  scope.abort();
+  assert.equal((await localAsk(first, 'too late')).status, 410);
+  const reopened = await ask.server('/a', { key: 'acp:agy/a', signal: new AbortController().signal });
+  assert.equal((await localAsk(reopened, 'after reopen')).body.sessionId, 'chosen');
+  const other = await ask.server('/b', { key: 'acp:agy/b', signal: new AbortController().signal });
+  assert.equal((await localAsk(other, 'other agent')).body.sessionId, 's2');
+  assert.deepEqual(dsh.calls.filter(call => call[0] === 'prompt').map(call => call[1]), ['s1', 's1', 'chosen', 'chosen', 's2']);
 });
 
 test('the lent MCP server answers ask_dsh through the loopback endpoint, which wants its token', async t => {
-  const dsh = controller([{ reason: 'idle', state: { cursor: 6 }, output: { records: [reply('done')] } }]);
+  const dsh = controller([idle(6, 'done')], [ended(6)]);
   const ask = createDshAsk(() => dsh);
   t.after(() => ask.close());
-  const entry = await ask.server('/project');
+  const entry = await ask.server('/project', { key: 'acp:agy/p', signal: new AbortController().signal });
   assert.equal(entry.name, 'dsh');
-  assert.equal(entry.env.DSH_ASK_CWD, '/project');
   assert.equal((await fetch(entry.env.DSH_ASK_URL, { method: 'POST', body: '{}' })).status, 404);
 
   const child = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -74,8 +124,22 @@ test('the lent MCP server answers ask_dsh through the loopback endpoint, which w
 
   assert.equal((await call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} })).result.serverInfo.name, 'dsh');
   assert.deepEqual((await call(2, 'tools/list', {})).result.tools.map(tool => tool.name), ['ask_dsh']);
-  const result = (await call(3, 'tools/call', { name: 'ask_dsh', arguments: { prompt: 'finish it' } })).result;
+  const result = (await call(3, 'tools/call', { name: 'ask_dsh', arguments: { prompt: 'finish it' }, _meta: { progressToken: 0 } })).result;
   assert.equal(result.content[0].text, 'done\n\n(DSH session_id: s1)');
   assert.deepEqual(dsh.calls[0], ['create', { cwd: '/project' }]);
   assert.equal((await call(4, 'server/discover', {})).error.code, -32601);
+
+  // Closing its input (the agent exiting) drops an outstanding call and withdraws the DSH work.
+  dsh.wait = async (_request, signal) => never(signal);
+  const asked = new Promise(resolve => {
+    const prompt = dsh.prompt;
+    dsh.prompt = async request => { const accepted = await prompt.call(dsh, request); resolve(); return accepted; };
+  });
+  child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'ask_dsh', arguments: { prompt: 'slow' } } })}\n`);
+  await asked;
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  child.stdin.end();
+  await exited;
+  for (let i = 0; i < 100 && dsh.calls.at(-1)[0] !== 'cancel'; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(dsh.calls.at(-1), ['cancel', 's1']);
 });

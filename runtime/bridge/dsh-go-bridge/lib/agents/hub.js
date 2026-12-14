@@ -31,6 +31,7 @@ import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
+import { AgentLogin } from './login.js';
 import { SessionCost } from './session-cost.js';
 
 export { AgentError };
@@ -73,12 +74,13 @@ export class AgentHub {
   #closing = new Set();
   #installing = new Map();
   #stopInstall = new AbortController();
+  #login = new AgentLogin({ onComplete: id => this.#detected.delete(id) });
   #reaper;
   #load;
   #mcpServers;
   #disposed = false;
 
-  /** `mcpServers(cwd)`: the host's MCP servers a session opened in `cwd` gets (dsh-ask.js). */
+  /** `mcpServers(cwd, context)`: MCP servers a session opened in `cwd` gets (dsh-ask.js); `context.key` is set once it opens, `context.signal` ends with it. */
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
@@ -255,16 +257,24 @@ export class AgentHub {
     }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
-    const mcpServers = await this.#mcpServers?.(cwd);
-    const session = await backend.open(target, this.#host(backendId, cwd, locale, mcpServers));
+    const mcpScope = new AbortController();
+    const context = { key: undefined, signal: mcpScope.signal };
+    let session;
+    try {
+      session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, context)));
+    } catch (error) {
+      mcpScope.abort();
+      throw error;
+    }
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
       // The backend resolved the target to a session that is already live.
+      mcpScope.abort();
       await session.dispose().catch(() => {});
       return key;
     }
     const live = {
-      key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
+      key, backendId, session, mcpScope, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
       model: null, title: null,
@@ -278,6 +288,7 @@ export class AgentHub {
       history = await session.history();
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
+      mcpScope.abort();
       live.unsubscribe?.();
       await session.dispose().catch(() => {});
       throw error;
@@ -288,6 +299,7 @@ export class AgentHub {
     live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     this.#live.set(key, live);
+    context.key = key;
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
       if (fresh.length) this.#receive(live, fresh);
@@ -501,6 +513,12 @@ export class AgentHub {
     return {};
   }
 
+  /** Signs a backend's CLI in on this host, before any session (login.js). */
+  authBackend(backend, action, loginId) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    return this.#login.auth(backend, action, loginId);
+  }
+
   async close(key) {
     const live = this.#live.get(key);
     if (live === undefined) return;
@@ -515,7 +533,7 @@ export class AgentHub {
     this.#disposed = true;
     clearInterval(this.#reaper);
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
@@ -550,6 +568,7 @@ export class AgentHub {
 
   /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
   #retire(live, disposeBackend) {
+    live.mcpScope.abort();
     const closing = (async () => {
       if (disposeBackend) await live.session.dispose().catch(() => {});
       await live.staged.dispose().catch(error => this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? error})`));
