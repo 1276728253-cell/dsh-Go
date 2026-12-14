@@ -220,3 +220,21 @@ tool call/result 只按同一 parentCallId、turn、step 和 callId 关联；若
 injected、system.prompt、compaction 文本、任意 custom/native 数据和未结算流片段不进入包。即使包中包含命令输出或用户原话，它们也只是待确认的源材料；包本身不授予目标后端执行权限。
 
 成功回执按现有通道 **4 MiB UTF-8** 消息上限检查，包括 id 与信封；超限返回 `handoff-too-large`，不暗中截断、不换协议、不发送到其他后端。key 不属于 live session 返回既有 `not-live`。本协议只交付结构化包，不声称客户端的确认界面已实现。
+
+## 自定义 ACP 后端
+
+owner 在 Agent channel 使用以下操作，回执仍为 `{id,ok,result|error}`：
+
+| op | 输入 | result |
+|---|---|---|
+| `custom-agents` | 无 | `{agents:[{id,label,command,args}]}` |
+| `custom-agent-add` | `agent:{label,command,args:string[]}` | `{id,label,command,args}` |
+| `custom-agent-remove` | `backend:<自定义后端id>` | `{}` |
+
+id 由主机分配为 `acp:custom-<uuid>`，重启后不变，不能用此接口改写预设。label、command 不可为空，字符串不得含 NUL；参数数组原样交给 ACP 工厂，桥不拼 shell 命令。只存这三个字段，env、凭据、MCP 设置不经此接口。
+
+注册仅保存配置；`custom-agents` 仅读配置。常规后端列表会像预设一样探测命令，并给自定义行带 `custom:true`。检测和新建会话仍执行主机上的外部程序；没有自动提交、协议切换或输入重试。App 编辑界面由调用方实现。
+
+配置保存在 Agent 数据目录的 `custom-acp.json`，中枢串行读写，写临时文件后替换；文件损坏报 `custom-agents-invalid`，不会被空列表覆盖。外部手工编辑在重启后生效。
+
+删除只撤销注册，已运行会话仍可按原 key attach，或以原 sessionId resume 到同一个活进程；不会关闭进程、删除历史或重发输入。之后新建该后端进程报 `unknown-backend`；要结束原会话仍显式使用 `close`。删除不存在或预设 id 报 `unknown-custom-agent`。
