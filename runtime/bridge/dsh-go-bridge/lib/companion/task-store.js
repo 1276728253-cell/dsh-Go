@@ -591,7 +591,7 @@ export class CompanionTaskStore {
         if (receipt && fingerprint(result.report) !== fingerprint(notes.candidate.report))
           throw taskError(409, 'conflict', 'The original workbook report changed');
         this.settle(record, step, {state: receipt ? result.state : 'done', reason: receipt ? result.reason : null,
-          result: {artifactId: artifact.artifactId, ...(receipt ? {report: clone(result.report)} : {})}, elapsedMs: result.elapsedMs});
+          result: {artifactId: artifact.artifactId, ...(receipt ? {report: result.report} : {})}, elapsedMs: result.elapsedMs});
         step.finishFingerprint = fingerprint({artifactId: artifact.artifactId});
         record.state = result.state ?? 'done'; record.waitReason = result.reason ?? null; record.approval = null;
         return await this.commit(record);
