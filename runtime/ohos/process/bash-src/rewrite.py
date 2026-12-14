@@ -661,6 +661,13 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(index, 'return a!==null&&(o===null||o.mtime<a.mtime)',
            'return a!==null&&(o===null||(o.mtimeMs??o.mtime)<(a.mtimeMs??a.mtime))')
 
+    # The stdin getter retains its batch; consume it at the first "-" operand.
+    fold = 'chunks/chunk-Y62SXZKJ.js'
+    change(fold, 'let l="";if(u.length===0)',
+           'let l="",ohosStdinRead=!1;if(u.length===0)')
+    change(fold, 'let t=r.fs.resolvePath(r.cwd,e),o=await r.fs.readFile(t);if(o===null)',
+           'let o=e==="-"?(ohosStdinRead?"":(ohosStdinRead=!0,p(r.stdin)??"")):await r.fs.readFile(r.fs.resolvePath(r.cwd,e));if(o===null)')
+
     notice = ('/* Modified for dsh-go OHOS: permission diagnostics, typed output and statement delivery.\n'
               ' * Derived from just-bash 3.6.0; Apache-2.0. See LICENSE and PROVENANCE.json. */\n')
     return {name: (notice + text).encode('utf-8') for name, text in texts.items()}
