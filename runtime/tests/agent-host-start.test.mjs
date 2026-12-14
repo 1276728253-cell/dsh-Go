@@ -5,11 +5,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { AgentHub as BridgeAgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const create = { backendId: 'codex', target: { kind: 'create', cwd: '/w' } };
 
-function fixture(t, hooks = {}) {
+function fixture(t, hooks = {}, Hub = AgentHub) {
   const root = mkdtempSync(join(tmpdir(), 'agent-start-'));
   const sessions = [];
   const backend = { id: 'codex', async open(target) {
@@ -24,7 +25,7 @@ function fixture(t, hooks = {}) {
     await hooks.open?.(session);
     return session;
   } };
-  const hub = new AgentHub({ dataRoot: root, maxLive: 1, load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }) });
+  const hub = new Hub({ dataRoot: root, maxLive: 1, load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [], closeAllCodexHubs: hooks.unload }) });
   t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
   return { hub, sessions };
 }
@@ -127,3 +128,23 @@ test('an explicit close interleaved with opening retains its process slot until 
   }
   assert.ok(observations.every(row => row.processesBeforeDisposal === 1), JSON.stringify(observations));
 });
+
+// Releasing sessions leaves the vendor's shared Codex process to the async module unload.
+for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeAgentHub]]) {
+  test(`${name}: dispose waits for the shared backend to close`, async t => {
+    const unload = Promise.withResolvers();
+    let unloading = false;
+    const { hub } = fixture(t, { unload: () => { unloading = true; return unload.promise; } }, Hub);
+    await hub.start(create);
+    let disposed = false;
+    const stopped = hub.dispose().then(() => { disposed = true; });
+    try {
+      while (!unloading) await tick();
+      await tick();
+      assert.equal(disposed, false);
+    } finally {
+      unload.resolve();
+      await stopped;
+    }
+  });
+}

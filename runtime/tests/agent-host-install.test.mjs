@@ -9,6 +9,8 @@ import { test } from 'node:test';
 
 const run = promisify(execFile);
 const hubUrl = new URL('../agent-host/lib/agents/hub.js', import.meta.url).href;
+const bridgeHubUrl = new URL('../bridge/dsh-go-bridge/lib/agents/hub.js', import.meta.url).href;
+const diagnosticLogUrl = new URL('../agent-host/lib/diagnostic-log.js', import.meta.url).href;
 const WINDOWS = process.platform === 'win32';
 const fakeManager = `
 const fs = require('node:fs');
@@ -32,6 +34,7 @@ if (process.env.STUBBORN) {
   return;
 }
 console.log('package:' + id);
+if (process.env.EXTRA_OUTPUT) console.log(process.env.EXTRA_OUTPUT);
 for (const spec of packages) {
   const split = spec.lastIndexOf('@');
   const pkg = spec.slice(0, split), version = spec.slice(split + 1);
@@ -74,7 +77,8 @@ async function fixture(body, options = {}) {
       process.execPath = ${JSON.stringify(node)};
       const fs = await import('node:fs');
       const {join} = await import('node:path');
-      const {AgentHub} = await import(${JSON.stringify(hubUrl)});
+      const {AgentHub} = await import(${JSON.stringify(options.bridge ? bridgeHubUrl : hubUrl)});
+      const {createDiagnosticLog} = await import(${JSON.stringify(diagnosticLogUrl)});
       const root = ${JSON.stringify(root)}, bin = ${JSON.stringify(bin)};
       const command = name => join(bin, name + (process.platform === 'win32' ? '.cmd' : ''));
       let releaseOld, enteredOld;
@@ -92,12 +96,15 @@ async function fixture(body, options = {}) {
         },
         async open() {throw new Error('installation must not open a session');},
       });
-      const hub = new AgentHub({dataRoot:join(root,'data'),load:async()=>({
+      const diagnostics = [];
+      const dataRoot = join(root,'data');
+      const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
+      const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
         ACP_PRESETS:[{key:'pi',label:'Pi'},{key:'agy',label:'Antigravity'}],createAcpBackend:spec=>backend('acp:'+spec.key),
         useClaudeSdkModule(){},
       })});
-      try {${body}} finally {await hub.dispose();}
+      try {${body}} finally {await hub.dispose();await diagnosticLog.close();}
     `;
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], {
       timeout: 20_000,
@@ -106,6 +113,7 @@ async function fixture(body, options = {}) {
         PATH: bin, FIXTURE_ROOT: root,
         SKIP_PACKAGE: options.skipPackage ?? '', SKIP_COMMAND: options.skipCommand ?? '',
         STUBBORN: options.stubborn ? '1' : '', FAIL_DOWNLOAD: options.failDownload ? '1' : '', OLD_DETECT: options.oldDetect ? '1' : '',
+        EXTRA_OUTPUT: options.output ?? '',
       },
     });
     const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -144,6 +152,29 @@ test('per-backend installs coalesce requests and isolate progress while refreshi
   assert.ok(result.after.filter(row => ['codex', 'acp:pi'].includes(row.id)).every(row => row.installed && row.install === undefined));
 });
 
+for (const bridge of [false, true]) test(`${bridge ? 'bridge' : 'host'} coalesced installation output reaches the diagnostic logger once without credentials`, async () => {
+  const output = 'install detail: Bearer synthetic-install-token; npm_synthetic_key; https://example.invalid/private?token=synthetic-url-token';
+  const result = await fixture(`
+    const first=[],second=[];
+    const results=await Promise.all([
+      hub.install('codex',event=>first.push(event)),hub.install('codex',event=>second.push(event)),
+    ]);
+    await diagnosticLog.close();
+    const disk=fs.readFileSync(join(dataRoot,'logs','agent-host.log'),'utf8');
+    console.log(JSON.stringify({results,first,second,diagnostics,disk}));
+  `, { output, bridge });
+  assert.ok(result.results.every(value => value.ok));
+  const lines = result.diagnostics.filter(line => line.includes('install detail:'));
+  assert.equal(lines.length, 1, 'one install job emits each output line once, regardless of observers');
+  assert.equal(result.disk.match(/install detail:/g)?.length, 1);
+  for (const line of [...lines, result.disk, ...result.first.map(event => event.text ?? ''), ...result.second.map(event => event.text ?? '')]) {
+    for (const secret of ['synthetic-install-token', 'npm_synthetic_key', 'synthetic-url-token', '/private']) {
+      assert.equal(line.includes(secret), false);
+    }
+  }
+  assert.match(lines[0], /https:\/\/example\.invalid/);
+});
+
 test('disposing settles every backend install after its child exits', async () => {
   const { outcomes, alive } = await fixture(`
     let ready, count=0;
@@ -162,6 +193,23 @@ test('disposing settles every backend install after its child exits', async () =
   assert.deepEqual(alive, [false, false]);
   assert.ok(outcomes.every(result => result.ok === false));
 });
+
+for (const bridge of [false, true]) {
+  test(`${bridge ? 'bridge' : 'host'}: cancellation during final detection cannot report installation success`, async () => {
+    const { result, stages } = await fixture(`
+      const stages=[];
+      const installing=hub.install('codex',event=>stages.push(event.stage));
+      await oldEntered;
+      const disposed=hub.dispose();
+      releaseOld({installed:true});
+      const result=await installing;
+      await disposed;
+      console.log(JSON.stringify({result,stages}));
+    `, { oldDetect: true, bridge });
+    assert.deepEqual({ok:result.ok,stage:stages.at(-1)}, {ok:false,stage:'failed'});
+    assert.match(result.tail.join('\n'), /cancelled/);
+  });
+}
 
 test('agy download failure never runs its script or switches download sources', { skip: WINDOWS }, async () => {
   const { result, calls } = await fixture(`console.log(JSON.stringify({result:await hub.install('acp:agy')}));`, { failDownload: true });

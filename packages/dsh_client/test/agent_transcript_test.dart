@@ -97,6 +97,28 @@ void main() {
     // The opening prompt sits before the turn, not inside it as a steer.
     expect(only<UserChatItem>(transcript).seq, lessThan(turn.startSeq));
     expect(reply.seq, inInclusiveRange(turn.startSeq, turn.endSeq!));
+    expect(reply.key, draft.key);
+  });
+
+  test('a call keeps its row from streamed arguments to its result', () {
+    final transcript = AgentTranscript()
+      ..reset([
+        turnStart(),
+        {'type': 'assistant.attempt.start', 'attemptId': 'a1', 'turn': 1, 'step': 1, 'time': 2},
+        {
+          'type': 'assistant.delta',
+          'attemptId': 'a1',
+          'time': 2,
+          'delta': {'kind': 'tool-args', 'callId': 't', 'name': 'Bash', 'partialJson': '{"command": "l'},
+        },
+      ]);
+    final key = only<ToolChatItem>(transcript).key;
+    transcript.apply([
+      call(2, 't', 'Bash', {'command': 'ls'}),
+    ]);
+    expect(only<ToolChatItem>(transcript).key, key);
+    transcript.apply([result(3, 't', text: 'a')]);
+    expect(only<ToolChatItem>(transcript).key, key);
   });
 
   group('tools use DSH names and arguments', () {
