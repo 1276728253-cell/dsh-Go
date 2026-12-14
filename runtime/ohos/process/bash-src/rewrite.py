@@ -450,6 +450,11 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     # their original text and the existing sorted order.
     change('chunks/chunk-6R4OQQWP.js', 'function E(u,r){',
            'function E(u,r){if(r.keys.length>1&&!r.ignoreLeadingBlanks&&!r.keys.some(n=>["numeric","humanNumeric","versionSort","dictionaryOrder","monthSort"].some(d=>n[d]??r[d]))){let e=new Set;return u.filter(s=>{let i=JSON.stringify(r.keys.map(n=>{let d=v(s,n,r.fieldDelimiter);return(n.ignoreCase??r.ignoreCase)?d.toLowerCase():d}));return e.has(i)?!1:(e.add(i),!0)})}')
+    # A '-' operand is the existing stdin batch, not an empty short-option group.
+    # Consume it once while preserving repeated ordinary file operands.
+    change('chunks/chunk-6R4OQQWP.js',
+           '},l=[];for(let c=0;c<u.length;c++){let t=u[c];if(t==="-r"',
+           '},l=[],ohosStdin=!1;for(let c=0;c<u.length;c++){let t=u[c];if(t==="-"){ohosStdin||(l.push(t),ohosStdin=!0)}else if(t==="-r"')
     # Endpoint tolerance must not admit a starting value outside the directed range.
     change('chunks/chunk-RIIUVFUS.js', 'let s=[],q=t=>',
            'if(a>0?d>l:d<l)return{stdout:"",stderr:"",exitCode:0};let s=[],q=t=>')
