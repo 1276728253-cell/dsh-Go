@@ -49,6 +49,37 @@ async function fixture(t, submit) {
 
 const input = { text: 'hello', clientMessageId: 'message-1' };
 
+test('an explicit close before dispatch refuses every waiter without invoking the old backend', async t => {
+  const { hub, key, calls, session } = await fixture(t);
+  const first = hub.submit(key, input);
+  const duplicate = hub.submit(key, input);
+  const closing = hub.close(key);
+  await closing;
+  const results = await Promise.all([first, duplicate]);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(results, [
+    { accepted: false, reason: 'not-live', dropped: true },
+    { accepted: false, reason: 'not-live', dropped: true },
+  ]);
+  assert.equal(session.status, 'disposed');
+  assert.equal(hub.liveSessions().length, 0);
+});
+
+test('detaching before dispatch preserves the admitted input and its receipt', async t => {
+  const { hub, key, calls, session } = await fixture(t);
+  const attachment = hub.attach(key, () => {});
+  const pending = hub.submit(key, input);
+  attachment.detach();
+  assert.deepEqual(await pending, { accepted: true });
+  assert.equal(calls.length, 1);
+  assert.equal(session.status, 'idle');
+  const reattached = hub.attach(key, () => {});
+  assert.equal(reattached.submissions[0].state, 'accepted');
+  assert.deepEqual(await hub.submit(key, input), { accepted: true });
+  assert.equal(calls.length, 1);
+  reattached.detach();
+});
+
 test('T2: disconnect after submission preserves admission and the eventual receipt for reattach', async t => {
   const entered = Promise.withResolvers();
   const finish = Promise.withResolvers();
