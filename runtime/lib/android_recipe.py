@@ -47,14 +47,18 @@ def recipe_inputs(runtime, version):
                      and (directory != 'bridge' or 'node_modules' not in path.relative_to(root).parts))
 
     paths.add("lib/android_recipe.py")
-    for name in sorted(paths, key=os.fsencode):
+    paths = sorted(paths, key=os.fsencode)
+    file_paths = [name for name in paths if name not in ("patches/pins.json", "patches/series")]
+    # Hash together; GNU escapes filename LFs, but not other line separators.
+    checksums = iter(subprocess.check_output(["sha256sum", "--", *file_paths],
+                                            cwd=runtime).decode().split("\n"))
+    for name in paths:
         if name == "patches/pins.json":
             out.append(pins_digest + "  patches/pins.json\n")
         elif name == "patches/series":
             out.append(series_digest + "  patches/series\n")
         else:
-            out.append(subprocess.check_output(["sha256sum", "--", name],
-                                              cwd=runtime).decode())
+            out.append(next(checksums) + "\n")
     return "".join(out)
 
 
