@@ -180,6 +180,30 @@ test('dispose settles a blocked login check before a device flow can start', asy
   }
 });
 
+test('disposing the hub settles an independent status check after its child closes', async t => {
+  const { root, login, auth } = fixture(t, { withHub: true, holdStatus: true });
+  let outcome;
+  const checking = auth({ backend: 'codex', action: 'status' }).then(
+    value => { outcome = { value }; }, error => { outcome = { error }; },
+  );
+  try {
+    await appeared(root, 'status-ready');
+    const pid = Number(readFileSync(join(root, 'status-ready'), 'utf8'));
+    await login.dispose();
+    const settledAtDispose = outcome !== undefined;
+    let statusAliveAtDispose = true;
+    try { process.kill(pid, 0); }
+    catch (error) { if (error.code !== 'ESRCH') throw error; statusAliveAtDispose = false; }
+    assert.deepEqual({ settledAtDispose, statusAliveAtDispose }, {
+      settledAtDispose: true, statusAliveAtDispose: false,
+    });
+  } finally {
+    writeFileSync(join(root, 'release-status'), '');
+    await checking;
+    await login.dispose();
+  }
+});
+
 test('a device link other than the official page is never shown', async t => {
   const { login } = fixture(t, { url: 'https://example.com/codex/device' });
   const started = await login.auth('codex', 'login');
