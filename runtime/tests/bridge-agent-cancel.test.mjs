@@ -2,11 +2,13 @@
 // outside this test's claim. No real agent process or network.
 //   node --test runtime/tests/bridge-agent-cancel.test.mjs
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
@@ -147,16 +149,16 @@ test('same-target concurrent cancellation shares one call and rejects a conflict
   } finally { await f.cleanup(); }
 });
 
-test('unknown or thrown cancellation remains fenced even after a real end', async () => {
-  for (const throws of [false, true]) {
+test('unknown, failed or thrown cancellation remains fenced even after a real end', async () => {
+  for (const outcome of ['unknown', 'failed', 'throw']) {
     const f = await fixture();
     try {
       const target = f.begin(), reply = f.hold();
       const cancelled = f.hub.cancel(f.key, 'interrupt', target);
       await tick();
-      if (throws) reply.reject(new Error('transport lost'));
-      else reply.resolve({ outcome: 'unknown', stillQueued: ['queued-input'] });
-      assert.equal((await cancelled).outcome, 'unknown');
+      if (outcome === 'throw') reply.reject(new Error('transport lost'));
+      else reply.resolve({ outcome, stillQueued: ['queued-input'] });
+      assert.equal((await cancelled).outcome, outcome === 'throw' ? 'unknown' : outcome);
       f.end();
       const refused = await f.submit();
       assert.equal(refused.accepted, false);
@@ -198,5 +200,91 @@ test('a receipt from a closed instance never appends to or removes its replaceme
     assert.equal(f.snapshot().instanceId, current.instanceId);
     assert.equal(f.snapshot().events.some(event => event.type === 'turn.cancel.receipt'), false);
     assert.equal(f.session.calls.length, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('replacement before dispatch also skips the old cancellation without calling either instance', async () => {
+  const f = await fixture();
+  try {
+    const target = f.begin(), old = f.session;
+    const cancelled = f.hub.cancel(f.key, 'user', target);
+    await f.replace();
+    f.begin();
+    assert.equal((await cancelled).outcome, 'skipped');
+    assert.equal(old.calls.length, 0);
+    assert.equal(f.session.calls.length, 0);
+  } finally { await f.cleanup(); }
+});
+
+test('an overlapping reused adapter number cannot release the cancellation fence', async () => {
+  const f = await fixture();
+  try {
+    const target = f.begin(1), reply = f.hold();
+    const cancelled = f.hub.cancel(f.key, 'user', target);
+    await tick();
+    const next = f.begin(1);
+    reply.resolve({ outcome: 'confirmed', stillQueued: [] });
+    await cancelled;
+    f.end(1);
+    assert.equal(f.snapshot().activeTurn.turnToken, next.turnToken);
+    assert.equal((await f.submit()).dropped, true);
+    assert.throws(() => f.hub.cancel(f.key, 'user', next), error => error.code === 'cancel-pending');
+    assert.equal(f.snapshot().events.filter(event => event.type === 'turn.end').length, 1, 'the real event is still recorded');
+  } finally { await f.cleanup(); }
+});
+
+test('an already-ended target does not hide the end of a later reused adapter number', async () => {
+  const f = await fixture();
+  try {
+    const target = f.begin(1), reply = f.hold();
+    const cancelled = f.hub.cancel(f.key, 'user', target);
+    await tick();
+    f.end(1);
+    f.begin(1);
+    f.end(1);
+    assert.equal(f.snapshot().activeTurn, null);
+    reply.resolve({ outcome: 'confirmed', stillQueued: [] });
+    await cancelled;
+    assert.equal((await f.submit()).accepted, true);
+  } finally { await f.cleanup(); }
+});
+
+class Socket extends EventEmitter {
+  sent = [];
+  pending = new Map();
+  send(text) {
+    const message = JSON.parse(text);
+    this.sent.push(message);
+    if (typeof message.ok === 'boolean') { this.pending.get(message.id)?.(message); this.pending.delete(message.id); }
+  }
+  request(message) {
+    return new Promise(resolve => { this.pending.set(message.id, resolve); this.emit('message', JSON.stringify(message)); });
+  }
+}
+
+test('the channel validates targets and exposes the same active target in attachment and events', async () => {
+  const f = await fixture();
+  try {
+    f.begin();
+    const socket = new Socket();
+    serve(socket, f.hub);
+    const missing = await socket.request({ id: 1, op: 'cancel', key: f.key });
+    assert.equal(missing.error.code, 'cancel-target-required');
+    const malformed = await socket.request({ id: 2, op: 'cancel', key: f.key, target: { instanceId: 12, turnToken: 0 } });
+    assert.equal(malformed.error.code, 'bad-request');
+    assert.equal(f.session.calls.length, 0);
+    const attached = await socket.request({ id: 3, op: 'attach', key: f.key });
+    const target = { instanceId: attached.result.instanceId, turnToken: attached.result.activeTurn.turnToken };
+    const cancelled = await socket.request({ id: 4, op: 'cancel', key: f.key, target });
+    assert.equal(cancelled.ok, true);
+    assert.deepEqual(cancelled.result.target, target);
+    const event = socket.sent.find(message => message.events?.[0]?.type === 'turn.cancel.request');
+    assert.equal(event.instanceId, target.instanceId);
+    assert.equal(event.activeTurn.turnToken, target.turnToken);
+    f.end();
+    assert.equal(socket.sent.at(-1).activeTurn, null);
+    assert.equal((await socket.request({ id: 5, op: 'cancel', key: f.key, target })).result.outcome, 'skipped');
+    assert.equal(f.session.calls.length, 1);
+    socket.emit('close');
   } finally { await f.cleanup(); }
 });

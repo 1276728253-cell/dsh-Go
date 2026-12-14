@@ -9,6 +9,7 @@
 //
 // Nothing here retries: a submission the backend refused is reported as
 // refused, and an input whose delivery is unknown is never sent again.
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
 
@@ -152,10 +153,13 @@ export class AgentHub {
       await session.dispose().catch(() => {});
       return key;
     }
-    const live = { key, backendId, session, log: [], clients: new Set(), lastActive: Date.now() };
+    const live = { key, backendId, session, instanceId: randomUUID(), turnToken: 0, activeTurn: null,
+      cancellation: undefined, log: [], clients: new Set(), lastActive: Date.now() };
     this.#live.set(key, live);
     // Read history and subscribe in one tick: nothing falls between them.
-    live.log.push(...await session.history());
+    const history = await session.history();
+    this.#updateTurns(live, history);
+    live.log.push(...history);
     live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
     return key;
   }
@@ -193,11 +197,64 @@ export class AgentHub {
   async submit(key, input, placement = 'turn') {
     const live = this.#require(key);
     live.lastActive = Date.now();
+    // This is the final bridge boundary before handing a new input to the adapter.
+    if (live.cancellation) return { accepted: false, dropped: true, reason: 'a cancellation is still unsettled for this session' };
     return live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement);
   }
 
-  cancel(key, cause = 'user') {
-    return this.#require(key).session.cancel(cause);
+  cancel(key, cause = 'user', target) {
+    const live = this.#require(key);
+    if (!target && (live.activeTurn || ['running', 'requires-action'].includes(live.session.status))) {
+      throw new AgentError('cancel-target-required', 'cancel requires the observed instanceId and turnToken');
+    }
+    const current = this.#cancelTargetMatches(live, target);
+    if (current && live.cancellation) {
+      const previous = live.cancellation;
+      if (previous.target.turnToken !== target.turnToken) {
+        throw new AgentError('cancel-pending', 'a previous cancellation is still unsettled');
+      }
+      if (previous.cause !== cause) throw new AgentError('cancel-conflict', 'this target already has a cancellation with another cause');
+      return previous.promise;
+    }
+    const record = { cancelId: randomUUID(), target: target ? { ...target } : null, cause,
+      turn: current ? live.activeTurn.turn : undefined, ended: false, receipt: undefined };
+    const request = { type: 'turn.cancel.request', cancelId: record.cancelId, target: record.target, cause, turn: record.turn, time: Date.now() };
+    if (!current) {
+      this.#publish(live, [request]);
+      return Promise.resolve(this.#finishCancel(live, record, { outcome: 'skipped', reason: 'target-no-longer-active' }));
+    }
+    // Reserve before notifying observers or yielding. Recheck at the actual
+    // adapter boundary, since the original turn may finish meanwhile.
+    record.promise = Promise.resolve().then(async () => {
+      if (!this.#cancelTargetMatches(live, record.target)) {
+        return this.#finishCancel(live, record, { outcome: 'skipped', reason: 'target-no-longer-active' });
+      }
+      let receipt;
+      try {
+        receipt = await live.session.cancel(cause);
+      } catch {
+        receipt = { outcome: 'unknown', error: { code: 'cancel-result-unknown', message: 'the backend did not return a cancellation receipt' } };
+      }
+      return this.#finishCancel(live, record, receipt);
+    });
+    live.cancellation = record;
+    this.#publish(live, [request]);
+    return record.promise;
+  }
+
+  #cancelTargetMatches(live, target) {
+    return this.#live.get(live.key) === live && target?.instanceId === live.instanceId
+      && live.activeTurn !== null && target.turnToken === live.activeTurn.turnToken;
+  }
+
+  #finishCancel(live, record, receipt) {
+    const result = { ...receipt, cancelId: record.cancelId, target: record.target };
+    record.receipt = result;
+    if (live.cancellation === record && (result.outcome === 'skipped' || (result.outcome === 'confirmed' && record.ended))) {
+      live.cancellation = undefined;
+    }
+    this.#publish(live, [{ ...result, type: 'turn.cancel.receipt', time: Date.now() }]);
+    return result;
   }
 
   respondPermission(key, requestId, decision) {
@@ -249,6 +306,8 @@ export class AgentHub {
     return {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
+      instanceId: live.instanceId,
+      activeTurn: live.activeTurn ? { ...live.activeTurn } : null,
       cwd: live.session.cwd,
       status: live.session.status,
       model: ready?.model ?? null,
@@ -256,7 +315,36 @@ export class AgentHub {
     };
   }
 
+  #updateTurns(live, batch) {
+    for (const event of batch) {
+      if (event.type === 'turn.start') {
+        live.activeTurn = { turn: event.turn, turnToken: ++live.turnToken };
+      } else if (event.type === 'turn.end') {
+        const active = live.activeTurn, cancellation = live.cancellation;
+        // A reused adapter number cannot identify which overlapping turn ended.
+        if (!cancellation?.ended && active?.turn === event.turn && cancellation?.turn === event.turn
+          && active.turnToken !== cancellation.target.turnToken) continue;
+        if (active?.turn === event.turn) live.activeTurn = null;
+        if (cancellation?.turn === event.turn) {
+          cancellation.ended = true;
+          if (cancellation.receipt?.outcome === 'confirmed') live.cancellation = undefined;
+        }
+      }
+    }
+  }
+
   #receive(live, batch) {
+    if (this.#live.get(live.key) !== live) return;
+    this.#updateTurns(live, batch);
+    this.#publish(live, batch);
+    if (live.session.status === 'disposed') {
+      this.#live.delete(live.key);
+      live.unsubscribe?.();
+      for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
+    }
+  }
+
+  #publish(live, batch) {
     live.lastActive = Date.now();
     for (const event of batch) {
       if (event.type === 'assistant.attempt.end') {
@@ -267,12 +355,11 @@ export class AgentHub {
       live.log.push(event);
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
-    for (const client of live.clients) client({ op: 'events', key: live.key, events: batch });
-    if (live.session.status === 'disposed') {
-      this.#live.delete(live.key);
-      live.unsubscribe?.();
-      for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
-    }
+    // Late receipts remain attached to their old instance's log, never its replacement.
+    if (this.#live.get(live.key) !== live) return;
+    const message = { op: 'events', key: live.key, instanceId: live.instanceId,
+      activeTurn: live.activeTurn ? { ...live.activeTurn } : null, events: batch };
+    for (const client of live.clients) client(message);
   }
 
   #require(key) {

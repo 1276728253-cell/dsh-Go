@@ -182,6 +182,8 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 
 ## 3. 按功能找文件 & 改法速查矩阵
 
+外部 Agent 通道的 `attach` 与事件信封携带 `instanceId` 和 `activeTurn`（`turn`、`turnToken`）。`cancel` 必须指明观察到的 `{instanceId,turnToken}`；过期目标记为 skipped，不调用后端。取消请求与回执独立入日志，confirmed 回执加上会话事件流中目标的 `turn.end` 才解除新输入围栏；不明结果保持围栏。实现见 `runtime/bridge/dsh-go-bridge/lib/agents/hub.js`、`routes.js`，聚焦验证为 `node --test runtime/tests/bridge-agent-cancel.test.mjs`。
+
 | 功能垂线 | UI 入口 | State / 核心逻辑 | Client / Bridge / 原生 / 云端 | 关键契约 / 生成脚本 | 最小验证命令 |
 |---|---|---|---|---|---|
 | **外壳、三模式与深链** | `app/lib/ui/shell/root_gate.dart`、`app/lib/ui/shell/home_shell.dart`、`app/lib/ui/modes/mode_switch.dart`、`app/lib/ui/features/feature_catalog.dart`、`app/lib/ui/settings/slim_mode_section.dart`、`app/lib/ui/onboarding/slim_step.dart` | `app/lib/main.dart`、`app/lib/app.dart`、`app/lib/state/app_mode_state.dart`、`app/lib/state/ui_mode_state.dart`、`app/lib/state/slim_mode_state.dart`、`app/lib/links/page_links.dart`、`app/lib/ui_config/` | `dsh/app`、`dsh/links`、`dsh/shortcuts` | 新页用 `AppPage`；守 `app/test/arch/import_direction_test.dart` 与 `app/test/ui_config/schema_sync_test.dart` | `(cd app && flutter test test/arch/ test/ui_config/schema_sync_test.dart)` |
