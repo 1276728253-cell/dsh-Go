@@ -42,6 +42,7 @@ export function createChildProcessFacade(spawnJob) {
     if (!file) throw new TypeError('file must not be empty');
     args = args.map(value => validText(value, 'argument'));
     if (!options || typeof options !== 'object') throw new TypeError('options must be an object');
+    options = { ...options };
     if (options.detached || options.uid !== undefined || options.gid !== undefined
       || options.serialization !== undefined || options.argv0 !== undefined) unsupported('detached/uid/gid/IPC/argv0');
     if (options.shell) unsupported('spawn shell 选项；请使用 exec 或明确 sh -c');
