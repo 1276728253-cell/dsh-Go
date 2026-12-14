@@ -1,6 +1,6 @@
 // Host login runs against a fake Codex CLI: no network and no real credentials.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,10 +14,17 @@ const fs = require('node:fs'), path = require('node:path');
 const root = process.env.FAKE_CODEX_ROOT, signedIn = path.join(root, 'signed-in');
 const [, , command, flag] = process.argv;
 if (command === 'login' && flag === 'status') {
-  if (fs.existsSync(signedIn)) { console.log('Logged in using ChatGPT'); process.exit(0); }
-  console.log('Not logged in'); process.exit(1);
+  const answer = () => {
+    if (fs.existsSync(signedIn)) { console.log('Logged in using ChatGPT'); process.exit(0); }
+    console.log('Not logged in'); process.exit(1);
+  };
+  if (fs.existsSync(path.join(root, 'hold-status'))) {
+    fs.writeFileSync(path.join(root, 'status-started'), String(process.pid));
+    setInterval(() => { if (fs.existsSync(path.join(root, 'release-status'))) answer(); }, 20);
+  } else answer();
 }
 if (command === 'login' && flag === '--device-auth') {
+  fs.writeFileSync(path.join(root, 'device-started'), String(process.pid));
   const url = process.env.FAKE_CODEX_URL || 'https://auth.openai.com/codex/device';
   process.stdout.write('\\nFollow these steps to sign in with ChatGPT using device code authorization:\\n\\n');
   process.stdout.write('1. Open this link in your browser and sign in to your account\\n   \\x1b[94m' + url + '\\x1b[0m\\n\\n');
@@ -30,8 +37,9 @@ if (command === 'login' && flag === '--device-auth') {
 }
 `;
 
-function fixture(t, { url } = {}) {
+function fixture(t, { url, holdStatus = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-login-'));
+  if (holdStatus) writeFileSync(join(root, 'hold-status'), '');
   const bin = join(root, 'bin');
   mkdirSync(bin);
   if (process.platform === 'win32') {
@@ -92,6 +100,26 @@ test('a login is cancelled only by its own id', async t => {
   assert.equal((await login.auth('codex', 'cancel', started.loginId)).state, 'cancelled');
   const again = await login.auth('codex', 'login');
   assert.notEqual(again.loginId, started.loginId);
+});
+
+test('disposing during the status check settles the login without starting a device flow', async t => {
+  const { root, login } = fixture(t, { holdStatus: true });
+  let outcome;
+  const starting = login.auth('codex', 'login').then(value => { outcome = { value }; }, error => { outcome = { error }; });
+  try {
+    await until(() => existsSync(join(root, 'status-started')), Boolean);
+    const pid = Number(readFileSync(join(root, 'status-started'), 'utf8'));
+    await login.dispose();
+    assert.ok(outcome, 'dispose must settle the pending login status check');
+    assert.equal(outcome.error?.code, 'disposed');
+    assert.equal(existsSync(join(root, 'device-started')), false);
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    await assert.rejects(login.auth('codex', 'login'), { code: 'disposed' });
+  } finally {
+    writeFileSync(join(root, 'release-status'), '');
+    await starting;
+    await login.dispose();
+  }
 });
 
 test('a device link other than the official page is never shown', async t => {
