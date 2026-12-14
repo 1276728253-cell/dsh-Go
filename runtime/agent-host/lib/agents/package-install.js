@@ -1,6 +1,6 @@
 // Package-manager processes shared by local SDK and global CLI installation.
 import { spawn } from 'node:child_process';
-import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 
@@ -21,6 +21,7 @@ export function managerCommand(name) {
     for (const suffix of process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']) {
       const file = join(directory, `${name}${suffix}`);
       try {
+        if (!statSync(file).isFile()) continue;
         accessSync(file, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
         const target = realpathSync(file);
         if (/\.[cm]?js$/.test(target)) return { name, file: process.execPath, args: [target] };
