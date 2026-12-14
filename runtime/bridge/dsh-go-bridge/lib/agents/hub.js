@@ -78,7 +78,22 @@ export class AgentHub {
   #closing = new Set();
   #installing = new Map();
   #stopInstall = new AbortController();
-  #login = new AgentLogin({ onComplete: id => this.#detected.delete(id) });
+  #login = new AgentLogin({
+    onComplete: id => this.#detected.delete(id),
+    agy: async () => {
+      const { module } = await this.#backends();
+      // Auth discovery uses the bare preset, not the selected-key launch getter.
+      const spec = module.ACP_PRESETS.find(preset => preset.key === 'agy');
+      // No dataDir/tokenStore: vendor method preferences and questionnaire keys
+      // must not replace the host-managed key chosen for normal sessions.
+      const host = {
+        cwd: process.cwd(), appVersion: this.#appVersion, locale: () => 'zh', debug: this.#debug,
+        warn: message => this.#logger?.warn?.(`agents: ${cleanAgentDiagnostic(message)}`),
+        stderr: line => this.#logger?.debug?.(`agents[acp:agy]: ${cleanAgentDiagnostic(line)}`),
+      };
+      return signal => module.openAgyAuthentication(spec, host, signal);
+    },
+  });
   #reaper;
   #load;
   #mcpServers;
@@ -574,9 +589,9 @@ export class AgentHub {
   }
 
   /** Signs a backend's CLI in on this host, before any session (login.js). */
-  authBackend(backend, action, loginId, force = false) {
+  authBackend(backend, action, loginId, force = false, methodId) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    return this.#login.auth(backend, action, loginId, force);
+    return this.#login.auth(backend, action, loginId, force, methodId);
   }
 
   async close(key) {
