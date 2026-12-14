@@ -1,6 +1,7 @@
 // Host login runs against a fake Codex CLI: no network and no real credentials.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -14,10 +15,19 @@ const fs = require('node:fs'), path = require('node:path');
 const root = process.env.FAKE_CODEX_ROOT, signedIn = path.join(root, 'signed-in');
 const [, , command, flag] = process.argv;
 if (command === 'login' && flag === 'status') {
-  if (fs.existsSync(signedIn)) { console.log('Logged in using ChatGPT'); process.exit(0); }
-  console.log('Not logged in'); process.exit(1);
+  const answer = () => {
+    if (fs.existsSync(signedIn)) { console.log('Logged in using ChatGPT'); process.exit(0); }
+    console.log('Not logged in'); process.exit(1);
+  };
+  if (fs.existsSync(path.join(root, 'hold-status'))) {
+    const release = () => { if (fs.existsSync(path.join(root, 'release-status'))) answer(); };
+    fs.watch(root, release);
+    fs.writeFileSync(path.join(root, 'status-ready'), String(process.pid));
+    release();
+  } else answer();
 }
 if (command === 'login' && flag === '--device-auth') {
+  fs.writeFileSync(path.join(root, 'device-started'), '');
   const url = process.env.FAKE_CODEX_URL || 'https://auth.openai.com/codex/device';
   process.stdout.write('\\nFollow these steps to sign in with ChatGPT using device code authorization:\\n\\n');
   process.stdout.write('1. Open this link in your browser and sign in to your account\\n   \\x1b[94m' + url + '\\x1b[0m\\n\\n');
@@ -30,8 +40,9 @@ if (command === 'login' && flag === '--device-auth') {
 }
 `;
 
-function fixture(t, { url } = {}) {
+function fixture(t, { url, holdStatus = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-login-'));
+  if (holdStatus) writeFileSync(join(root, 'hold-status'), '');
   const bin = join(root, 'bin');
   mkdirSync(bin);
   if (process.platform === 'win32') {
@@ -67,6 +78,14 @@ async function until(read, done) {
   assert.fail('the fake CLI did not get there');
 }
 
+async function appeared(root, name) {
+  const changes = watch(root);
+  const signal = AbortSignal.timeout(5000);
+  try {
+    while (!existsSync(join(root, name))) await once(changes, 'change', { signal });
+  } finally { changes.close(); }
+}
+
 test('Codex signs in with a device code before any session', async t => {
   const { root, login, completed, finish } = fixture(t);
   assert.equal((await login.auth('codex', 'status')).auth, 'missing');
@@ -92,6 +111,42 @@ test('a login is cancelled only by its own id', async t => {
   assert.equal((await login.auth('codex', 'cancel', started.loginId)).state, 'cancelled');
   const again = await login.auth('codex', 'login');
   assert.notEqual(again.loginId, started.loginId);
+});
+
+test('dispose settles a blocked login check before a device flow can start', async t => {
+  const { root, login, completed } = fixture(t, { holdStatus: true });
+  let outcome;
+  const starting = login.auth('codex', 'login').then(
+    value => { outcome = { value }; }, error => { outcome = { error }; },
+  );
+  try {
+    await appeared(root, 'status-ready');
+    const pid = Number(readFileSync(join(root, 'status-ready'), 'utf8'));
+    await assert.rejects(login.auth('codex', 'login'), { code: 'auth-busy' });
+    await login.dispose();
+    const settledAtDispose = outcome !== undefined;
+    let statusAliveAtDispose = true;
+    try { process.kill(pid, 0); }
+    catch (error) { if (error.code !== 'ESRCH') throw error; statusAliveAtDispose = false; }
+
+    // The baseline returns from dispose too early. Release its check and wait
+    // for the observed device process, so the failure cannot be a timing guess.
+    writeFileSync(join(root, 'release-status'), '');
+    await starting;
+    if (outcome.value) await appeared(root, 'device-started');
+    assert.deepEqual({
+      settledAtDispose, statusAliveAtDispose, error: outcome.error?.code ?? null,
+      deviceStarted: existsSync(join(root, 'device-started')), completed,
+    }, {
+      settledAtDispose: true, statusAliveAtDispose: false, error: 'disposed',
+      deviceStarted: false, completed: [],
+    });
+    await assert.rejects(login.auth('codex', 'login'), { code: 'disposed' });
+  } finally {
+    writeFileSync(join(root, 'release-status'), '');
+    await starting;
+    await login.dispose();
+  }
 });
 
 test('a device link other than the official page is never shown', async t => {
