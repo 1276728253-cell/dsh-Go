@@ -60,5 +60,3 @@ agent-host 启动；之后新开的会话会发现它，已经运行的会话保
 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) 的打包产物，来源提交与摘要在
 随包的 `manifest.json` 中。更新通过仓库的 `runtime/lib/vendor-agent-backends.mjs`
 生成；Claude SDK 由安装操作独立安装到数据目录。
-
-源码位于 [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go/tree/feat/multi-backend-agents/runtime/agent-host)。

@@ -1148,6 +1148,7 @@
     }
   },
   "agentSlashNewHint": "开一段新对话，原来的留在主机上",
+  "agentSlashLoginHint": "登录这个 Agent 的账号",
   "agentControlModel": "模型",
   "agentControlMode": "权限模式",
   "agentControlModeSemantics": "权限模式：{mode}",
