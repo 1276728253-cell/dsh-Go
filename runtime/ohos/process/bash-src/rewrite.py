@@ -631,6 +631,13 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
 
+    # Decode only supported pairs after the raw limit; empty entries keep their slot.
+    # Preserve the formatter and the original UTF-16 indexing for other characters.
+    change('chunks/chunk-UK2K3DHN.js', 'let g=I(e.stdin),o=',
+           'r=ohosPasteDelimiters(r);let g=I(e.stdin),o=')
+    change('chunks/chunk-UK2K3DHN.js', 'function b(n,e){',
+           r'function ohosPasteDelimiters(s){let a=[];for(let i=0;i<s.length;i++){let c=s[i];if(c==="\\"){let n=s[i+1];if(n==="t"||n==="n"||n==="\\"||n==="0"){a.push(n==="t"?"\t":n==="n"?"\n":n==="0"?"":n);i++;continue}}a.push(c)}return a}function b(n,e){')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
