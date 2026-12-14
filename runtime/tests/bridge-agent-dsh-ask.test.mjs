@@ -87,6 +87,70 @@ async function localAsk(entry, prompt, sessionId) {
   return { status: response.status, body: await response.json() };
 }
 
+function mcpClient(entry, t) {
+  const child = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => child.kill());
+  const replies = new Map();
+  createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); replies.get(m.id)?.(m); });
+  const call = (id, method, params) => new Promise(resolve => {
+    replies.set(id, resolve);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+  return { child, call };
+}
+
+function longTask(t) {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 });
+  const dsh = controller([], [ended(9), ended(20, 'error', 'later turn')]);
+  let complete = false;
+  dsh.finish = () => { complete = true; dsh.status = { ...dsh.status, cursor: 10, running: false }; };
+  dsh.wait = async request => {
+    dsh.calls.push(['wait', request.afterSeq]);
+    if (!complete) {
+      t.mock.timers.tick(Math.min(request.timeoutMs, 200 - Date.now()));
+      if (Date.now() >= 200) dsh.finish();
+    }
+    return complete ? idle(10, request.afterSeq < 8 ? 'finished during the gap' : undefined)
+      : { reason: 'timeout', state: { cursor: 5 }, output: { records: [] } };
+  };
+  const events = dsh.events;
+  dsh.events = async request => { dsh.calls.push(['events', request.throughSeq]); return events(request); };
+  return dsh;
+}
+
+test('the call timebox returns a normal MCP continuation without cancelling DSH', async t => {
+  const dsh = longTask(t), service = createDshAsk(() => dsh, { timeoutMs: 25 });
+  t.after(() => service.close());
+  const entry = await service.server('/w', { key: 'acp:agy/limited', signal: new AbortController().signal });
+  const { child, call } = mcpClient(entry, t);
+  await call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+  const { result } = await call(2, 'tools/call', { name: 'ask_dsh', arguments: { prompt: 'long job' } });
+  assert.notEqual(result.isError, true);
+  assert.match(result.content[0].text, /still working/);
+  assert.match(result.content[0].text, /session_id s1.*empty prompt/);
+  assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+  assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+  const exited = new Promise(resolve => child.once('exit', resolve));
+  child.stdin.end();
+  await exited;
+});
+
+test('empty continuation reads the original answer completed between calls, then clears its cursor', async t => {
+  const dsh = longTask(t), service = createDshAsk(() => dsh, { timeoutMs: 25 });
+  t.after(() => service.close());
+  const entry = await service.server('/w', { key: 'acp:agy/resume', signal: new AbortController().signal });
+  const first = await localAsk(entry, 'long job');
+  dsh.finish();
+  const next = await localAsk(entry, '', first.body.sessionId);
+  assert.deepEqual(next, { status: 200, body: { sessionId: 's1', reason: 'idle', text: 'finished during the gap' } });
+  assert.equal(first.body.reason, 'still-running');
+  assert.deepEqual(dsh.calls.filter(call => call[0] === 'events'), [['events', 10]]);
+  assert.equal((await localAsk(entry, '', 's1')).body.text, '');
+  assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait').slice(-2), [['wait', 4], ['wait', 10]]);
+  assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+  assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+});
+
 test('an agent keeps its DSH session across calls and reopens, until it ends', async t => {
   const dsh = controller(Array.from({ length: 5 }, (_, i) => idle(8 + i * 4, `reply ${i}`)), [8, 12, 16, 20, 24].map(seq => ended(seq)));
   const ask = createDshAsk(() => dsh);
@@ -113,15 +177,7 @@ test('the lent MCP server answers ask_dsh through the loopback endpoint, which w
   assert.equal(entry.name, 'dsh');
   assert.equal((await fetch(entry.env.DSH_ASK_URL, { method: 'POST', body: '{}' })).status, 404);
 
-  const child = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, stdio: ['pipe', 'pipe', 'inherit'] });
-  t.after(() => child.kill());
-  const replies = new Map();
-  createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); replies.get(m.id)?.(m); });
-  const call = (id, method, params) => new Promise(resolve => {
-    replies.set(id, resolve);
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-  });
-
+  const { child, call } = mcpClient(entry, t);
   assert.equal((await call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} })).result.serverInfo.name, 'dsh');
   assert.deepEqual((await call(2, 'tools/list', {})).result.tools.map(tool => tool.name), ['ask_dsh']);
   const result = (await call(3, 'tools/call', { name: 'ask_dsh', arguments: { prompt: 'finish it' }, _meta: { progressToken: 0 } })).result;
