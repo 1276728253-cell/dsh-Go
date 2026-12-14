@@ -224,7 +224,7 @@ test('the channel opens a session, relays input and decisions, and detaches on c
     const cancelTarget = { instanceId: opened.result.instanceId, turnToken: started.activeTurn.turnToken };
     assert.ok(Number.isSafeInteger(cancelTarget.turnToken) && cancelTarget.turnToken > 0);
     assert.deepEqual(started, { op: 'events', key, instanceId: cancelTarget.instanceId,
-      activeTurn: { turn: 1, turnToken: cancelTarget.turnToken }, events: [{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }] });
+      activeTurn: { turn: 1, turnToken: cancelTarget.turnToken }, cost: null, events: [{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }] });
 
     const submitted = await socket.request({ id: 2, op: 'submit', key, input: { text: 'hi', clientMessageId: 'c1' } });
     assert.deepEqual(submitted.result, { accepted: true });

@@ -29,6 +29,7 @@ import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
+import { SessionCost } from './session-cost.js';
 
 export { AgentError };
 
@@ -221,7 +222,7 @@ export class AgentHub {
     }
     const live = {
       key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
-      staged: new StagedImages(), inputImages: new Map(),
+      staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
     };
     // Events that arrive while the history loads wait for it; their seq
@@ -240,6 +241,7 @@ export class AgentHub {
     // Publish only a complete seed, then the buffered events past it.
     const watermark = history.reduce((max, event) => (event.seq === undefined ? max : Math.max(max, event.seq)), -Infinity);
     this.#updateTurns(live, history);
+    live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     this.#live.set(key, live);
     for (const batch of buffered) {
@@ -484,6 +486,7 @@ export class AgentHub {
       sessionId: live.session.ref.sessionId,
       instanceId: live.instanceId,
       activeTurn: live.activeTurn,
+      cost: live.cost.snapshot(),
       cwd: live.session.cwd,
       status: live.session.status,
       model: ready?.model ?? null,
@@ -494,6 +497,7 @@ export class AgentHub {
   #receive(live, batch) {
     if (this.#live.get(live.key) !== live) return;
     this.#updateTurns(live, batch);
+    live.cost.accept(batch);
     this.#publish(live, batch);
     if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
       this.#live.delete(live.key);
@@ -527,7 +531,7 @@ export class AgentHub {
       live.log.push(event);
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
-    const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, events };
+    const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot(), events };
     for (const client of live.clients) {
       if (this.#live.get(live.key) !== live) break;
       client(message);
