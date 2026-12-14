@@ -1463,7 +1463,7 @@
     "ohos/dsh-tool-bash.diff": {
       "0.3.0-rc.1": {
         "node_modules/@deepseek-ai/dsh-tool-bash/lib/index.js": {
-          "after": "ea281ba4efa1ae752de6d2f36f56d7f68700b6220224b4b666d87ff217dc5f38",
+          "after": "0fcf3cd302e6d03d2eae8218d0a9c1da9434f7cee53dd70d0526da14bf038b64",
           "before": "f23fa93bb65322cd31cbd1672f644d6b1c1c138308b6077cb20f6a103d667e54"
         }
       }
