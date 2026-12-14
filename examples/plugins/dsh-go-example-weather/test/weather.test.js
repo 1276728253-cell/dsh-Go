@@ -68,6 +68,32 @@ test('days are clamped to 1–7 and missing values stay null', async () => {
   assert.ok(isLosslessJson(gap))
 })
 
+test('raw forecast JSON normalizes signed zero and preserves other values', async () => {
+  const calls = []
+  const forecast = await fetchForecast({ city: '杭州', days: 3 }, {
+    fetch: async (url) => {
+      calls.push(String(url))
+      if (new URL(url).hostname.startsWith('geocoding')) return Response.json(GEO)
+      // Keep the provider's -0.0 spelling: Response.json would erase its sign.
+      return new Response(`{
+        "daily": {
+          "time": ["2026-10-25", "2026-10-26", "2026-10-27"],
+          "temperature_2m_max": [-0.0, 2.5, null],
+          "temperature_2m_min": [-0.0, -1.5, null],
+          "precipitation_probability_max": [0, 65, null],
+          "weather_code": [3, 61, null]
+        }
+      }`, { headers: { 'content-type': 'application/json' } })
+    },
+  })
+  assert.equal(calls.length, 2)
+  assert.deepEqual(forecast.days, [
+    { date: '2026-10-25', high: 0, low: 0, rain: 0, code: 3 },
+    { date: '2026-10-26', high: 2.5, low: -1.5, rain: 65, code: 61 },
+    { date: '2026-10-27', high: null, low: null, rain: null, code: null },
+  ])
+})
+
 test('unknown city and HTTP errors reach the model as plain errors', async () => {
   await assert.rejects(
     fetchForecast({ city: 'nowhere' }, { fetch: async () => Response.json({}) }),

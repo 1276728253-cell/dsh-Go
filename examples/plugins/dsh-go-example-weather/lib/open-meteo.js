@@ -11,7 +11,7 @@ export function clampDays(days) {
   return Math.min(7, Math.max(1, days))
 }
 
-const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const finite = (v) => (typeof v === 'number' && Number.isFinite(v) ? (v === 0 ? 0 : v) : null)
 
 async function getJson(url, fetchImpl, signal) {
   const timeout = AbortSignal.timeout(TIMEOUT_MS)
