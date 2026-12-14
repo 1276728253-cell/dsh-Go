@@ -61,7 +61,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       children: [
         _row(
           context,
-          leading: const AgentMark.icon(AppIcons.engine),
+          leading: const AgentMark.dsh(),
           title: l10n.agentBackendDsh,
           subtitle: l10n.agentBackendDshSubtitle,
           selected: choice == null,
