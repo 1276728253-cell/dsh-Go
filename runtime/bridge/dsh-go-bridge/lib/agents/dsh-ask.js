@@ -25,12 +25,12 @@ export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
   }
   try {
     for (;;) {
-      const { reason, output } = await controller.wait({ sessionId: id, afterSeq: cursor, timeoutMs: WAIT_SLICE_MS }, signal);
+      const { reason, state, output } = await controller.wait({ sessionId: id, afterSeq: cursor, timeoutMs: WAIT_SLICE_MS }, signal);
       if (reason === 'timeout') continue;
       const message = output.records[0]?.event.data.message;
       const text = (message?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
       if (reason === 'idle' && prompt && !text) {
-        const ended = await turnEnd(controller, id, cursor, signal);
+        const ended = await turnEnd(controller, id, cursor, state.cursor, signal);
         // The queued prompt has not started a turn yet.
         if (ended === undefined) {
           await delay(250, undefined, { signal });
@@ -47,9 +47,9 @@ export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
   }
 }
 
-/** The reason of the last turn that ended after `cursor`. */
-async function turnEnd(controller, sessionId, cursor, signal) {
-  const page = await controller.events({ address: { kind: 'session', sessionId } }, signal);
+/** The reason of the last turn that ended in the wait's observed interval. */
+async function turnEnd(controller, sessionId, cursor, throughSeq, signal) {
+  const page = await controller.events({ address: { kind: 'session', sessionId }, throughSeq }, signal);
   return page.records.map(record => record.event).findLast(event => event.type === 'turn/end' && event.seq > cursor)?.data.reason;
 }
 
