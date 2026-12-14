@@ -110,6 +110,8 @@ for (const signal of ['SIGTERM', 'SIGINT']) test(`serve prints a login URL and c
   });
   const closed = once(child, 'close');
   const lines = createInterface({ input: child.stdout });
+  const stdout = [];
+  lines.on('line', line => stdout.push(line));
   let stderr = '';
   child.stderr.setEncoding('utf8').on('data', text => { stderr += text; });
   t.after(async () => {
@@ -137,5 +139,6 @@ for (const signal of ['SIGTERM', 'SIGINT']) test(`serve prints a login URL and c
   const result = await closed;
   if (process.platform !== 'win32') assert.deepEqual(result, [0, null]);
   await disconnected;
+  assert.deepEqual(stdout, [line]);
   assert.equal(stderr, '');
 });
