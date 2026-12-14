@@ -38,6 +38,7 @@ import { STREAM_PATH, createNativeRoutes } from "./native/routes.js";
 import { EXEC_HOST_CHANNEL_PATH } from './exec-hosts/channel.js';
 import { createExecHostRoutes } from './exec-hosts/routes.js';
 import { AGENTS_CHANNEL_PATH, AGENTS_ROOT, createAgentRoutes } from './agents/routes.js';
+import { mountAgentHost } from './agents/remote.js';
 
 export const name = "dsh-go-bridge";
 
@@ -340,6 +341,7 @@ export function apply(ctx, config) {
   };
 
   // Native plugin protocol: the service exists whenever the bridge runs (no cost without plugins).
+  const agentHost = mountAgentHost(ctx);
   const native = new NativeCore(ctx, effectiveLimits(options.native), VERSION);
   ctx.effect(() => () => native.dispose(), "dsh-go-bridge: native core");
   ctx.provide("dshGo", native.service);
@@ -490,7 +492,7 @@ export function apply(ctx, config) {
 
     const nativeRoutes = createNativeRoutes(native, { beginUsage: usage.beginPlugin });
     const execHostRoutes = createExecHostRoutes(webCtx, { enabled: options.appExecHosts === true, send });
-    const agentRoutes = createAgentRoutes(webCtx, { send });
+    const agentRoutes = createAgentRoutes(webCtx, { send, getHub: agentHost.getHub });
     let webDisposed = false;
     let pluginConfigPromise;
     let sessionDeletionPromise;
@@ -532,7 +534,7 @@ export function apply(ctx, config) {
     webCtx.effect(() => () => { companionRoutes?.dispose(); }, 'dsh-go-bridge: companion auxiliary requests');
     webCtx.effect(() => () => nativeRoutes.dispose(), "dsh-go-bridge: native routes");
     webCtx.effect(() => () => execHostRoutes.dispose(), 'dsh-go-bridge: execution host channel');
-    webCtx.effect(() => () => { void agentRoutes.dispose(); }, 'dsh-go-bridge: agent sessions');
+    webCtx.effect(() => () => { void agentRoutes.dispose(); }, 'dsh-go-bridge: agent routes');
     webCtx.effect(() => webCtx.webServer.registerUpgrade({
       path: AGENTS_CHANNEL_PATH,
       handler: (req, socket, head, peer) => {

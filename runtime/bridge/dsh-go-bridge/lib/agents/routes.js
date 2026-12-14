@@ -1,4 +1,4 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/multi-backend-agents.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/bridge-contract.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
@@ -10,46 +10,21 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acceptUpgrade } from '../native/ws.js';
 import { AgentError, AgentHub } from './hub.js';
+import { agentString as str, createAgentCommands } from './commands.js';
 
 export const AGENTS_ROOT = '/dsh-go/v1/agent-backends';
 export const AGENTS_CHANNEL_PATH = `${AGENTS_ROOT}/channel`;
 const MAX_MESSAGE = 4 * 1024 * 1024;
-
-const TARGET_KINDS = new Set(['create', 'resume']);
-const PLACEMENTS = new Set(['turn', 'steer', 'followup', 'now']);
-const DECISIONS = new Set(['allow-once', 'allow-always', 'reject']);
 
 function dataRoot() {
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
   return join(home, 'dsh-go', 'agents');
 }
 
-const str = (value, max = 4096) => (typeof value === 'string' && value.length <= max ? value : undefined);
-const bad = message => new AgentError('bad-request', message);
-
-function targetOf(raw) {
-  if (!raw || !TARGET_KINDS.has(raw.kind)) throw bad('target.kind must be create or resume');
-  if (raw.kind === 'create') {
-    const cwd = str(raw.cwd);
-    if (!cwd) throw bad('target.cwd is required');
-    return { kind: 'create', cwd };
-  }
-  const sessionId = str(raw.sessionId, 512);
-  if (!sessionId) throw bad('target.sessionId is required');
-  const cwd = str(raw.cwd);
-  return { kind: 'resume', sessionId, ...(cwd ? { cwd } : {}) };
-}
-
-function decisionOf(raw) {
-  if (!raw || !DECISIONS.has(raw.kind)) throw bad('decision.kind must be allow-once, allow-always or reject');
-  if (raw.kind === 'reject') return { kind: 'reject', ...(str(raw.message) ? { message: raw.message } : {}) };
-  if (raw.kind === 'allow-always') return { kind: 'allow-always', ...(str(raw.optionId, 512) ? { optionId: raw.optionId } : {}) };
-  return { kind: 'allow-once' };
-}
-
-export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
+export function createAgentRoutes(ctx, { send, hub: injected, getHub: shared } = {}) {
   let hub = injected;
-  const getHub = () => hub ??= new AgentHub({ dataRoot: dataRoot(), logger: ctx.logger });
+  const getHub = shared ?? (() => hub ??= new AgentHub({ dataRoot: dataRoot(), logger: ctx.logger }));
+  const connections = new Set();
   let disposed = false;
 
   async function handle(req, res, path, url) {
@@ -83,6 +58,8 @@ export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
     }
     const connection = acceptUpgrade(req, socket, head, { maxMessage: MAX_MESSAGE });
     if (!connection) return;
+    connections.add(connection);
+    connection.once('close', () => connections.delete(connection));
     const revoked = () => connection.close(1008, 'owner connection closed');
     peer?.signal?.addEventListener('abort', revoked, { once: true });
     serve(connection, getHub());
@@ -94,7 +71,9 @@ export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
     upgrade,
     async dispose() {
       disposed = true;
-      await hub?.dispose();
+      for (const connection of connections) connection.close(1001, 'agent routes closed');
+      connections.clear();
+      if (!shared) await hub?.dispose();
     },
   };
 }
@@ -111,72 +90,20 @@ export function serve(connection, hub) {
     return view;
   };
 
+  const commands = createAgentCommands(hub, {
+    attach: (key, capabilities) => ({ ...remember(hub.attach(key, listener)), capabilities }),
+  });
   const ops = {
-    async list(message) {
-      return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true }), live: hub.liveSessions() };
-    },
-    async install(message) {
-      return hub.install(str(message.backend, 128) ?? '');
-    },
-    async open(message) {
-      const backendId = str(message.backend, 128);
-      if (!backendId) throw bad('backend is required');
-      const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang });
-      // Capabilities first, then attach and reply with no await in between:
-      // the reply (with the log so far) goes out before any later event push.
-      const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
-    },
-    async attach(message) {
-      const key = str(message.key, 1024) ?? '';
-      const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
-    },
+    ...commands,
     detach(message) {
       const key = str(message.key, 1024) ?? '';
       attached.get(key)?.detach();
       attached.delete(key);
       return {};
     },
-    async close(message) {
-      const key = str(message.key, 1024) ?? '';
-      attached.delete(key);
-      await hub.close(key);
-      return {};
-    },
-    async capabilities(message) {
-      return hub.capabilities(str(message.key, 1024) ?? '');
-    },
-    async submit(message) {
-      const text = str(message.input?.text, 1024 * 1024);
-      const clientMessageId = str(message.input?.clientMessageId, 256);
-      if (text === undefined || !clientMessageId) throw bad('input.text and input.clientMessageId are required');
-      const placement = PLACEMENTS.has(message.placement) ? message.placement : 'turn';
-      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId }, placement);
-    },
-    async cancel(message) {
-      return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user');
-    },
-    permission(message) {
-      hub.respondPermission(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', decisionOf(message.decision));
-      return {};
-    },
-    question(message) {
-      const answers = message.answers === null ? null : Array.isArray(message.answers?.answers) ? message.answers : undefined;
-      if (answers === undefined) throw bad('answers must be { answers: [...] } or null');
-      hub.answerQuestion(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', answers);
-      return {};
-    },
-    async model(message) {
-      const model = str(message.model, 256);
-      if (!model) throw bad('model is required');
-      return hub.setModel(str(message.key, 1024) ?? '', model);
-    },
-    async mode(message) {
-      const mode = str(message.mode, 256);
-      if (!mode) throw bad('mode is required');
-      await hub.setMode(str(message.key, 1024) ?? '', mode);
-      return {};
+    close(message) {
+      attached.delete(str(message.key, 1024) ?? '');
+      return commands.close(message);
     },
   };
 
