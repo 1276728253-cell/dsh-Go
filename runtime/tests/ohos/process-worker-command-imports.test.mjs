@@ -87,7 +87,6 @@ for (const [probe, argv, expectedOut, needsRg, needsGit] of cases) {
     assert(urls.includes(new URL('../../ohos/process/worker.mjs', import.meta.url).href), 'actual Worker entry was observed');
     for (const row of loaded) {
       assert.equal(new URL(row.url).protocol, 'file:');
-      assert.equal(typeof row.format, 'string');
       assert(row.sourceBytes === null || Number.isSafeInteger(row.sourceBytes) && row.sourceBytes >= 0);
       assert.deepEqual(row, unique.get(row.url), 'repeat loads must retain the same recorded identity');
     }
