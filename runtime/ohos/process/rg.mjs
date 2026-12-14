@@ -9,7 +9,7 @@ const maxJsonLineBytes = 4 * 1024 * 1024;
 async function executeRgBody(args, ctx) {
   const normalized = ['--case-sensitive'];
   const globs = [], paths = [], rawPatterns = [];
-  let sort, nullPaths = false, literal = false, patternSeen = false;
+  let sort, inlineCase, nullPaths = false, literal = false, patternSeen = false;
   const options = [];
   for (let index = 0; index < args.length && args[index] !== '--'; index++) {
     if (['--regexp', '-e', '--glob', '-g', '--path-separator'].includes(args[index])) index++;
@@ -23,7 +23,8 @@ async function executeRgBody(args, ctx) {
     if (!json && /(^|[^\\])(?:\\\\)*\\[wWdDsSbB]/.test(value)) throw new Error('非 JSON 输出的 Unicode 正则字符类或词边界');
     const mode = value.match(/^\(\?(-?i)\)/);
     if (mode) {
-      normalized.push(mode[1] === 'i' ? '--ignore-case' : '--case-sensitive');
+      inlineCase = mode[1] === 'i' ? '--ignore-case' : '--case-sensitive';
+      normalized.push(inlineCase);
       value = value.slice(mode[0].length);
     }
     if (/\(\?[imsRUux-]/.test(value)) throw new Error('局部或组合正则标志');
@@ -61,6 +62,8 @@ async function executeRgBody(args, ctx) {
   if (sort && !files) return unsupported('在 --files 以外排序');
   if (nullPaths && !files) return unsupported('在 --files 以外输出 NUL 路径分隔符');
   if (!files && !json && globs.some(value => !value.startsWith('!'))) return unsupported('非 JSON 输出的正向 include glob');
+  // A single expression's inline mode overrides every CLI case flag.
+  if (!files && !json && !fixed && rawPatterns.length === 1 && inlineCase) normalized.push(inlineCase);
   normalized.push(...globs.map(value => `--glob=${value}`));
   for (const path of paths) {
     if (!files && !json && path.includes('\n')) return unsupported('含换行符的搜索路径');
