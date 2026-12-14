@@ -11,6 +11,7 @@
 // refused, and an input whose delivery is unknown is never sent again.
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { createHandoff } from './handoff.js';
 
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 const DETECT_TTL_MS = 30_000;
@@ -194,6 +195,11 @@ export class AgentHub {
     const live = this.#require(key);
     live.lastActive = Date.now();
     return live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement);
+  }
+
+  handoff(key) {
+    const live = this.#require(key);
+    return createHandoff(live.log, { key, backendId: live.backendId, sessionId: live.session.ref.sessionId });
   }
 
   cancel(key, cause = 'user') {

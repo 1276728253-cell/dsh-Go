@@ -182,3 +182,26 @@ test('clear and reset remove current goal/todo states without guessing replaceme
   assert.deepEqual(packet.todo, []);
   assert.deepEqual(packet.completed, []);
 });
+
+test('a trimmed log is described as retained events, never complete conversation history', async t => {
+  const { hub, key, sessions } = await setup(t, [user('user', 'trimmed away')]);
+  sessions.get('s1').emit(Array.from({ length: 20_001 }, () => ({ type: 'notice', level: 'info', text: 'retained' })));
+  const packet = hub.handoff(key);
+  assert.equal(packet.scope, 'retained-session-log');
+  assert.equal(packet.source.eventCount, hub.attach(key, () => {}).events.length);
+  assert.equal(packet.source.eventCount, 20_000);
+  assert.deepEqual(packet.userMessages, []);
+  assert.equal(Object.hasOwn(packet, 'completeHistory'), false);
+});
+
+test('an oversized handoff is explicitly refused at the channel boundary without execution or truncation', async t => {
+  const text = 'x'.repeat(4 * 1024 * 1024);
+  const { hub, key, actions } = await setup(t, [user('user', text)]);
+  const socket = new Socket();
+  serve(socket, hub);
+  const reply = await socket.request({ id: 1, op: 'handoff', key });
+  assert.equal(reply.ok, false);
+  assert.equal(reply.error.code, 'handoff-too-large');
+  assert.equal(hub.attach(key, () => {}).events[0].text, text);
+  assert.deepEqual(actions, [['open', 's1']]);
+});
