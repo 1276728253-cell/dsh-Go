@@ -29,7 +29,7 @@ object SafePolicy {
     const val HEALTHY_MS = 120_000L
 
     /**
-     * Delay before restarting a run that was killed from outside after more than a minute up, or
+     * Delay before restarting an unmarked nonzero exit after more than a minute up, or
      * null: at most three tries (5 s, 15 s, 45 s) in ten minutes. [recent] holds the earlier tries.
      */
     fun autoRestartDelay(kind: FailureKind, exitCode: Int, upMs: Long?, recent: List<Long>, now: Long): Long? {
