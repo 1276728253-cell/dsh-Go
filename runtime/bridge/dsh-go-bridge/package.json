@@ -23,6 +23,8 @@
     "lib/companion/*.js",
     "lib/native/*.js",
     "lib/exec-hosts/*.js",
+    "lib/agents/*.js",
+    "lib/vendor/agent-backends",
     "cordis.patch.yml",
     "PRESET-NOTICE.txt",
     "PDF-DEPENDENCY.md",
