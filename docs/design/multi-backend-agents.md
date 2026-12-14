@@ -89,7 +89,7 @@ capabilities 描述当前会话实际提供的公开能力。布尔为 false、�
 | `list`、`sessions` | 后端检测/live；指定 backend 的离线目录 | catalog 存在才声明 resumable |
 | `open`、`attach`、`detach`、`close` | target 或 key；快照或空回执 | 主机生命周期 |
 | `capabilities` | key → 当前能力快照 | 会话公开 capabilities |
-| `install` | backend；返回安装最终结果 | 当前为 Claude SDK 安装 |
+| `install` | backend；返回安装最终结果 | 以 list 的 install 声明为准 |
 | `auth` | key、action=status/login | auth.status/login |
 | `permission` | requestId、decision | permissions |
 | `question` | requestId、answers 或 null | questions |
@@ -102,7 +102,20 @@ capabilities 描述当前会话实际提供的公开能力。布尔为 false、�
 
 离线目录为空不等于后端没有会话；不支持 catalog 的后端返回空目录且不声明 resumable。恢复依赖各自后端的原生 resume 或 ACP session/load，不通过另一个后端猜测 sessionId。
 
-Claude CLI 与 Claude Agent SDK 是两个安装事实。桥将 SDK 安装到自己的 agents 数据目录，优先 Node 旁的包管理器 JS 入口，再查 PATH；npm 缺失时用 pnpm。只有公共默认 registry 的明确下载失败允许一次镜像下载尝试，鉴权失败、私有源或生命周期脚本失败不切源。这是软件包下载重试，不是 Agent 输入重试。
+未检测到安装时，list 对支持安装的后端给出 `install:{kind,version}`。CLI 存在、配套包完整、已经登录是不同事实；安装完成不会自动登录、打开会话或提交输入。
+
+| 后端 | 安装种类 | 版本与落点 |
+|---|---|---|
+| Claude | `claude-sdk` | 当前 vendor 对应的 SDK 版本；主机 agents 数据目录 |
+| Codex | `npm-global` | `@openai/codex@0.177.4`；主机 npm global prefix |
+| Pi | `npm-global` | `@earendil-works/pi-coding-agent@1.10.0` 与 `pi-acp@0.0.36` 一起安装；主机 npm global prefix |
+| agy | `agy-script` | Linux arm64/x64 的官方脚本；`version:'latest'`，安装到 `/usr/local/bin` |
+
+Claude CLI 与 Claude Agent SDK 是两个安装事实。包管理器优先 Node 旁的 JS 入口，再查 PATH；只有 Claude 的私有目录安装在 npm 缺失时使用 pnpm。Codex 与 Pi 使用 npm global，并明确保留 optional 包。只有公共默认 registry 的明确下载失败允许一次镜像下载尝试，鉴权失败、私有源或生命周期脚本失败不切源。这是软件包下载重试，不是 Agent 输入重试。agy 从固定官方 URL 下载脚本，成功后才执行；下载失败照实返回，没有替代源。
+
+同 backend 的并发安装调用共享一个任务和最终结果，不同 backend 分别管理进度。global 安装退出成功后，桥核对包版本、PATH 命令与公开 backend.detect；Pi 还需要实际 Pi 命令存在。用户设置的命令覆盖不被改写。安装开始和结束都使旧检测缓存失效，旧探测晚到不能写回覆盖新状态。hub 退出会取消并等待正在管理的安装子进程结束。
+
+后端检测的主机等待窗口通常为20秒，手机 ACP 为45秒；这只结束主机等待，不等于已终止探测进程。列表当前仍等这一批各后端检测完成，没有逐条推送。手机 npm global prefix 为 `/usr/local`，普通 APK 引擎升级保留该处已安装包与命令，整棵 rootfs 重置仍会丢失。
 
 WebSocket 安装进度使用 `{op:'install-progress',requestId,backend,stage,...}`，与最终回执分开。Remote 的 unary install 目前只返回最终结果，没有安装进度流；不能借纯 attach watch 发起安装。Claude 没有可在此会话完成的登录流程时返回主机登录要求。ACP 的登录问题可由 `question.request` 的 purpose=auth 表达，仍由用户回答，不能自动替用户批准。
 
