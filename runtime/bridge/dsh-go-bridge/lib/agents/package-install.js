@@ -39,7 +39,7 @@ export function managerCommand(name) {
 export function runManager(manager, args, { cwd, signal, onLine } = {}) {
   return new Promise(resolve => {
     const tail = [];
-    let stdout = '', failureCode, lifecycle = false, child, killTimer;
+    let stdout = '', failureCode, lifecycle = false, child, killTimer, finish;
     const keep = raw => {
       const line = cleanAgentDiagnostic(raw);
       if (!line.trim()) return;
@@ -74,7 +74,11 @@ export function runManager(manager, args, { cwd, signal, onLine } = {}) {
     const abort = () => {
       terminate('SIGTERM');
       // Await close, even when the package manager ignores graceful shutdown.
-      killTimer = setTimeout(() => terminate('SIGKILL'), STOP_GRACE_MS);
+      killTimer = setTimeout(() => {
+        killTimer = undefined;
+        terminate('SIGKILL');
+        finish?.();
+      }, STOP_GRACE_MS);
       killTimer.unref?.();
     };
     signal?.addEventListener('abort', abort, { once: true });
@@ -93,9 +97,18 @@ export function runManager(manager, args, { cwd, signal, onLine } = {}) {
     }
     child.on('error', error => keep(error.message));
     child.on('close', code => {
-      clearTimeout(killTimer);
       signal?.removeEventListener('abort', abort);
-      resolve({ code, tail, failureCode, lifecycle, stdout });
+      finish = () => resolve({ code, tail, failureCode, lifecycle, stdout });
+      if (grouped && killTimer && child.pid) {
+        let present = true;
+        try { process.kill(-child.pid, 0); }
+        catch (error) { present = error.code !== 'ESRCH'; }
+        // The leader can close while descendants still hold its group. Keep
+        // the original grace deadline alive and await its escalation attempt.
+        if (present) { killTimer.ref?.(); return; }
+      }
+      clearTimeout(killTimer);
+      finish();
     });
   });
 }
