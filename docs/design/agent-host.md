@@ -77,6 +77,22 @@ agy 从 `https://antigravity.google/cli/install.sh` 下载到临时文件，下�
 - agy：只能在终端里交互登录。`status` 回 `{method:'paste-code',command:'agy acp --login',requiresTerminal:true,auth:'unknown'}`，`login` 报 `auth-interactive-required`。
 - 链接和验证码只在内存里，不进会话日志、事件或安装进度。
 
+## 外部 Agent API Key
+
+Claude Code 和 Codex 可以不登录账号，改用 API Key（官方，或兼容的第三方地址）。owner 在 Agent channel 发：
+
+| op | 输入 | result |
+|---|---|---|
+| `api-keys` | `backend:'claude'\|'codex'` | `{backend,active:id\|null,keys:[{id,name,baseUrl?,model?,keyTail?}]}` |
+| `api-key-save` | `backend,name,baseUrl,key,model?` | 同上；保存后即为 `active` |
+| `api-key-use` | `backend,keyId:id\|null` | 同上；`null` 回到账号登录 |
+| `api-key-remove` | `backend,keyId` | 同上 |
+
+参数叫 `keyId` 不叫 `id`：`id` 是 channel 请求自己的。一个 Key 就是 dsh-TUI 的中转渠道：该后端数据目录下 `channels.json` 的一行（`id` 由 `name` 派生，同名覆盖），Key 本身写进 DSH 凭据库 `~/.dsh/.credentials.yaml`（0600，引用名 `CHANNEL_DSH_GO_<后端>_<ID>_TOKEN`，不与 dsh-TUI 自己的渠道共用）。后端每次起进程都读当前渠道，所以只影响之后新开的会话，已开会话保持原样；没有当前渠道时 CLI 用自己的账号登录。切换时清掉记住的模型：Claude Code 的模型写进渠道 env（`ANTHROPIC_MODEL` 与各档位、`CLAUDE_CODE_SUBAGENT_MODEL`），Codex 的写进记住的模型并列进模型表。
+
+Key 只上行一次：回执、后端列表和日志都只有末四位 `keyTail`。后端列表的 `claude` / `codex` 行在有当前 Key 时带 `apiKey:{id,name}`，列表不读凭据库。地址按适配器的规则校验（https，仅 localhost 可 http；不带账号、查询、片段或像 Key 的路径段），不合格报 `api-key-url-invalid`；Key 须为可打印 ASCII，否则 `api-key-invalid`；写不进去报 `api-key-store-failed`；没有该 Key 报 `unknown-api-key`；其他后端报 `unsupported`。
+
+
 ## 外部 Agent 调用 DSH
 
 DSH 桥在 sessionController 可用时将回环端点的 `{url,token}` 以私有文件、临时写入后 rename 的方式发布到 `$DSH_HOME/dsh-go/ask.json`（默认 `~/.dsh/dsh-go/ask.json`）。agent-host 只在开新 agent 进程时读取；不可用则不借出工具。请求使用 Bearer 与 `{prompt,sessionId?,key,cwd}`；key 是公开 hub key 在当前 host 生命周期内的稳定 MCP 标识；首次打开成功后绑定，关闭再恢复时复用，端点按 DSH 服务生命周期运行。

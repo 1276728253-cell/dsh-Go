@@ -14,12 +14,13 @@ import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
 import '../../state/connection_state.dart';
 import '../bots/bot_sheets.dart' show confirmDelete;
+import '../chat/agent/agent_mark.dart';
 import '../common/app_sheet.dart';
 import '../common/capsule_chip.dart';
 import '../common/list_page_row.dart';
 import '../common/sheet_title_bar.dart';
 import '../features/feature_widgets.dart';
-import '../providers/provider_widgets.dart' show FormFieldBlock, FormFieldLabel, Monogram;
+import '../providers/provider_widgets.dart' show FormFieldBlock, FormFieldLabel;
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -223,7 +224,7 @@ class _AgentRow extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(ListPageRow.horizontal, 10, 4, 10),
         child: Row(
           children: [
-            Monogram(agent.label),
+            AgentMark(id: agent.id, label: agent.label, size: 32),
             const SizedBox(width: ListPageRow.gap),
             Expanded(
               child: Column(

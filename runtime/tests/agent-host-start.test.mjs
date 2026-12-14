@@ -24,7 +24,7 @@ function fixture(t, hooks = {}) {
     await hooks.open?.(session);
     return session;
   } };
-  const hub = new AgentHub({ dataRoot: root, maxLive: 1, load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }) });
+  const hub = new AgentHub({ dataRoot: root, maxLive: 1, load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [], closeAllCodexHubs: hooks.unload }) });
   t.after(async () => { await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
   return { hub, sessions };
 }
@@ -126,4 +126,22 @@ test('an explicit close interleaved with opening retains its process slot until 
     await Promise.all([opening, closing]);
   }
   assert.ok(observations.every(row => row.processesBeforeDisposal === 1), JSON.stringify(observations));
+});
+
+// Releasing sessions leaves the vendor's shared Codex process to the async module unload.
+test(`host: dispose waits for the shared backend to close`, async t => {
+  const unload = Promise.withResolvers();
+  let unloading = false;
+  const { hub } = fixture(t, { unload: () => { unloading = true; return unload.promise; } });
+  await hub.start(create);
+  let disposed = false;
+  const stopped = hub.dispose().then(() => { disposed = true; });
+  try {
+    while (!unloading) await tick();
+    await tick();
+    assert.equal(disposed, false);
+  } finally {
+    unload.resolve();
+    await stopped;
+  }
 });

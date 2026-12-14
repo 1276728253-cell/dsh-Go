@@ -115,6 +115,25 @@ test('invalid persisted configuration is reported and never replaced with an emp
   assert.equal(readFileSync(path, 'utf8'), '{broken');
 });
 
+test(`host: invalid persisted structures reject the whole file without replacing it`, async t => {
+  const { hub, root } = fixture(t);
+  const path = join(root, 'custom-acp.json');
+  const stored = { key: 'custom-persisted', ...spec('Saved agent') };
+  for (const raw of [null, {}, [null], [spec('Missing key')], [{ ...stored, key: 'agy' }],
+    [{ ...stored, key: 'custom-' }], [{ ...stored, key: 'custom-bad\0key' }],
+    [{ ...stored, args: 'acp' }], [stored, { ...stored, label: 'Duplicate' }],
+    [stored, { ...stored, key: 'custom-second', command: 'bad\0command' }]]) {
+    const original = `${JSON.stringify(raw)}\n`;
+    writeFileSync(path, original);
+    await assert.rejects(hub.customAgents(), { code: 'custom-agents-invalid' });
+    await assert.rejects(hub.addCustomAgent(spec('New agent')), { code: 'custom-agents-invalid' });
+    assert.equal(readFileSync(path, 'utf8'), original);
+  }
+  // A rejected file is not cached: fixing it takes effect on the next read.
+  writeFileSync(path, `${JSON.stringify([stored])}\n`);
+  assert.deepEqual(await hub.customAgents(), [{ id: 'acp:custom-persisted', ...spec('Saved agent') }]);
+});
+
 test('the owner channel exposes custom configuration through add, list and remove', async t => {
   const { hub } = fixture(t);
   const socket = new Socket();
