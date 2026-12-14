@@ -133,4 +133,3 @@ export async function installPackages(packages, { directory, global = false, sig
   }
   return { ...result, manager };
 }
-
