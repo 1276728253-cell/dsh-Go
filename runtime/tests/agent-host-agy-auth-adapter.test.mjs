@@ -40,6 +40,7 @@ function fixture(t, implementation, options = {}) {
   const dataRoot = join(root, 'agents');
   const calls = [], opens = [], handles = [];
   const loaded = pending(), loadRelease = pending();
+  const entered = pending(), secondEntered = pending();
   if (!options.holdLoad) loadRelease.resolve();
   const spec = { key: 'agy', label: 'Fixture agy', command: 'not-a-real-command', args: ['auth-fixture'] };
   const module = {
@@ -80,6 +81,7 @@ function fixture(t, implementation, options = {}) {
         },
       };
       handles.push({ handle, emit, result, started, closing, closeRelease });
+      (handles.length === 1 ? entered : secondEntered).resolve();
       signal.addEventListener('abort', () => { opened.aborted.resolve(); }, { once: true });
       await opened.released.promise;
       if (signal.aborted && !options.lateHandle) { await handle.dispose(); throw new Error('fixture initialize cancelled after close'); }
@@ -94,14 +96,18 @@ function fixture(t, implementation, options = {}) {
     for (const open of opens) open.released.resolve();
     for (const handle of handles) { handle.result.resolve(false); handle.closeRelease.resolve(); }
     try { await hub.dispose(); }
-    finally {
+    catch (error) {
+      if (!options.closeError) throw error;
+      assert.equal(error.code, 'auth-command-failed');
+      assert.equal(error.message, 'fixture close failed');
+    } finally {
       for (const [key, value] of Object.entries(saved)) {
         if (value === undefined) delete process.env[key]; else process.env[key] = value;
       }
       rmSync(root, { recursive: true, force: true });
     }
   });
-  return { root, dataRoot, hub, run, calls, opens, handles, loaded, loadRelease, vendor, spec };
+  return { root, dataRoot, hub, run, calls, opens, handles, loaded, loadRelease, entered, secondEntered, vendor, spec };
 }
 const job = async (f, extra = {}) => {
   const answer = await f.run({ action: 'login', ...extra });
@@ -118,7 +124,7 @@ for (const implementation of implementations) {
     const f = fixture(t, implementation, { holdClose: true });
     let settled = false;
     const answer = f.run({}).finally(() => { settled = true; });
-    await turn();
+    await Promise.race([f.entered.promise, answer.then(() => assert.equal(f.opens.length, 1))]);
     assert.equal(f.opens.length, 1);
     await f.handles[0].closing.promise;
     assert.equal(settled, false);
@@ -151,7 +157,7 @@ for (const implementation of implementations) {
       { type: 'question.request', request: { requestId: 'auth-1', questions: [{ question: 'Continue', purpose: 'auth', link: LINK, options: [] }] } },
     ]) });
     const started = await job(f);
-    await turn();
+    await f.entered.promise;
     await f.handles[0].started.promise;
     const waiting = await view(f);
     assert.deepEqual([waiting.loginId, waiting.state, waiting.url, waiting.code], [started.loginId, 'waiting', LINK, undefined]);
@@ -173,7 +179,8 @@ for (const implementation of implementations) {
       { type: 'question.request', request: { requestId: 'auth-1', questions: [{ question: 'Browser on host', purpose: 'auth', options: [] }] } },
     ]) });
     const started = await job(f, { methodId: 'oauth-personal' });
-    await turn();
+    await f.entered.promise;
+    await f.handles[0].started.promise;
     const current = await view(f);
     assert.deepEqual([current.loginId, current.state, current.url, current.code], [started.loginId, 'starting', undefined, undefined]);
     f.handles[0].result.resolve(false);
@@ -203,7 +210,8 @@ for (const implementation of implementations) {
     test(`${name}: ${force ? 'forced' : 'ordinary'} OAuth uses only its declared logout policy`, { timeout: 5000 }, async t => {
       const f = fixture(t, implementation);
       const started = await job(f, { force });
-      await turn();
+      await f.entered.promise;
+      await f.handles[0].started.promise;
       assert.deepEqual(f.calls.filter(row => ['login', 'logout'].includes(row[1])),
         force ? [[0, 'logout'], [0, 'login', 'oauth-personal']] : [[0, 'login', 'oauth-personal']]);
       assert.ok(f.calls.findIndex(row => row[1] === 'subscribe') < f.calls.findIndex(row => row[1] === (force ? 'logout' : 'login')));
@@ -230,7 +238,7 @@ for (const implementation of implementations) {
   test(`${name}: cancellation during initialization waits for that open to close`, { timeout: 5000 }, async t => {
     const f = fixture(t, implementation, { holdOpen: true, holdClose: true });
     const started = await job(f);
-    await turn();
+    await f.entered.promise;
     assert.equal(f.opens.length, 1);
     assert.deepEqual((await view(f)).methods, []);
     let settled = false;
@@ -249,7 +257,7 @@ for (const implementation of implementations) {
   test(`${name}: cancellation disposes a late initialized handle before answering`, { timeout: 5000 }, async t => {
     const f = fixture(t, implementation, { holdOpen: true, holdClose: true, lateHandle: true });
     const started = await job(f);
-    await turn();
+    await f.entered.promise;
     assert.equal(f.opens.length, 1);
     assert.deepEqual((await view(f)).methods, []);
     let settled = false;
@@ -268,7 +276,7 @@ for (const implementation of implementations) {
   test(`${name}: cancellation after open disposes the handle and waits for close`, { timeout: 5000 }, async t => {
     const f = fixture(t, implementation, { holdClose: true });
     const started = await job(f);
-    await turn();
+    await f.entered.promise;
     await f.handles[0].started.promise;
     let settled = false;
     const cancelled = f.run({ action: 'cancel', loginId: started.loginId }).finally(() => { settled = true; });
@@ -297,7 +305,7 @@ for (const implementation of implementations) {
     const f = fixture(t, implementation, { holdOpen: true, holdClose: true });
     let queriesDone = 0, closed = false;
     const queries = [f.run({}), f.run({})].map(query => query.finally(() => { queriesDone++; }));
-    await turn();
+    await Promise.race([f.secondEntered.promise, Promise.all(queries).then(() => assert.equal(f.opens.length, 2))]);
     assert.equal(f.opens.length, 2);
     const disposal = f.hub.dispose().then(() => { closed = true; });
     await turn();
@@ -319,7 +327,7 @@ for (const implementation of implementations) {
     t.mock.timers.enable({ apis: ['setTimeout'] });
     const f = fixture(t, implementation, { holdClose: true });
     const started = await job(f);
-    await turn();
+    await f.entered.promise;
     await f.handles[0].started.promise;
     t.mock.timers.tick(15 * 60_000);
     await f.handles[0].closing.promise;
@@ -333,7 +341,8 @@ for (const implementation of implementations) {
     test(`${name}: ${closeError ? 'close rejection' : 'login rejection'} cannot become completed`, { timeout: 5000 }, async t => {
       const f = fixture(t, implementation, { closeError, holdClose: true });
       const started = await job(f);
-      await turn();
+      await f.entered.promise;
+      await f.handles[0].started.promise;
       if (closeError) f.handles[0].result.resolve(true);
       else f.handles[0].result.reject(new Error('fixture login failed'));
       await f.handles[0].closing.promise;
@@ -342,6 +351,7 @@ for (const implementation of implementations) {
       const failed = await until(() => view(f, started.loginId), value => value.state === 'failed');
       assert.equal(failed.error, 'auth-command-failed');
       assert.ok(failed.tail.some(line => line.includes(closeError ? 'close failed' : 'login failed')));
+      if (closeError) await assert.rejects(f.hub.dispose(), { code: 'auth-command-failed', message: 'fixture close failed' });
     });
   }
   test(`${name}: the real export keeps OAuth preferences and TUI keys out of S22`, { timeout: 15_000 }, async t => {
