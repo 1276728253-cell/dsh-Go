@@ -43,7 +43,7 @@ export class AgentHub {
   #reaper;
   #load;
   #disposed = false;
-  #imageDisposals = new Set();
+  #disposals = new Set();
 
   constructor({ dataRoot, logger, appVersion, maxLive = 4, idleMs = 30 * 60_000, load } = {}) {
     this.#dataRoot = dataRoot;
@@ -249,17 +249,17 @@ export class AgentHub {
     const live = this.#live.get(key);
     if (live === undefined) return;
     this.#live.delete(key);
+    const disposal = this.#disposeLive(live, true);
     live.unsubscribe?.();
     for (const client of live.clients) client({ op: 'closed', key, reason: 'closed' });
-    await live.session.dispose().catch(() => {});
-    await this.#disposeImages(live);
+    await disposal;
   }
 
   async dispose() {
     this.#disposed = true;
     clearInterval(this.#reaper);
     await Promise.all([...this.#live.keys()].map(key => this.close(key)));
-    await Promise.all([...this.#imageDisposals]);
+    await Promise.all([...this.#disposals]);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
   }
@@ -293,17 +293,22 @@ export class AgentHub {
     for (const client of live.clients) client({ op: 'events', key: live.key, events: batch });
     if (live.session.status === 'disposed') {
       this.#live.delete(live.key);
+      void this.#disposeLive(live, false);
       live.unsubscribe?.();
       for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
-      void this.#disposeImages(live);
     }
   }
 
-  #disposeImages(live) {
-    const disposal = live.images.dispose();
-    this.#imageDisposals.add(disposal);
-    disposal.then(() => this.#imageDisposals.delete(disposal), error => {
-      this.#imageDisposals.delete(disposal);
+  #disposeLive(live, disposeBackend) {
+    // Register the entire close before the backend or client callbacks run:
+    // hub shutdown must still see a close that has already left #live.
+    const disposal = Promise.resolve().then(async () => {
+      if (disposeBackend) await live.session.dispose().catch(() => {});
+      await live.images.dispose();
+    });
+    this.#disposals.add(disposal);
+    disposal.then(() => this.#disposals.delete(disposal), error => {
+      this.#disposals.delete(disposal);
       this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? 'unknown'})`);
     });
     return disposal;
