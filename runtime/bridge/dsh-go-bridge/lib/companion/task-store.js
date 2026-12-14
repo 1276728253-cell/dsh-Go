@@ -484,7 +484,7 @@ export class CompanionTaskStore {
       const state = complete && published ? 'done' : 'partial';
       this.settle(record, step, {state, reason: published ? (complete ? null : 'compare_incomplete') :
         ownerStopped ? 'report_owner_stopped' : 'report_not_published',
-        result: {...clone(report), published}, elapsedMs});
+        result: {...report, published}, elapsedMs});
       step.finishFingerprint = hash;
       if (record.taskRev === claim.taskRev && !record.cancelRequested) {
         record.state = published ? state : ownerStopped ? 'unknown' : 'failed';
