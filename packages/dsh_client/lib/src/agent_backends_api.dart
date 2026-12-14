@@ -546,6 +546,8 @@ class AgentChannel {
 
   Future<void> init(String key) => request('init', {'key': key});
 
+  Future<AgentHandoff> handoff(String key) async => AgentHandoff.fromJson(await request('handoff', {'key': key}));
+
   /// Runs the backend's sign-in; resolves once the user has finished or left it.
   Future<void> login(String key) =>
       request('auth', {'key': key, 'action': 'login'}, timeout: const Duration(minutes: 15));

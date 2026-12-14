@@ -3482,6 +3482,90 @@ abstract class L10n {
   /// **'回到 DSH 的对话'**
   String get agentBackendBackToDsh;
 
+  /// No description provided for @agentLoginTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录 {name}'**
+  String agentLoginTitle(String name);
+
+  /// No description provided for @agentLoginChecking.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在查看登录状态…'**
+  String get agentLoginChecking;
+
+  /// No description provided for @agentLoginSignedIn.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 已在这台主机上登录'**
+  String agentLoginSignedIn(String name);
+
+  /// No description provided for @agentLoginBrowserHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 还没登录。用浏览器登录一次，主机就能用它了。'**
+  String agentLoginBrowserHint(String name);
+
+  /// No description provided for @agentLoginWithBrowser.
+  ///
+  /// In zh, this message translates to:
+  /// **'用浏览器登录'**
+  String get agentLoginWithBrowser;
+
+  /// No description provided for @agentLoginStarting.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在获取登录码…'**
+  String get agentLoginStarting;
+
+  /// No description provided for @agentLoginEnterCode.
+  ///
+  /// In zh, this message translates to:
+  /// **'在浏览器里登录，然后输入这串代码'**
+  String get agentLoginEnterCode;
+
+  /// No description provided for @agentLoginTapToCopy.
+  ///
+  /// In zh, this message translates to:
+  /// **'点按复制'**
+  String get agentLoginTapToCopy;
+
+  /// No description provided for @agentLoginOpenPage.
+  ///
+  /// In zh, this message translates to:
+  /// **'打开登录页'**
+  String get agentLoginOpenPage;
+
+  /// No description provided for @agentLoginOnHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 要在主机上登录：在主机的终端里运行这条命令。'**
+  String agentLoginOnHost(String name);
+
+  /// No description provided for @agentLoginUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'看不出 {name} 有没有登录。需要的话，开始对话后它会提示你登录。'**
+  String agentLoginUnknown(String name);
+
+  /// No description provided for @agentLoginBusy.
+  ///
+  /// In zh, this message translates to:
+  /// **'另一个登录还没结束'**
+  String get agentLoginBusy;
+
+  /// No description provided for @agentLoginExpired.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录码过期了，再试一次吧'**
+  String get agentLoginExpired;
+
+  /// No description provided for @agentLoginFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'这次没能登录'**
+  String get agentLoginFailed;
+
   /// No description provided for @agentSendSteer.
   ///
   /// In zh, this message translates to:
@@ -3613,6 +3697,174 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'登录这个 Agent 的账号'**
   String get agentSlashLoginHint;
+
+  /// No description provided for @agentSlashClearLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'清空'**
+  String get agentSlashClearLabel;
+
+  /// No description provided for @agentSlashLoginLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录'**
+  String get agentSlashLoginLabel;
+
+  /// No description provided for @agentSlashModeLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'模式'**
+  String get agentSlashModeLabel;
+
+  /// No description provided for @agentSlashModeHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'切换这个 Agent 的工作模式'**
+  String get agentSlashModeHint;
+
+  /// No description provided for @agentSlashInitLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'初始化'**
+  String get agentSlashInitLabel;
+
+  /// No description provided for @agentSlashInitHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'让 Agent 读一遍项目，写下给自己的说明'**
+  String get agentSlashInitHint;
+
+  /// No description provided for @agentSlashContextLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'上下文'**
+  String get agentSlashContextLabel;
+
+  /// No description provided for @agentSlashContextHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'看看上下文用了多少'**
+  String get agentSlashContextHint;
+
+  /// No description provided for @agentSlashStatusLabel.
+  ///
+  /// In zh, this message translates to:
+  /// **'会话'**
+  String get agentSlashStatusLabel;
+
+  /// No description provided for @agentSlashStatusHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型、账号和用量'**
+  String get agentSlashStatusHint;
+
+  /// No description provided for @agentHandoffTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'换个 Agent 接着做'**
+  String get agentHandoffTitle;
+
+  /// No description provided for @agentHandoffHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'把这次的进展带过去，你看过再发'**
+  String get agentHandoffHint;
+
+  /// No description provided for @agentHandoffIntro.
+  ///
+  /// In zh, this message translates to:
+  /// **'选一个接手的 Agent。会先给你看要带过去的内容，你确认后才发出去。'**
+  String get agentHandoffIntro;
+
+  /// No description provided for @agentHandoffNone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机上还没有别的可用 Agent。'**
+  String get agentHandoffNone;
+
+  /// No description provided for @agentHandoffTo.
+  ///
+  /// In zh, this message translates to:
+  /// **'交给 {name}'**
+  String agentHandoffTo(String name);
+
+  /// No description provided for @agentHandoffPreview.
+  ///
+  /// In zh, this message translates to:
+  /// **'会作为第一条消息放进新对话的输入框，你可以改完再发。'**
+  String get agentHandoffPreview;
+
+  /// No description provided for @agentHandoffStart.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 {name} 里开始'**
+  String agentHandoffStart(String name);
+
+  /// No description provided for @agentHandoffBack.
+  ///
+  /// In zh, this message translates to:
+  /// **'换一个'**
+  String get agentHandoffBack;
+
+  /// No description provided for @agentHandoffFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没取到这次会话的记录，稍后再试。'**
+  String get agentHandoffFailed;
+
+  /// No description provided for @agentHandoffLead.
+  ///
+  /// In zh, this message translates to:
+  /// **'我们之前在 {source} 里做到一半，请接着做。下面是那边会话里原样记下的内容：'**
+  String agentHandoffLead(String source);
+
+  /// No description provided for @agentHandoffGoal.
+  ///
+  /// In zh, this message translates to:
+  /// **'目标：'**
+  String get agentHandoffGoal;
+
+  /// No description provided for @agentHandoffAsked.
+  ///
+  /// In zh, this message translates to:
+  /// **'我提过的要求：'**
+  String get agentHandoffAsked;
+
+  /// No description provided for @agentHandoffDone.
+  ///
+  /// In zh, this message translates to:
+  /// **'已完成：'**
+  String get agentHandoffDone;
+
+  /// No description provided for @agentHandoffTodo.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没做：'**
+  String get agentHandoffTodo;
+
+  /// No description provided for @agentHandoffFiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'改过的文件：'**
+  String get agentHandoffFiles;
+
+  /// No description provided for @agentHandoffChecks.
+  ///
+  /// In zh, this message translates to:
+  /// **'跑过的命令：'**
+  String get agentHandoffChecks;
+
+  /// No description provided for @agentHandoffExit.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出码 {code}'**
+  String agentHandoffExit(int code);
+
+  /// No description provided for @agentHandoffAsk.
+  ///
+  /// In zh, this message translates to:
+  /// **'先看看现在的状态，再告诉我你打算怎么继续。'**
+  String get agentHandoffAsk;
 
   /// No description provided for @agentControlModel.
   ///
@@ -3889,6 +4141,96 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'重发'**
   String get agentControlResend;
+
+  /// No description provided for @agentCustomTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义 Agent'**
+  String get agentCustomTitle;
+
+  /// No description provided for @agentCustomIntro.
+  ///
+  /// In zh, this message translates to:
+  /// **'任何支持 ACP 的命令行 agent 都能加进来，在这台主机上运行。'**
+  String get agentCustomIntro;
+
+  /// No description provided for @agentCustomEmpty.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没有自定义 Agent'**
+  String get agentCustomEmpty;
+
+  /// No description provided for @agentCustomAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加 Agent'**
+  String get agentCustomAdd;
+
+  /// No description provided for @agentCustomAdding.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在添加…'**
+  String get agentCustomAdding;
+
+  /// No description provided for @agentCustomLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能读取自定义 Agent'**
+  String get agentCustomLoadFailed;
+
+  /// No description provided for @agentCustomPresets.
+  ///
+  /// In zh, this message translates to:
+  /// **'常用'**
+  String get agentCustomPresets;
+
+  /// No description provided for @agentCustomCommand.
+  ///
+  /// In zh, this message translates to:
+  /// **'命令'**
+  String get agentCustomCommand;
+
+  /// No description provided for @agentCustomCommandHelper.
+  ///
+  /// In zh, this message translates to:
+  /// **'在主机上运行，要先在主机上装好它。'**
+  String get agentCustomCommandHelper;
+
+  /// No description provided for @agentCustomRuns.
+  ///
+  /// In zh, this message translates to:
+  /// **'将运行'**
+  String get agentCustomRuns;
+
+  /// No description provided for @agentCustomCopyCommand.
+  ///
+  /// In zh, this message translates to:
+  /// **'复制命令'**
+  String get agentCustomCopyCommand;
+
+  /// No description provided for @agentCustomRemoveTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'删除「{name}」？'**
+  String agentCustomRemoveTitle(String name);
+
+  /// No description provided for @agentCustomRemoveBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'只是从这台主机的 Agent 列表里拿掉，不会卸载程序。'**
+  String get agentCustomRemoveBody;
+
+  /// No description provided for @agentCustomRemoveFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'没能删除：{detail}'**
+  String agentCustomRemoveFailed(String detail);
+
+  /// No description provided for @agentCustomEntryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'加一个支持 ACP 的命令行 agent'**
+  String get agentCustomEntryHint;
 
   /// No description provided for @androidShellTitle.
   ///

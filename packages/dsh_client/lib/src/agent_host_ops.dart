@@ -73,3 +73,49 @@ class AgentInstallProgress {
   final String? text;
   final String? registry;
 }
+
+/// What a session leaves for another agent: facts kept in its log, never a
+/// generated summary. Empty lists where the log had nothing of that kind.
+class AgentHandoff {
+  const AgentHandoff({
+    this.goal,
+    this.userMessages = const [],
+    this.completed = const [],
+    this.todo = const [],
+    this.changedFiles = const [],
+    this.checks = const [],
+  });
+
+  factory AgentHandoff.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    List<Map<String, Object?>> rows(String name) => asListOrEmpty(map[name]).map(asMapOrEmpty).toList();
+    List<String> texts(String name, String field) => [
+      for (final row in rows(name))
+        if (asString(row[field]) case final text? when text.trim().isNotEmpty) text,
+    ];
+    return AgentHandoff(
+      goal: rows('goals').map((g) => asString(g['objective'])).nonNulls.firstOrNull,
+      userMessages: texts('userMessages', 'text'),
+      completed: texts('completed', 'text'),
+      todo: texts('todo', 'text'),
+      changedFiles: {
+        for (final file in rows('files'))
+          if (file['kind'] != 'read' && file['kind'] != 'search') ?asString(file['path']),
+      }.toList(),
+      checks: [
+        for (final check in rows('verifications'))
+          if (asString(check['title']) case final title? when title.isNotEmpty)
+            (title: title, exitCode: asInt(check['exitCode']), failed: asBool(check['isError']) ?? false),
+      ],
+    );
+  }
+
+  final String? goal;
+  final List<String> userMessages;
+  final List<String> completed;
+  final List<String> todo;
+  final List<String> changedFiles;
+
+  /// Commands it ran and how they exited (an exit code is not a passed test).
+  final List<({String title, int? exitCode, bool failed})> checks;
+}

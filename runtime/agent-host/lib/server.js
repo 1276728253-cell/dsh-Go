@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AgentHub } from './agents/hub.js';
+import { dshMcpServers } from './agents/dsh-ask.js';
 import { AGENTS_CHANNEL_PATH, createAgentRoutes } from './agents/routes.js';
 
 export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -36,7 +37,7 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
       const cookie = part.trim();
       return cookie.startsWith(`${COOKIE}=`) && matches(cookie.slice(COOKIE.length + 1));
     });
-  const hub = new AgentHub({ dataRoot, logger, appVersion: VERSION });
+  const hub = new AgentHub({ dataRoot, logger, appVersion: VERSION, mcpServers: dshMcpServers });
   const routes = createAgentRoutes({ send, getHub: () => hub });
   let closing;
 

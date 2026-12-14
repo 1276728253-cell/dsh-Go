@@ -1,9 +1,9 @@
 // The stdio MCP server the agent hub lends its sessions (dsh-ask.js): one
-// tool, ask_dsh, forwarded to the hub's loopback endpoint. Newline-delimited
+// tool, ask_dsh, forwarded to DSH's loopback endpoint. Newline-delimited
 // JSON-RPC, no dependencies.
 import { createInterface } from 'node:readline';
 
-const { DSH_ASK_URL: url, DSH_ASK_TOKEN: token, DSH_ASK_CONTEXT: contextId } = process.env;
+const { DSH_ASK_URL: url, DSH_ASK_TOKEN: token, DSH_ASK_KEY: key, DSH_ASK_CWD: cwd } = process.env;
 const PROGRESS_INTERVAL_MS = 30_000;
 const calls = new Map();
 
@@ -38,7 +38,7 @@ async function ask(id, { prompt = '', session_id: sessionId } = {}, progressToke
     const response = await fetch(url, {
       method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt, sessionId, contextId }),
+      body: JSON.stringify({ prompt, sessionId, key, cwd }),
       signal: abort.signal,
     });
     const body = await response.json();
