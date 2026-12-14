@@ -267,6 +267,7 @@ export class AgentHub {
       key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
+      model: null, title: null,
     };
     // Events that arrive while the history loads wait for it; their seq
     // orders and deduplicates them against the seed.
@@ -283,7 +284,7 @@ export class AgentHub {
     }
     // Publish only a complete seed, then the buffered events past it.
     const watermark = history.reduce((max, event) => (event.seq === undefined ? max : Math.max(max, event.seq)), -Infinity);
-    this.#updateTurns(live, history);
+    this.#updateState(live, history);
     live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     this.#live.set(key, live);
@@ -521,9 +522,6 @@ export class AgentHub {
   }
 
   #describe(live) {
-    const ready = live.log.find(event => event.type === 'session.ready');
-    let title;
-    for (const event of live.log) if (event.type === 'session.title') title = event.title;
     return {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
@@ -532,14 +530,14 @@ export class AgentHub {
       cost: live.cost.snapshot(),
       cwd: live.session.cwd,
       status: live.session.status,
-      model: ready?.model ?? null,
-      title: title ?? null,
+      model: live.model,
+      title: live.title,
     };
   }
 
   #receive(live, batch) {
     if (this.#live.get(live.key) !== live) return;
-    this.#updateTurns(live, batch);
+    this.#updateState(live, batch);
     live.cost.accept(batch);
     this.#publish(live, batch);
     if (live.session.status === 'disposed' && this.#live.get(live.key) === live) {
@@ -581,8 +579,14 @@ export class AgentHub {
     }
   }
 
-  #updateTurns(live, batch) {
+  #updateState(live, batch) {
     for (const event of batch) {
+      // Confirmed metadata outlives the bounded replay log that carried it.
+      if (event.type === 'session.ready') {
+        live.model = event.model;
+        if (event.title !== undefined) live.title = event.title;
+      } else if (event.type === 'model.changed') live.model = event.model;
+      else if (event.type === 'session.title') live.title = event.title;
       if (event.type === 'turn.start') {
         const previous = live.openTurns.get(event.turn);
         if (previous) previous.ambiguous = true;
