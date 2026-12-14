@@ -31,7 +31,7 @@ i=0; while [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
 
 /// Only the tools the scripts use, so a dsh installed on this machine (in
 /// /usr/bin) can't leak into the test.
-const _tools = ['cat', 'grep', 'tail', 'sed', 'sleep', 'mkdir', 'chmod', 'rm', 'ps', 'pkill', 'nohup'];
+const _tools = ['cat', 'grep', 'tail', 'sed', 'sleep', 'mkdir', 'chmod', 'rm', 'mv', 'ps', 'pkill', 'nohup'];
 
 void main() {
   group('parsing', () {
@@ -180,7 +180,7 @@ DSHAPP url dsh web: http://127.0.0.1:51234/?token=launch-tok
       expect(RemoteDshBootstrap(LocalProcessShell()).startScript(), contains('; then $url'));
       expect(
         RemoteDshBootstrap(_WindowsShell()).startScript(),
-        contains('; then _st "\$P" > "\$D/web.st"; $url'),
+        contains('; then _st "\$P" > "\$D/web.st.new" && mv -f "\$D/web.st.new" "\$D/web.st"; $url'),
       );
     });
   });

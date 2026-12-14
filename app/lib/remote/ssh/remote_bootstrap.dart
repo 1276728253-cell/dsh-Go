@@ -244,8 +244,9 @@ printf 'DSHAPP dsh %s\n' "$(command -v dsh)"
   /// Git Bash keeps `$!` across `exec` but reports the start time of the
   /// newest Windows process, so the sample taken right after `&` (before the
   /// npm shim execs node) goes stale. Once the URL is up, node is the final
-  /// process and its start time is the one later probes will see.
-  String get _restamp => _windows ? '_st "\$P" > "\$D/web.st"; ' : '';
+  /// process and its start time is the one later probes will see. Renamed into
+  /// place, so a concurrent probe never reads a half-written sample.
+  String get _restamp => _windows ? '_st "\$P" > "\$D/web.st.new" && mv -f "\$D/web.st.new" "\$D/web.st"; ' : '';
 
   String startScript({bool forceRestart = false}) {
     final seconds = startTimeout.inSeconds.clamp(5, 600);
