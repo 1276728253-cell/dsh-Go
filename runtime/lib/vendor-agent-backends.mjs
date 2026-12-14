@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // Bundle dsh-TUI's headless agent backends (src/agent-backends.ts: the neutral
 // contract plus the claude, codex and ACP backends) into one dependency-free ESM
-// file the host bridge loads by relative path. dsh-TUI stays the only source;
-// this file is generated, never edited by hand.
+// file the agent host and, until its hub moves out, the bridge load by relative
+// path. dsh-TUI stays the only source; this file is generated, never edited by hand.
 //
 //   node runtime/lib/vendor-agent-backends.mjs --tui <dsh-TUI checkout> [--check]
 //
 // The checkout needs its node_modules (esbuild, ws, yaml). The Claude Agent SDK
-// is not bundled: the backend imports it dynamically, and the bridge installs it
+// is not bundled: the backend imports it dynamically, and the agent host installs it
 // on the host when someone picks Claude Code.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -17,7 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const OUT = join(ROOT, 'runtime/bridge/dsh-go-bridge/lib/vendor/agent-backends');
+const OUTS = ['runtime/agent-host', 'runtime/bridge/dsh-go-bridge'].map(dir => join(ROOT, dir, 'lib/vendor/agent-backends'));
 const BUNDLE = 'agent-backends.mjs';
 
 const args = process.argv.slice(2);
@@ -57,7 +57,7 @@ const result = await esbuild.build({
 });
 const bytes = Buffer.from(result.outputFiles[0].contents);
 const manifest = {
-  scope: 'dsh-TUI src/agent-backends.ts bundled with esbuild (ws, yaml inlined; the Claude Agent SDK stays a dynamic import resolved by the bridge)',
+  scope: 'dsh-TUI src/agent-backends.ts bundled with esbuild (ws, yaml inlined; the Claude Agent SDK stays a dynamic import resolved at run time)',
   source: 'https://github.com/ccch1mneyyy/dsh-TUI',
   version,
   commit,
@@ -65,16 +65,20 @@ const manifest = {
 };
 
 if (check) {
-  const current = JSON.parse(readFileSync(join(OUT, 'manifest.json'), 'utf8'));
-  if (current.files[BUNDLE].sha256 !== manifest.files[BUNDLE].sha256) {
-    console.error(`agent-backends bundle is stale (vendored ${current.commit.slice(0, 9)}, checkout ${commit.slice(0, 9)})`);
-    process.exit(1);
+  for (const out of OUTS) {
+    const current = JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8'));
+    if (current.files[BUNDLE].sha256 !== manifest.files[BUNDLE].sha256) {
+      console.error(`${out}: agent-backends bundle is stale (vendored ${current.commit.slice(0, 9)}, checkout ${commit.slice(0, 9)})`);
+      process.exit(1);
+    }
   }
   console.log('agent-backends bundle is current');
 } else {
   if (dirty) console.warn('warning: the dsh-TUI checkout has uncommitted changes under src/');
-  mkdirSync(OUT, { recursive: true });
-  writeFileSync(join(OUT, BUNDLE), bytes);
-  writeFileSync(join(OUT, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  for (const out of OUTS) {
+    mkdirSync(out, { recursive: true });
+    writeFileSync(join(out, BUNDLE), bytes);
+    writeFileSync(join(out, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  }
   console.log(`wrote ${BUNDLE} (${(bytes.length / 1024).toFixed(0)} KiB) from dsh-TUI ${version} ${commit.slice(0, 9)}`);
 }
