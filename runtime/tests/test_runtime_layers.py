@@ -117,6 +117,45 @@ class LayerPackaging(unittest.TestCase):
             return json.loads((out / 'manifest.json').read_text())
         return result
 
+    def test_npm_script_modes_survive_lost_source_execute_bits(self):
+        self.maxDiff = None
+        scripts = {
+            'dsh/node_modules/.bin/example': 'opt/dsh/node_modules/.bin/example',
+            'dsh/node_modules/example/cli.js': 'opt/dsh/node_modules/example/cli.js',
+            'bridge/node_modules/.bin/example': 'opt/dsh-go/dsh-go-bridge/node_modules/.bin/example',
+        }
+        for relative in ('bin/pnpm.mjs', 'bin/pnpx.mjs', 'bin/pnpm.cjs', 'bin/pnpx.cjs',
+                         'dist/node_modules/.bin/node-gyp', 'dist/node-gyp-bin/node-gyp'):
+            scripts['pnpm/node_modules/pnpm/' + relative] = 'usr/local/lib/node_modules/pnpm/' + relative
+        script = b'#!/usr/bin/env node\nprocess.exit(0);\n'
+        for relative in scripts:
+            path = self.root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(script)
+            path.chmod(0o644)
+        data = self.dsh.parent / 'data.txt'
+        data.write_text('ordinary data\n#! is not a leading interpreter line\n')
+        executable = self.dsh.parent / 'executable'
+        executable.write_bytes(b'existing executable input')
+        executable.chmod(0o755)
+        archive(self.node, [('node/bin/node', 'file', 'node fixture', 0o755),
+                            ('node/lib/example-source.js', 'file', script.decode(), 0o644)])
+        for layered in (False, True):
+            with self.subTest(layered=layered):
+                out, _ = self.build('script-modes-' + str(layered), layered=layered)
+                contents = members(out / ('engine-arm64-v8a.tar.gz' if layered else 'rootfs.tar.gz'))
+                expected = {path: (0o755, script) for path in scripts.values()}
+                expected.update({
+                    'opt/dsh/node_modules/example/index.js': (0o644, self.dsh.read_bytes()),
+                    'opt/dsh/node_modules/example/data.txt': (0o644, data.read_bytes()),
+                    'opt/dsh/node_modules/example/executable': (0o755, executable.read_bytes()),
+                    'opt/node/lib/example-source.js': (0o644, script),
+                })
+                self.assertEqual({path: (contents[path][1], contents[path][3]) for path in expected}, expected)
+                self.assertEqual(contents['usr/local/bin/pnpm'][0:3],
+                                 (tarfile.SYMTYPE, 0o777, '../lib/node_modules/pnpm/bin/pnpm.mjs'))
+                self.assertTrue(all((self.root / path).stat().st_mode & 0o777 == 0o644 for path in scripts))
+
     def test_typescript_source_pruning_keeps_runtime_files_and_licenses(self):
         dropped = {'openai/src/client.ts', '@anthropic-ai/sdk/src/client.ts', '@js-temporal/polyfill/lib/instant.ts',
                    'minisearch/src/MiniSearch.ts', 'openai/index.d.mts.map',
