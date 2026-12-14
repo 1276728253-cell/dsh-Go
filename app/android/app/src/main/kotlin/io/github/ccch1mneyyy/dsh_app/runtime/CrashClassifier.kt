@@ -99,6 +99,8 @@ object CrashClassifier {
     )
     // The fixed guest env command could not execute its shell before DSH started.
     private const val ENV_SHELL_EXEC_FAILED = "/usr/bin/env: '/bin/sh': No such file or directory"
+    // The fixed guest env command failed in the dynamic loader, before DSH could run.
+    private val ENV_LOAD_FAILED = Regex("^/usr/bin/env: error while loading shared libraries: .+$")
     // This exact early assertion comes from the pinned PRoot, not an Android kill.
     private const val PROOT_ASSERT_FAILED =
         "./tracee/event.c:704: int handle_tracee_event(Tracee *, int): assertion \"IS_IN_SYSENTER(tracee)\" failed"
@@ -167,7 +169,7 @@ object CrashClassifier {
         val fatal = tail.firstOrNull(::isFatal) ?: tail.firstOrNull { HEAP_OOM.matches(it) }?.takeIf { early }
         val launch = if (readyAt == null && exitCode != 0) tail.firstOrNull {
             EXEC_FAILED.matches(it) || (!directEngine && (PROOT_EXEC_FAILED.matches(it) || it == PROOT_ASSERT_FAILED ||
-                (exitCode == 127 && it == ENV_SHELL_EXEC_FAILED))) ||
+                (exitCode == 127 && (it == ENV_SHELL_EXEC_FAILED || ENV_LOAD_FAILED.matches(it))))) ||
                 (directEngine && DIRECT_FAILED.any { pattern -> pattern.matches(it) })
         } ?: (if (directEngine && exitCode == SIGSYS_EXIT) SECCOMP_KILLED else null) else null
         val kind = when {
