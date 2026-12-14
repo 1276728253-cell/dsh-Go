@@ -92,7 +92,7 @@ class RefreshRateService {
     _idle?.cancel();
     _idle = null;
     if (mode != RefreshRateMode.auto) {
-      _active = false;
+      _release();
       _motionRun = 0;
     }
     _sendMode();
