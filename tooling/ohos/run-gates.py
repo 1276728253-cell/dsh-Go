@@ -1352,7 +1352,7 @@ def main():
                     for name in ['libdsh_flock.so', 'libdsh_require_builtin.so']]),
                 'NARB_DISABLE_NATIVE_CACHE': '1'}
     for mode in ['sim', 'strict']:
-        g.node_tests('plugin-installer-' + mode, [rt + 'plugin-installer.test.mjs'],
+        g.node_tests('plugin-installer-' + mode, [rt + 'plugin-installer.test.mjs', rt + 'plugin-bin-manifest.test.mjs'],
                      mode=mode, needs=('prepared-inputs', 'ohos-test-helpers', 'native-loader'), extra=plugin_hmr_env)
         g.node_tests('plugin-linkless-resolution-' + mode, [rt + 'plugin-linkless-resolution.test.mjs'],
                      mode=mode, needs=('prepared-inputs', 'ohos-test-helpers', 'native-loader'), extra=plugin_hmr_env)
