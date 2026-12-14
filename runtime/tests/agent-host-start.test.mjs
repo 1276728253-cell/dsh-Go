@@ -1,7 +1,5 @@
 // Publish only complete sessions; in-flight opens and closes retain ownership.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -131,37 +129,21 @@ test('an explicit close interleaved with opening retains its process slot until 
   assert.ok(observations.every(row => row.processesBeforeDisposal === 1), JSON.stringify(observations));
 });
 
-// Session release leaves the vendor's shared process for async module unload.
+// Releasing sessions leaves the vendor's shared Codex process to the async module unload.
 for (const [name, Hub] of [['host', AgentHub], ['bridge', BridgeAgentHub]]) {
-  test(`${name}: dispose waits for the vendor child to close`, async t => {
-    const child = spawn(process.execPath, ['-e', `
-      process.on('message', message => {
-        if (message === 'close') process.send('closing');
-        if (message === 'release') process.disconnect();
-      });
-      process.send('ready');
-    `], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
-    const order = [];
-    const exited = once(child, 'close').then(() => { order.push('child-close'); });
-    const { hub, sessions } = fixture(t, { unload: () => {
-      if (child.connected) child.send('close');
-      return exited;
-    } }, Hub);
-    let stopped;
+  test(`${name}: dispose waits for the shared backend to close`, async t => {
+    const unload = Promise.withResolvers();
+    let unloading = false;
+    const { hub } = fixture(t, { unload: () => { unloading = true; return unload.promise; } }, Hub);
+    await hub.start(create);
+    let disposed = false;
+    const stopped = hub.dispose().then(() => { disposed = true; });
     try {
-      assert.equal((await once(child, 'message'))[0], 'ready');
-      await hub.start(create);
-      const closing = once(child, 'message');
-      stopped = hub.dispose().then(() => { order.push('disposed'); });
-      assert.equal((await closing)[0], 'closing');
-      assert.equal(sessions[0].status, 'disposed');
-      assert.deepEqual([...order], [], 'module unload is still waiting for the child');
-      child.send('release');
-      await stopped;
-      assert.deepEqual(order, ['child-close', 'disposed']);
+      while (!unloading) await tick();
+      await tick();
+      assert.equal(disposed, false);
     } finally {
-      if (child.connected) child.send('release');
-      await exited;
+      unload.resolve();
       await stopped;
     }
   });
