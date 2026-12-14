@@ -1023,7 +1023,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
       final confirmedOverrides = {
         ...state.overrides,
         target: (state.overrides[target] ?? ItemStatsOverride(recordedAt: _now())).copyWith(
-          downloads: response.downloads,
+          downloads: identical(state.overrides[target], nextOverrides[target]) ? response.downloads : null,
           likes: response.likes,
           recordedAt: _now(),
         ),
@@ -1181,6 +1181,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
       if (!ref.mounted) return;
       final identity = await ref.read(marketVoterIdentityProvider.future);
       if (!ref.mounted) return;
+      final previousOverride = state.overrides[target];
       final response = await ref.read(marketApiClientProvider).postInstall(identity, target: target);
       if (!ref.mounted) return;
       final now = _now();
@@ -1189,7 +1190,9 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
           ...state.overrides,
           target: (state.overrides[target] ?? ItemStatsOverride(recordedAt: now)).copyWith(
             downloads: response.downloads,
-            likes: response.likes,
+            likes: !state.isLikePending(target) && identical(state.overrides[target], previousOverride)
+                ? response.likes
+                : null,
             recordedAt: now,
           ),
         },
