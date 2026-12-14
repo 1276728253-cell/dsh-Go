@@ -45690,6 +45690,18 @@ abstract class L10n {
   /// **'这里不能分叉'**
   String get stateChatForkUnavailable;
 
+  /// No description provided for @stateChatPresetBroken.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前预设里有插件没加载成功'**
+  String get stateChatPresetBroken;
+
+  /// No description provided for @stateChatPresetMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到当前预设'**
+  String get stateChatPresetMissing;
+
   /// No description provided for @stateChatImagesTooLarge.
   ///
   /// In zh, this message translates to:

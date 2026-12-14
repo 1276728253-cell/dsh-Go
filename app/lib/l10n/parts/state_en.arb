@@ -105,6 +105,8 @@
   "stateChatModelUnavailable": "This model is unavailable",
   "stateChatAttachmentInvalid": "Can’t send this attachment",
   "stateChatForkUnavailable": "Can’t branch here",
+  "stateChatPresetBroken": "A plugin in this preset didn’t load",
+  "stateChatPresetMissing": "This preset can’t be found",
   "stateChatImagesTooLarge": "Images are too large. Send fewer at once.",
   "stateChatSyncInterrupted": "Chat sync interrupted",
   "stateChatSynchronizing": "Syncing chat",

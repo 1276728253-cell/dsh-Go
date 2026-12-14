@@ -24831,6 +24831,12 @@ class L10nZh extends L10n {
   String get stateChatForkUnavailable => '这里不能分叉';
 
   @override
+  String get stateChatPresetBroken => '当前预设里有插件没加载成功';
+
+  @override
+  String get stateChatPresetMissing => '找不到当前预设';
+
+  @override
   String get stateChatImagesTooLarge => '图片太大，少选几张再发';
 
   @override

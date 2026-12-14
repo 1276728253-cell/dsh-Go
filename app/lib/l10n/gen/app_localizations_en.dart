@@ -26162,6 +26162,12 @@ class L10nEn extends L10n {
   String get stateChatForkUnavailable => 'Can’t branch here';
 
   @override
+  String get stateChatPresetBroken => 'A plugin in this preset didn’t load';
+
+  @override
+  String get stateChatPresetMissing => 'This preset can’t be found';
+
+  @override
   String get stateChatImagesTooLarge => 'Images are too large. Send fewer at once.';
 
   @override

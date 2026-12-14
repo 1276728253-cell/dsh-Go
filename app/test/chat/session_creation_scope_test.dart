@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:dsh_app/diagnostics/app_error_log.dart';
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/pets/pet_state.dart';
@@ -36,10 +37,10 @@ class _HeldSessions extends FakeSessions {
     return request.future;
   }
 
-  void finish(int index, {String id = 'S', bool fail = false}) {
+  void finish(int index, {String id = 'S', bool fail = false, Object? error}) {
     final request = pending[index];
-    if (fail) {
-      request.completeError(StateError('Controlled create failure'));
+    if (fail || error != null) {
+      request.completeError(error ?? StateError('Controlled create failure'));
     } else {
       request.complete(id);
     }
@@ -328,6 +329,34 @@ void main() {
       _expectPrompt(c, 'S', 'retry A');
       expect(c.drafts['S'], isNull);
       expect(tester.takeException(), isNull);
+    } finally {
+      await c.close(tester);
+    }
+  });
+
+  testWidgets('a create failure the App has no words for folds out its Host code and message', (tester) async {
+    final c = await _CreationHarness.start(tester);
+    try {
+      final before = Set<AppErrorRecord>.identity()..addAll(appErrorLog.snapshot());
+      await c.typeAndSend(tester, 'hello');
+      c.sessions.finish(
+        0,
+        error: const DshRemoteException('gateway/internal', 'failed to create session: EACCES /root/workspace'),
+      );
+      await pumpFrames(tester);
+      final banner = find.byType(ErrorBanner);
+      expect(tester.widget<ErrorBanner>(banner).message, appL10n.chatCreateFailed);
+      expect(find.textContaining('EACCES'), findsNothing);
+      await tester.tap(find.descendant(of: banner, matching: find.byTooltip(appL10n.commonDetails)));
+      await pumpFrames(tester);
+      expect(find.textContaining('gateway/internal\nfailed to create session: EACCES /root/workspace'), findsOneWidget);
+      final records = [
+        for (final record in appErrorLog.snapshot())
+          if (!before.contains(record) && record.message.startsWith('chat_create_failure ')) record,
+      ];
+      expect(records, hasLength(1));
+      expect(records.single.message, endsWith(' category=remote_other code=gateway/internal'));
+      expect(records.single.message, isNot(contains('EACCES')));
     } finally {
       await c.close(tester);
     }

@@ -19,6 +19,7 @@ import '../agents/header_agents.dart' show HeaderBack;
 import '../common/edge_fade.dart';
 import '../engine/file_sharing_actions.dart';
 import '../engine/root_maintenance_banner.dart';
+import '../../diagnostics/app_error_log.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
@@ -484,7 +485,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
   }
 
   /// 没有会话时的错误(建会话失败),会话内的错误走 ChatState.error。
-  String? _localError;
+  ChatError? _localError;
 
   @override
   void initState() {
@@ -724,7 +725,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         sessionId = await ref.read(sessionsProvider.notifier).create();
       } catch (e) {
         if (ownsCreation()) {
-          setState(() => _localError = chatErrorText(e, action: appL10n.chatCreateFailed));
+          // Like a failed send: the kind and Host code only, never its message.
+          appErrorLog.record(
+            AppErrorSource.session,
+            'chat_create_failure host=${host.kind.name} category=${chatFailureCategory(e)}${chatFailureCode(e)}',
+            StackTrace.empty,
+          );
+          setState(() => _localError = chatError(e, action: appL10n.chatCreateFailed));
         }
         return null;
       }
@@ -1902,6 +1909,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                 singleQuestion: s.singleQuestion != null,
                 model: s.model,
                 error: s.error,
+                errorDetail: s.errorDetail,
                 syncError: s.syncError,
                 defaultModelSaveFailed: s.defaultModelSaveFailed,
                 notice: s.notice,
@@ -2117,8 +2125,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
         (chat?.singleQuestion ?? false) && approval == null && _drafts.isEmpty && quote == null && generate == null;
     final modelDefaultWarning = sessionId != null && chat?.error == null && (chat?.defaultModelSaveFailed ?? false);
     final error = sessionId == null
-        ? _localError
+        ? _localError?.text
         : chat?.error ?? (modelDefaultWarning ? l10n.engineModelDefaultSaveFailed : null);
+    final errorDetail = sessionId == null ? _localError?.detail : chat?.errorDetail;
     // An error wins the slot; a notice shows when there is none.
     final notice = error == null && sessionId != null ? chat?.notice : null;
     // A phone on its side with the keyboard up keeps a strip of chat: the
@@ -2491,6 +2500,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
                                             padding: const EdgeInsets.only(bottom: 8),
                                             child: ErrorBanner(
                                               message: error!,
+                                              details: errorDetail,
                                               onDismiss: () {
                                                 if (sessionId == null) {
                                                   setState(() => _localError = null);
