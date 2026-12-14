@@ -107,10 +107,10 @@ void main() {
     expect(f.rpcs.single.watches, isEmpty);
   });
 
-  test('an external Host allowlist refusal is preserved with no alternate endpoint', () async {
+  test('an external Host allowlist refusal reads as no agent backends, with no alternate endpoint', () async {
     final f = _Fixture(allowed: false);
     await expectLater(f.client.agentBackends(), throwsA(isA<DshRemoteException>()
-        .having((error) => error.code, 'code', 'METHOD_NOT_ALLOWED')));
+        .having((error) => error.code, 'code', 'agent-backends/unsupported')));
     expect(f.host.calls, isEmpty);
     expect(f.rpcs.single.requests.map((request) => request.$1), ['harness.remote.call']);
     expect(f.rpcs.single.requests.single.$2['endpoint'], _call);

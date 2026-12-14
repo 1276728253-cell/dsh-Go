@@ -21,7 +21,17 @@ Future<Object?> _agentRemoteCall(DshClient client, Map<String, Object?> request,
   if (!client.supportsEndpoint(agentBackendsCallEndpoint)) {
     throw const DshRemoteException('agent-backends/unsupported', 'This connection cannot reach agent backends');
   }
-  final value = await client.rpc.call(agentBackendsCallEndpoint, {'request': request}, timeout);
+  final Object? value;
+  try {
+    value = await client.rpc.call(agentBackendsCallEndpoint, {'request': request}, timeout);
+  } on DshRemoteException catch (error) {
+    // A Host plugin whose allowlist predates these endpoints refuses them:
+    // that Host has no agent backends, as before.
+    if (error.code == 'METHOD_NOT_ALLOWED' || error.code == 'gateway/invocation-unavailable') {
+      throw DshRemoteException('agent-backends/unsupported', error.message);
+    }
+    rethrow;
+  }
   final reply = asMapOrEmpty(value);
   if (reply['ok'] == true) return reply['result'];
   final error = asMapOrEmpty(reply['error']);
