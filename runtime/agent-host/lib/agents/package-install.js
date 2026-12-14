@@ -1,6 +1,6 @@
 // Package-manager processes shared by local SDK and global CLI installation.
 import { spawn } from 'node:child_process';
-import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 
@@ -21,7 +21,6 @@ export function managerCommand(name) {
     for (const suffix of process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']) {
       const file = join(directory, `${name}${suffix}`);
       try {
-        if (!statSync(file).isFile()) continue;
         accessSync(file, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
         const target = realpathSync(file);
         if (/\.[cm]?js$/.test(target)) return { name, file: process.execPath, args: [target] };
@@ -40,7 +39,7 @@ export function managerCommand(name) {
 export function runManager(manager, args, { cwd, signal, onLine } = {}) {
   return new Promise(resolve => {
     const tail = [];
-    let stdout = '', failureCode, lifecycle = false, child, killTimer;
+    let stdout = '', failureCode, lifecycle = false, child, killTimer, closed;
     const keep = raw => {
       const line = cleanAgentDiagnostic(raw);
       if (!line.trim()) return;
@@ -72,10 +71,17 @@ export function runManager(manager, args, { cwd, signal, onLine } = {}) {
         else child.kill(name);
       } catch (error) { if (error.code !== 'ESRCH') keep(error.message); }
     };
+    const groupAlive = () => {
+      try { process.kill(-child.pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; }
+    };
     const abort = () => {
       terminate('SIGTERM');
       // Await close, even when the package manager ignores graceful shutdown.
-      killTimer = setTimeout(() => terminate('SIGKILL'), STOP_GRACE_MS);
+      killTimer = setTimeout(() => {
+        killTimer = undefined;
+        terminate('SIGKILL');
+        if (closed) resolve(closed);
+      }, STOP_GRACE_MS);
       killTimer.unref?.();
     };
     signal?.addEventListener('abort', abort, { once: true });
@@ -94,9 +100,12 @@ export function runManager(manager, args, { cwd, signal, onLine } = {}) {
     }
     child.on('error', error => keep(error.message));
     child.on('close', code => {
-      clearTimeout(killTimer);
       signal?.removeEventListener('abort', abort);
-      resolve({ code, tail, failureCode, lifecycle, stdout });
+      closed = { code, tail, failureCode, lifecycle, stdout };
+      // A cancelled manager can exit and leave the rest of its group running: kill that at the deadline.
+      if (killTimer && grouped && child.pid && groupAlive()) { killTimer.ref?.(); return; }
+      clearTimeout(killTimer);
+      resolve(closed);
     });
   });
 }

@@ -8,10 +8,13 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 
 const run = promisify(execFile);
-const installer = new URL('../agent-host/lib/agents/package-install.js', import.meta.url).href;
+const installers = [
+  ['host', new URL('../agent-host/lib/agents/package-install.js', import.meta.url).href],
+  ['bridge', new URL('../bridge/dsh-go-bridge/lib/agents/package-install.js', import.meta.url).href],
+];
 const posix = { skip: process.platform === 'win32' && 'POSIX executable-directory fixture; Windows is not simulated' };
 
-async function fixture(t, { directoryFirst = false, javascript = false, argv } = {}) {
+async function fixture(t, installer, { directoryFirst = false, javascript = false, argv } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-manager-command-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const nodeBin = join(root, 'node', 'bin'), earlier = join(root, 'earlier'), later = join(root, 'later');
@@ -40,16 +43,18 @@ async function fixture(t, { directoryFirst = false, javascript = false, argv } =
   return { ...JSON.parse(stdout.trim()), expected: { command, scriptFile, node, cwd: realpathSync(cwd) } };
 }
 
-test('PATH discovery skips a same-name directory before a valid package manager', posix, async t => {
-  const { command, expected } = await fixture(t, { directoryFirst: true });
-  // The invalid baseline selection is observed but never executed.
-  assert.deepEqual(command, { name: 'npm', file: expected.command, args: [] });
-});
+for (const [name, installer] of installers) {
+  test(`${name}: PATH discovery skips a same-name directory before a valid package manager`, posix, async t => {
+    const { command, expected } = await fixture(t, installer, { directoryFirst: true });
+    // The invalid baseline selection is observed but never executed.
+    assert.deepEqual(command, { name: 'npm', file: expected.command, args: [] });
+  });
 
-test('a valid JavaScript entry keeps its literal argv and working directory', posix, async t => {
-  const argv = ['two words', 'literal "quote"', 'semi;colon', 'asterisk*', '$literal'];
-  const { command, result, expected } = await fixture(t, { javascript: true, argv });
-  assert.deepEqual(command, { name: 'npm', file: expected.node, args: [expected.scriptFile] });
-  assert.equal(result.code, 0);
-  assert.deepEqual(JSON.parse(result.stdout), { argv, cwd: expected.cwd });
-});
+  test(`${name}: a valid JavaScript entry keeps its literal argv and working directory`, posix, async t => {
+    const argv = ['two words', 'literal "quote"', 'semi;colon', 'asterisk*', '$literal'];
+    const { command, result, expected } = await fixture(t, installer, { javascript: true, argv });
+    assert.deepEqual(command, { name: 'npm', file: expected.node, args: [expected.scriptFile] });
+    assert.equal(result.code, 0);
+    assert.deepEqual(JSON.parse(result.stdout), { argv, cwd: expected.cwd });
+  });
+}

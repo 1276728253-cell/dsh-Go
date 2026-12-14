@@ -35,15 +35,18 @@ function codexCommand() {
   throw new AgentError('not-installed', 'install Codex on this host before signing in');
 }
 
-function codexStatus([file, ...args]) {
+function codexStatus([file, ...args], signal) {
   // `login status` leaves out keys in the environment, which Codex uses too.
   if (['OPENAI_API_KEY', 'CODEX_API_KEY'].some(name => process.env[name]?.trim())) return 'ok';
   return new Promise(resolve => {
-    execFile(file, [...args, 'login', 'status'], { timeout: 10_000, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout, stderr) => {
-      if (!error) return resolve('ok');
+    let auth = 'unknown';
+    const child = execFile(file, [...args, 'login', 'status'], { signal, timeout: 10_000, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout, stderr) => {
+      if (!error) { auth = 'ok'; return; }
       const notSignedIn = error.code === 1 && stripVTControlCharacters(`${stdout}${stderr}`).trim() === 'Not logged in';
-      resolve(notSignedIn ? 'missing' : 'unknown');
+      if (notSignedIn) auth = 'missing';
     });
+    // Abort can report an error before the check's process has closed.
+    child.once('close', () => resolve(auth));
   });
 }
 
@@ -62,6 +65,7 @@ const view = job => ({ ...CODEX, loginId: job.id, state: job.state, ...job.chall
 export class AgentLogin {
   #jobs = new Map(); // backend -> its latest login
   #onComplete;
+  #stop = new AbortController();
 
   constructor({ onComplete } = {}) { this.#onComplete = onComplete; }
 
@@ -88,7 +92,10 @@ export class AgentLogin {
     const job = { id: randomUUID(), state: 'starting' };
     this.#jobs.set(backend, job);
     // A device login drops Codex's current sign-in first.
-    if (await codexStatus(command) === 'ok') {
+    job.checking = codexStatus(command, this.#stop.signal);
+    const auth = await job.checking;
+    if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
+    if (auth === 'ok') {
       this.#jobs.delete(backend);
       throw new AgentError('auth-already-signed-in', 'Codex is already signed in on this host');
     }
@@ -129,11 +136,12 @@ export class AgentLogin {
   }
 
   async dispose() {
-    const jobs = [...this.#jobs.values()].filter(job => job.child);
+    this.#stop.abort();
+    const jobs = [...this.#jobs.values()];
     for (const job of jobs) {
       job.cancelled = true;
-      job.child.kill();
+      job.child?.kill();
     }
-    await Promise.all(jobs.map(job => job.done));
+    await Promise.all(jobs.map(async job => { await job.checking; await job.done; }));
   }
 }

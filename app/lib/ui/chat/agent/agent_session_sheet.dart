@@ -22,6 +22,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../model_sheet.dart' show effortLabel;
 import '../usage_sheet.dart' show UsageBar, UsageFigure, contextTone, formatPercent, formatTokens;
+import 'agent_handoff_sheet.dart';
 
 /// The section [showAgentSessionSheet] opens at.
 enum AgentSheetFocus { model, mode, context }
@@ -250,8 +251,15 @@ class AgentModeCapsule extends ConsumerWidget {
 }
 
 /// The session sheet; [focus] scrolls that section into view.
-Future<void> showAgentSessionSheet(BuildContext context, {AgentSheetFocus? focus}) =>
-    showAppSheet<void>(context, isScrollControlled: true, builder: (_) => _SessionSheet(focus: focus));
+Future<void> showAgentSessionSheet(BuildContext context, {AgentSheetFocus? focus}) async {
+  // The sheet closes with true to hand the session over to another agent.
+  final handoff = await showAppSheet<bool>(
+    context,
+    isScrollControlled: true,
+    builder: (_) => _SessionSheet(focus: focus),
+  );
+  if (handoff == true && context.mounted) await showAgentHandoffSheet(context);
+}
 
 /// ```
 ///                    ───
@@ -446,18 +454,30 @@ class _SessionSheetState extends ConsumerState<_SessionSheet> {
           children: [InfoRow(label: l10n.agentControlCost, value: _money(cost))],
         ),
       if (_account case final account?) _section(l10n.agentControlAccount, children: [_AccountRows(future: account)]),
-      if (caps.init)
+      if (caps.init || view.session != null)
         _section(
           l10n.commonMore,
           children: [
-            SettingsTile(
-              icon: AppIcons.instructions,
-              tinted: false,
-              title: l10n.agentControlInit(view.backendId == 'claude' ? 'CLAUDE.md' : 'AGENTS.md'),
-              subtitle: l10n.agentControlInitHint,
-              chevron: false,
-              onTap: view.running ? null : _init,
-            ),
+            if (view.session != null)
+              SettingsTile(
+                icon: AppIcons.swap,
+                tinted: false,
+                title: l10n.agentHandoffTitle,
+                subtitle: l10n.agentHandoffHint,
+                onTap: () {
+                  Feel.tick();
+                  Navigator.of(context).pop(true);
+                },
+              ),
+            if (caps.init)
+              SettingsTile(
+                icon: AppIcons.instructions,
+                tinted: false,
+                title: l10n.agentControlInit(view.backendId == 'claude' ? 'CLAUDE.md' : 'AGENTS.md'),
+                subtitle: l10n.agentControlInitHint,
+                chevron: false,
+                onTap: view.running ? null : _init,
+              ),
           ],
         ),
     ];
