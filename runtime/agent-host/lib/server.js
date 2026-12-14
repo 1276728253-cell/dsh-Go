@@ -47,7 +47,9 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
   });
 
   async function handle(req, res) {
-    const url = new URL(req.url, 'http://localhost');
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); }
+    catch { return error(res, 400, 'bad-request', 'invalid request URL'); }
     if (req.method === 'GET' && url.pathname === '/' && url.searchParams.has('token')) {
       if (!matches(url.searchParams.get('token'))) return error(res, 401, 'unauthorized', 'authentication required');
       res.writeHead(303, {
@@ -70,10 +72,13 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
 
   server.on('upgrade', (req, socket, head) => {
     const reject = status => socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+    let url;
+    try { url = new URL(req.url, 'http://localhost'); }
+    catch { return reject('400 Bad Request'); }
     if (closing) return reject('503 Service Unavailable');
     if (!authenticated(req)) return reject('401 Unauthorized');
     if (req.headers.origin !== undefined && req.headers.origin !== `http://${req.headers.host}`) return reject('403 Forbidden');
-    if (new URL(req.url, 'http://localhost').pathname !== AGENTS_CHANNEL_PATH) return reject('404 Not Found');
+    if (url.pathname !== AGENTS_CHANNEL_PATH) return reject('404 Not Found');
     routes.upgrade(req, socket, head);
   });
 

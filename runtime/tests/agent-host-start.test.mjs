@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const create = { backendId: 'codex', target: { kind: 'create', cwd: '/w' } };

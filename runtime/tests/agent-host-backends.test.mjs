@@ -1,7 +1,7 @@
 // The bridge's external agent backends (lib/agents/): the session hub, the WS
 // channel protocol, and the vendored dsh-TUI bundle driving a fake ACP agent.
 // No real agent CLI, network or credentials.
-//   node --test runtime/tests/bridge-agent-backends.test.mjs
+//   node --test runtime/tests/agent-host-backends.test.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,8 +9,8 @@ import { createServer } from 'node:http';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { createAgentRoutes, serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { createAgentRoutes, serve } from '../agent-host/lib/agents/routes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -316,7 +316,7 @@ test('the channel relays each session control, and a session without it answers 
   } finally { await cleanup(); }
 });
 
-/** The bridge's JSON responder, as lib/index.js hands it to the routes. */
+/** The HTTP JSON responder supplied to the routes. */
 function send(res, status, body) {
   res.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' });
   res.end(JSON.stringify(body));
@@ -390,7 +390,7 @@ rl.on('line', line => {
   }
 })
 `);
-  const real = await import('../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+  const real = await import('../agent-host/lib/vendor/agent-backends/agent-backends.mjs');
   const stub = id => ({ id, descriptor: { label: id }, detect: async () => ({ installed: false }), open: async () => { throw new Error('not here'); } });
   const hub = new AgentHub({
     dataRoot: dir,

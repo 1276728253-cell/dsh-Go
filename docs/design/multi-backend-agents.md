@@ -62,6 +62,6 @@ Pi 暂不支持 ask_dsh：pi-acp 0.0.36 不转发 mcpServers。
 
 ## 实现与验证入口
 
-- [hub.js](../../runtime/bridge/dsh-go-bridge/lib/agents/hub.js)：所有权、历史接缝、输入登记与取消；回归集中在 `runtime/tests/bridge-agent-{history,submission,cancel,stale-events}.test.mjs`。
-- [routes.js](../../runtime/bridge/dsh-go-bridge/lib/agents/routes.js)：通道附件和快照屏障；回归见 `runtime/tests/bridge-agent-{snapshot,channel-lifecycle}.test.mjs`。
+- [hub.js](../../runtime/agent-host/lib/agents/hub.js)：所有权、历史接缝、输入登记与取消；回归集中在 `runtime/tests/agent-host-{history,submission,cancel,stale-events}.test.mjs`。
+- [routes.js](../../runtime/agent-host/lib/agents/routes.js)：通道附件和快照屏障；回归见 `runtime/tests/agent-host-{snapshot,channel-lifecycle}.test.mjs`。
 - [dsh-ask.js](../../runtime/bridge/dsh-go-bridge/lib/agents/dsh-ask.js)：调用预算、续等和撤回；回归见 `runtime/tests/bridge-agent-dsh-ask.test.mjs`。字段与结果约定维护在[桥契约](bridge-contract.md)。

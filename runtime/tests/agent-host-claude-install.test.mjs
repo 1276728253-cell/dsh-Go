@@ -1,5 +1,5 @@
 // Host-only SDK installation with fake package managers; no network or real agent.
-//   node --test runtime/tests/bridge-claude-install.test.mjs
+//   node --test runtime/tests/agent-host-claude-install.test.mjs
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -8,12 +8,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { serve } from '../agent-host/lib/agents/routes.js';
 
 const run = promisify(execFile);
-const installer = new URL('../bridge/dsh-go-bridge/lib/agents/claude-sdk.js', import.meta.url).href;
-const hubModule = new URL('../bridge/dsh-go-bridge/lib/agents/hub.js', import.meta.url).href;
+const installer = new URL('../agent-host/lib/agents/claude-sdk.js', import.meta.url).href;
+const hubModule = new URL('../agent-host/lib/agents/hub.js', import.meta.url).href;
 const VERSION = '0.3.287';
 const WINDOWS = process.platform === 'win32';
 

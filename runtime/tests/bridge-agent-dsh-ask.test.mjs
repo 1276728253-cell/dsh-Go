@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/agents/dsh-ask.js';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
 
 const reply = text => ({ type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text }] } } } });
 const ended = (seq, kind = 'completed', message) => ({ type: 'turn/end', seq, data: { reason: { kind, ...(message ? { error: { message } } : {}) } } });
@@ -249,7 +249,7 @@ input.on('line', async line => {
   }
 });
 `);
-  const real = await import('../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+  const real = await import('../agent-host/lib/vendor/agent-backends/agent-backends.mjs');
   const dsh = longTask(t), state = dsh.state.bind(dsh);
   let reads = 0;
   // Finish at the second call's state boundary, independent of subprocess notification timing.

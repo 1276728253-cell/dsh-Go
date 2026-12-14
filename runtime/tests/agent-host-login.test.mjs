@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { AgentLogin } from '../bridge/dsh-go-bridge/lib/agents/login.js';
+import { AgentLogin } from '../agent-host/lib/agents/login.js';
 
 // `login status` reads `signed-in`; `login --device-auth` prints the device prompt
 // (with colour codes, as Codex does), waits for `finish`, then signs in.

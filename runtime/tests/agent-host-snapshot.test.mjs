@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { serve } from '../agent-host/lib/agents/routes.js';
 
 class Socket extends EventEmitter {
   sent = [];

@@ -5,8 +5,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { serve } from '../agent-host/lib/agents/routes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 

@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 import { test } from 'node:test';
 
 const run = promisify(execFile);
-const hubUrl = new URL('../bridge/dsh-go-bridge/lib/agents/hub.js', import.meta.url).href;
+const hubUrl = new URL('../agent-host/lib/agents/hub.js', import.meta.url).href;
 const WINDOWS = process.platform === 'win32';
 const fakeManager = `
 const fs = require('node:fs');

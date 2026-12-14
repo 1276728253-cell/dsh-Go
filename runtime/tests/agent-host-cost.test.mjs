@@ -6,8 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { serve } from '../agent-host/lib/agents/routes.js';
 
 const report = (amount, currency = 'credits', source = 'backend') => ({ amount, currency, source });
 const end = (turn, cost, time = turn) => ({

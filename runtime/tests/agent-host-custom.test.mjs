@@ -1,14 +1,14 @@
 // Custom ACP registration is durable host configuration, not a live process.
 // Failed writes must leave it unchanged; removing it must not close a session.
-//   node --test runtime/tests/bridge-agent-custom.test.mjs
+//   node --test runtime/tests/agent-host-custom.test.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { serve } from '../agent-host/lib/agents/routes.js';
 
 class Socket extends EventEmitter {
   pending = new Map();
@@ -141,7 +141,7 @@ rl.on('line', line => {
   if (message.method === 'session/new') send({ id: message.id, result: { sessionId: 'custom-session' } });
 });
 `);
-  const real = await import('../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+  const real = await import('../agent-host/lib/vendor/agent-backends/agent-backends.mjs');
   const hub = makeHub(async () => ({ ...real, claudeBackend: backend('claude'), codexBackend: backend('codex'), ACP_PRESETS: [] }));
   const args = ['spaces stay together', '& echo literal', '$HOME', 'quote"tail\\'];
   const row = await hub.addCustomAgent({ label: 'Local echo', command: process.execPath, args: [script, argvPath, ...args] });

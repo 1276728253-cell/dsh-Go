@@ -1,14 +1,14 @@
 // Handoffs project only recorded structured facts. Calls, prose and missing
 // fields are never promoted into successful work or verified assertions.
-//   node --test runtime/tests/bridge-agent-handoff.test.mjs
+//   node --test runtime/tests/agent-host-handoff.test.mjs
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { serve } from '../agent-host/lib/agents/routes.js';
 
 const call = (callId, presentation, extra = {}) => ({ type: 'tool.call', seq: 1, turn: 1, step: 1,
   callId, name: 'opaque-tool', argsJson: '{}', time: 10, presentation, ...extra });

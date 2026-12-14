@@ -1,11 +1,11 @@
 // Backend debug, warn and stderr lines reach the host log without credentials.
-//   node --test runtime/tests/bridge-agent-diagnostics.test.mjs
+//   node --test runtime/tests/agent-host-diagnostics.test.mjs
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
 
 test('all backend diagnostic sinks remove credentials but keep useful errors', async t => {
   const secrets = ['example-bearer-token', 'sk-example-key', 'example-basic-token', 'example-api-key', 'example-url-password', 'example-query-token'];

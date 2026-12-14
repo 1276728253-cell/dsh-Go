@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
 
 function fixture(t) {
   const root = mkdtempSync(join(tmpdir(), 'agent-detection-'));
