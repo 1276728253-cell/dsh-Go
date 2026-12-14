@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { delimiter, dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { cleanAgentDiagnostic } from './diagnostics.js';
 
 const PACKAGE = '@anthropic-ai/claude-agent-sdk';
 const NPMJS = 'https://registry.npmjs.org/';
@@ -65,20 +66,12 @@ function managerCommand(name) {
   return undefined;
 }
 
-function cleanLine(line) {
-  return line.replace(/\x1b\[[0-9;]*m/g, '')
-    .replace(/https?:\/\/\S+/gi, value => { try { return new URL(value).origin; } catch { return '[url]'; } })
-    .replace(/\bBearer\s+[^\s,;"'<>]+/gi, 'Bearer [redacted]')
-    .replace(/((?:_auth(?:Token)?|authorization|api[_-]?key|access[_-]?token)["']?\s*[=:]\s*["']?)[^\s,;"'<>]+/gi, '$1[redacted]')
-    .replace(/\b(?:sk-|npm_)[A-Za-z0-9_-]+/g, '[redacted]');
-}
-
 function runManager(manager, args, { cwd, signal, onLine } = {}) {
   return new Promise(resolve => {
     const tail = [];
     let stdout = '', failureCode, lifecycle = false, child, killTimer;
     const keep = raw => {
-      const line = cleanLine(raw);
+      const line = cleanAgentDiagnostic(raw);
       if (!line.trim()) return;
       failureCode = /^npm (?:ERR!|error) code ([A-Z0-9_]+)/.exec(line)?.[1]
         ?? /\b(ERR_PNPM_[A-Z0-9_]+)\b/.exec(line)?.[1] ?? failureCode;
