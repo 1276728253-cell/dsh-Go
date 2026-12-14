@@ -23,6 +23,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { createHandoff } from './handoff.js';
 
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 const DETECT_TTL_MS = 30_000;
@@ -307,6 +308,12 @@ export class AgentHub {
     live.submissions.set(input.clientMessageId, entry);
     record('received');
     return entry.promise;
+  }
+
+  /** Structured facts from the retained log for another backend (docs/design/bridge-contract.md). */
+  handoff(key) {
+    const live = this.#require(key);
+    return createHandoff(live.log, { key, backendId: live.backendId, sessionId: live.session.ref.sessionId });
   }
 
   submission(key, clientMessageId) {

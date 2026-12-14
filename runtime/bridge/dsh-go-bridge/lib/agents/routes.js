@@ -1,4 +1,5 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/architecture.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/architecture.md,
+// docs/design/bridge-contract.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
@@ -203,6 +204,13 @@ export function serve(connection, hub) {
     },
     async capabilities(message) {
       return hub.capabilities(str(message.key, 1024) ?? '');
+    },
+    handoff(message) {
+      const packet = hub.handoff(str(message.key, 1024) ?? '');
+      if (Buffer.byteLength(JSON.stringify({ id: message.id, ok: true, result: packet })) > MAX_MESSAGE) {
+        throw new AgentError('handoff-too-large', 'handoff exceeds the channel message limit');
+      }
+      return packet;
     },
     async submit(message) {
       const text = str(message.input?.text, 1024 * 1024);
