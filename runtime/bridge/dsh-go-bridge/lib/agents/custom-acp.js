@@ -39,7 +39,7 @@ export class CustomAcpAgents {
       const keys = new Set();
       if (!Array.isArray(rows)) throw new Error('expected array');
       this.#entries = rows.map(raw => {
-        if (!/^custom-[A-Za-z0-9_-]+$/.test(raw?.key) || keys.has(raw.key)) throw new Error('invalid key');
+        if (typeof raw?.key !== 'string' || !/^custom-[A-Za-z0-9_-]+$/.test(raw.key) || keys.has(raw.key)) throw new Error('invalid key');
         keys.add(raw.key);
         return { key: raw.key, ...agentSpec(raw) };
       });
