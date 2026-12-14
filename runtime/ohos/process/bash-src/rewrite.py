@@ -654,6 +654,14 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(find, '{matches:t.mtime>n,pruned:!1,printed:!1}',
            '{matches:(t.mtimeMs??t.mtime)>n,pruned:!1,printed:!1}')
 
+    # Early OR pruning may inspect the right side only after a known-false
+    # left side. Unknown cases keep the later full evaluation; a reached
+    # prune remains effective even when the left expression ends false.
+    change(find, 'function ce(e,t){switch(e.type){case"or":{if(L(e.left)){let n=',
+           'function ce(e,t){switch(e.type){case"or":{if(!L(e.left))return{shouldPrune:!1};let n=')
+    change(find, 'if(R(e.left,n).pruned)return{shouldPrune:!0}}return ce(e.right,t)}case"and":',
+           'let ohosLeft=R(e.left,n);return ohosLeft.pruned?{shouldPrune:!0}:ohosLeft.matches?{shouldPrune:!1}:ce(e.right,t)}case"and":')
+
     # File timestamp predicates keep the filesystem's fractional precision;
     # Date remains the existing fallback when no numeric timestamp is supplied.
     change(index, 'return o!==null&&(a===null||o.mtime>a.mtime)',
