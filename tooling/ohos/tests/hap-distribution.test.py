@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -46,6 +47,56 @@ class DistributionTests(unittest.TestCase):
         for distribution in ('debug', 'device', 'store'):
             original = module.permissions(self.fixture(), distribution)
             self.assertEqual(module.permissions(copy.deepcopy(original), distribution), original)
+
+    def test_permissions_cli_preserves_utf8_under_ascii_locale(self):
+        tool = ROOT / 'tooling/ohos/hap-distribution.py'
+        with tempfile.TemporaryDirectory(prefix='hap-permissions-encoding-') as d:
+            root = Path(d)
+            for path in (Path(sys.executable), tool, root):
+                if not str(path).isascii():
+                    self.skipTest('ASCII paths are required to isolate text encoding')
+            env = dict(os.environ, LC_ALL='C', LANG='C')
+            command = [sys.executable, '-I', '-X', 'utf8=0', '-B']
+            probe_input = root / 'probe.txt'
+            probe_input.write_text('ASCII\n', encoding='utf-8')
+            probe = (
+                'import codecs, json, sys\n'
+                'with open(sys.argv[1]) as stream:\n'
+                '    stream.read()\n'
+                '    encoding = codecs.lookup(stream.encoding).name\n'
+                'print(json.dumps({"encoding": encoding, "utf8Mode": sys.flags.utf8_mode}))\n'
+            )
+            measured = subprocess.run(
+                command + ['-c', probe, str(probe_input)], cwd=root, env=env,
+                stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+            )
+            self.assertEqual(measured.returncode, 0, measured.stderr)
+            defaults = json.loads(measured.stdout)
+            if defaults['encoding'] != 'ascii' or defaults['utf8Mode'] != 0:
+                self.skipTest('This interpreter does not provide an ASCII default with UTF-8 mode disabled')
+
+            document = self.fixture()
+            label = '示例 ก €'
+            document['module']['metadata'] = [{'name': 'display-label', 'value': label}]
+            for ensure_ascii in (True, False):
+                with self.subTest(ensure_ascii=ensure_ascii):
+                    stem = 'escaped' if ensure_ascii else 'utf8'
+                    source = root / (stem + '.json')
+                    output = root / (stem + '-output.json')
+                    original = (json.dumps(document, ensure_ascii=ensure_ascii, indent=2) + '\n').encode('utf-8')
+                    self.assertEqual(original.isascii(), ensure_ascii)
+                    source.write_text(original.decode('utf-8'), encoding='utf-8')
+                    result = subprocess.run(
+                        command + [str(tool), 'permissions', '--distribution', 'store',
+                                   '--input', str(source), '--output', str(output)],
+                        cwd=root, env=env, stdin=subprocess.DEVNULL,
+                        capture_output=True, timeout=15,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    encoded = output.read_bytes()
+                    self.assertEqual(json.loads(encoded.decode('utf-8')), document)
+                    self.assertIn(label.encode('utf-8'), encoded)
+                    self.assertEqual(source.read_bytes(), original)
 
     def test_private_signing_arguments_never_enter_process_argv_and_cleanup(self):
         with tempfile.TemporaryDirectory() as d:
