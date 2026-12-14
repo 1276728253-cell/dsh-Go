@@ -35,9 +35,25 @@
 | `companion-signals` | `/companion/signals`、`/companion/signals/stream` |
 | `speech` | `/speech`、`/speech/tts`、`/speech/asr` |
 | `exec-hosts` | GET/HEAD `/exec-hosts`；WS `/exec-hosts/channel` 还要求本机 App 通道已启用 |
-| `agent-backends` | GET/HEAD `/agent-backends`、`/agent-backends/sessions`、`/agent-backends/image`；WS `/agent-backends/channel` |
+| `agent-backends` | GET/HEAD `/agent-backends`、`/agent-backends/sessions`、`/agent-backends/image`；WS `/agent-backends/channel`；正式 Remote `agentBackends/call`、`agentBackends/watch`、`agentBackends/image` |
 
 能力只说明协议代码存在。删除前必须重新读取 `/sessions/deletion` 并取得 `supported: true`；回忆、signals、媒体与文件继续检查其既有运行状态、用户同意、归属和当前代次。固定列表既不授权删除，也不表示已经启用任何插件。GET 与 HEAD 都走已有 Connection 认证和 Host/Origin 守卫，响应 `Cache-Control: no-store`；其他方法是 405 `method-not-allowed`。
+
+## 外部 Agent 的 Remote 通道
+
+`AgentBackendsApi` 与 `AgentChannel` 在 HTTP 载体上走桥路由，在 Remote 载体上走下面三个 Gateway 端点。三者都只认 `ctx.invocation.peer` 为未撤销的 owner，请求里的身份字段不算数；HTTP、WebSocket 与 Remote 共用插件生命周期内的同一个 hub（`agents/remote.js`）。
+
+| 端点 | wire args | 返回值与副作用 | Dart 分类 |
+|---|---|---|---|
+| `agentBackends/call` | `{request:{op,...}}` | `{ok:true,result}` 或 `{ok:false,error:{code,message}}`；open、submit、cancel、权限/问题答复及会话控制 | 一次调用；混合读写，不重放 |
+| `agentBackends/watch` | `{request:{key}}` | 首项 `{op:"attached",...snapshot,capabilities}`，之后为 `events` / `closed`；只 attach 已存在会话 | 流，不重放 |
+| `agentBackends/image` | `{request:{key,id}}` | `{base64}`；只读会话已登记的图片 | 只读；Host 报 `RESPONSE_TOO_LARGE` 后可经 transfer 重读 |
+
+命令校验在 `agents/commands.js`，与 WS 共用（含 `sessions` 与 `close`；`attach` 在 call 上只返回一次快照）。create 缺省目录是主机 home，`~` / `~/...` 由主机展开。Remote 客户端的 open 只执行一次，返回 key 后开 watch，以 watch 首快照作为 `AgentAttachment`，所以 open 与订阅之间的事件也在日志里；watch 失败时会话仍在主机上，之后 attach 即可，不再 open。close 先释放本客户端对该 key 的订阅，其他观察者仍收到 `closed`。断线不重发输入、不换后端。WS 的 `install-progress` 不变；Remote 的 install 只返回最终结果。
+
+每个 watch 未消费的缓冲上限 4MiB，超出以 `watch-overflow` 结束该观察者，会话不受影响，客户端重新 attach。图片沿用 25MiB 原始字节上限，HTTP 与 Remote 共用读取函数；Dart 端在解码前后都核对上限。
+
+`canReachAgentBackends` 只表示本地载体会路由，不表示远端已放行。外部 `ds-harness-remote` Host 要把这三个端点加入 allowlist（watch 归为流），旧 Host 的拒绝原样上抛。
 
 ## App 执行主机通道
 

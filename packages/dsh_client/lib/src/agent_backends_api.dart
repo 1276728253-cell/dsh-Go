@@ -7,6 +7,8 @@
 /// * `GET /dsh-go/v1/agent-backends/sessions`: a backend's saved sessions.
 /// * `WS  /dsh-go/v1/agent-backends/channel`: open or attach a session, its
 ///   events ([AgentChannelPush]), input, cancel and decisions ([AgentChannel]).
+/// * Remote carriers use `agentBackends/call` and the read-only
+///   `agentBackends/watch` stream through the same [AgentChannel] API.
 ///
 /// A session belongs to the Host, not to this socket: closing the channel
 /// detaches, the turn keeps running, and attaching again returns its log.
@@ -21,10 +23,16 @@ import 'carrier.dart';
 import 'connection.dart';
 import 'errors.dart';
 import 'json.dart';
+import 'mux.dart';
 import 'session_api.dart';
+
+part 'agent_backends_remote.dart';
 
 const agentBackendsPath = '/dsh-go/v1/agent-backends';
 const agentBackendsChannelPath = '$agentBackendsPath/channel';
+const agentBackendsCallEndpoint = 'agentBackends/call';
+const agentBackendsWatchEndpoint = 'agentBackends/watch';
+const agentBackendsImageEndpoint = 'agentBackends/image';
 
 /// One backend as the Host sees it.
 class AgentBackendInfo {
@@ -388,19 +396,21 @@ final class AgentChannelDown extends AgentChannelPush {
   const AgentChannelDown();
 }
 
-/// One socket to the Host's agent channel. Connects on first use; after it
-/// drops, the next request connects again (attachments must be renewed).
+/// One connection to the Host's agent channel. Connects on first use; after
+/// it drops, the next request connects again (attachments must be renewed).
 class AgentChannel {
-  AgentChannel(this._connect);
+  AgentChannel(this._connect) : _remote = null;
+  AgentChannel._viaRemote(DshClient client) : _connect = null, _remote = _AgentRemoteChannel(client);
 
-  final Future<WebSocket> Function() _connect;
+  final Future<WebSocket> Function()? _connect;
+  final _AgentRemoteChannel? _remote;
   final _pushes = StreamController<AgentChannelPush>.broadcast();
   final _pending = <int, Completer<Object?>>{};
   Future<WebSocket>? _socket;
   var _nextId = 1;
   var _closed = false;
 
-  Stream<AgentChannelPush> get pushes => _pushes.stream;
+  Stream<AgentChannelPush> get pushes => _remote?.pushes ?? _pushes.stream;
 
   Future<AgentBackendsSnapshot> list({String lang = 'zh', bool refresh = false}) async =>
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
@@ -528,6 +538,8 @@ class AgentChannel {
     Duration timeout = const Duration(seconds: 90),
   }) async {
     if (_closed) throw const DshClosedException('agent channel closed');
+    final remote = _remote;
+    if (remote != null) return remote.request(op, args, timeout: timeout);
     final socket = await (_socket ??= _open());
     final id = _nextId++;
     final reply = Completer<Object?>();
@@ -544,7 +556,7 @@ class AgentChannel {
 
   Future<WebSocket> _open() async {
     try {
-      final socket = await _connect();
+      final socket = await _connect!();
       socket.listen(_receive, onDone: _down, onError: (Object _) => _down(), cancelOnError: true);
       return socket;
     } catch (_) {
@@ -595,6 +607,7 @@ class AgentChannel {
 
   Future<void> dispose() async {
     _closed = true;
+    await _remote?.dispose();
     final socket = _socket;
     _socket = null;
     try {
@@ -607,10 +620,16 @@ class AgentChannel {
 }
 
 extension AgentBackendsApi on DshClient {
-  /// The routes are bridge HTTP pages: not over the relay tunnel (yet).
-  bool get canReachAgentBackends => carrier is DshHttpCarrier;
+  /// Local routing capability. A remote Host plugin may still refuse the
+  /// formal endpoints until its allowlist is upgraded.
+  bool get canReachAgentBackends => carrier is DshHttpCarrier ||
+      (supportsEndpoint(agentBackendsCallEndpoint) && supportsEndpoint(agentBackendsWatchEndpoint));
 
   Future<AgentBackendsSnapshot> agentBackends({String lang = 'zh', bool refresh = false}) async {
+    if (carrier is! DshHttpCarrier) {
+      return AgentBackendsSnapshot.fromJson(await _agentRemoteCall(this, {'op': 'list', 'lang': lang, 'refresh': refresh},
+          const Duration(seconds: 45)));
+    }
     final response = await _agentConnection().get(
       agentBackendsPath,
       query: {'lang': lang, if (refresh) 'refresh': '1'},
@@ -620,6 +639,11 @@ extension AgentBackendsApi on DshClient {
   }
 
   Future<List<AgentSessionSummary>> agentBackendSessions(String backend, {String? cwd, String lang = 'zh'}) async {
+    if (carrier is! DshHttpCarrier) {
+      final result = asMapOrEmpty(await _agentRemoteCall(this,
+          {'op': 'sessions', 'backend': backend, 'cwd': ?cwd, 'lang': lang}, const Duration(seconds: 45)));
+      return asListOrEmpty(result['sessions']).map(AgentSessionSummary.fromJson).toList(growable: false);
+    }
     const path = '$agentBackendsPath/sessions';
     final response = await _agentConnection().get(
       path,
@@ -633,6 +657,7 @@ extension AgentBackendsApi on DshClient {
 
   /// An image an agent event carries (see `AgentImage`).
   Future<List<int>> agentImage(String key, String id) async {
+    if (carrier is! DshHttpCarrier) return _agentRemoteImage(this, key, id);
     final response = await _agentConnection().get(
       '$agentBackendsPath/image',
       query: {'key': key, 'id': id},
@@ -646,6 +671,7 @@ extension AgentBackendsApi on DshClient {
   }
 
   AgentChannel openAgentChannel() {
+    if (carrier is! DshHttpCarrier && canReachAgentBackends) return AgentChannel._viaRemote(this);
     final connection = _agentConnection();
     return AgentChannel(() => connection.connectWebSocket(agentBackendsChannelPath));
   }
