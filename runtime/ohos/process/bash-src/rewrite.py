@@ -631,6 +631,14 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
 
+    # join -e replaces empty fields as well as absent fields in both output modes.
+    join_module = 'chunks/chunk-B5Z5HTFY.js'
+    change(join_module, 's.push(f.joinKey)', 's.push(f.joinKey||n.emptyString)')
+    change(join_module, 's.push(f.fields[d-1])', 's.push(f.fields[d-1]||n.emptyString)')
+    change(join_module, 't.push(r)', 't.push(r||n.emptyString)')
+    change(join_module, 't.push(i.fields[s])', 't.push(i.fields[s]||n.emptyString)')
+    change(join_module, 't.push(l.fields[s])', 't.push(l.fields[s]||n.emptyString)')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
