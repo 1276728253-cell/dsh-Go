@@ -631,6 +631,14 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
 
+    # A stdin marker consumes the finite batch once; ordinary paths keep
+    # their position and may be read repeatedly, including a literal ./-.
+    expand = 'chunks/chunk-PPDMRIJ7.js'
+    change(expand, 'let p="";if(a.length===0)',
+           'let p="",ohosStdinRead=false;if(a.length===0)')
+    change(expand, 'let r=i.fs.resolvePath(i.cwd,e),d=await i.fs.readFile(r);',
+           'let d=e==="-"?ohosStdinRead?"":(ohosStdinRead=true,h(i.stdin)??""):await i.fs.readFile(i.fs.resolvePath(i.cwd,e));')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
