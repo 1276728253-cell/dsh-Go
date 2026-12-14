@@ -9,6 +9,7 @@
 //
 // Nothing here retries: a submission the backend refused is reported as
 // refused, and an input whose delivery is unknown is never sent again.
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
 
@@ -152,7 +153,7 @@ export class AgentHub {
       await session.dispose().catch(() => {});
       return key;
     }
-    const live = { key, backendId, session, log: [], clients: new Set(), lastActive: Date.now() };
+    const live = { key, backendId, session, log: [], submissions: new Map(), clients: new Set(), lastActive: Date.now() };
     this.#live.set(key, live);
     // Read history and subscribe in one tick: nothing falls between them.
     live.log.push(...await session.history());
@@ -165,7 +166,10 @@ export class AgentHub {
     const live = this.#require(key);
     live.clients.add(listener);
     live.lastActive = Date.now();
-    return { key, events: [...live.log], ...this.#describe(live), detach: () => { live.clients.delete(listener); live.lastActive = Date.now(); } };
+    return {
+      key, events: [...live.log], submissions: [...live.submissions.values()].map(entry => entry.receipt),
+      ...this.#describe(live), detach: () => { live.clients.delete(listener); live.lastActive = Date.now(); },
+    };
   }
 
   async capabilities(key) {
@@ -193,7 +197,36 @@ export class AgentHub {
   async submit(key, input, placement = 'turn') {
     const live = this.#require(key);
     live.lastActive = Date.now();
-    return live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement);
+    const fingerprint = createHash('sha256').update(JSON.stringify([placement, input.text, input.images])).digest('hex');
+    const previous = live.submissions.get(input.clientMessageId);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) throw new AgentError('input-id-conflict', 'clientMessageId already belongs to a different input');
+      return previous.promise;
+    }
+    const entry = { fingerprint };
+    const record = (state, detail = {}) => {
+      entry.receipt = { type: 'input.delivery', clientMessageId: input.clientMessageId, placement, state, time: Date.now(), ...detail };
+      if (this.#live.get(key) === live) this.#receive(live, [entry.receipt]);
+    };
+    // Reserve the id before invoking the backend, including synchronous callbacks.
+    // Keep it for this live session even after the replay log is trimmed.
+    entry.promise = Promise.resolve().then(() =>
+      live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement),
+    ).then(result => {
+      record(result.accepted ? 'accepted' : 'refused', { result });
+      return result;
+    }, error => {
+      const failure = new AgentError('submission-unknown', String(error?.message ?? error));
+      record('unknown', { error: { code: failure.code, message: failure.message } });
+      throw failure;
+    });
+    live.submissions.set(input.clientMessageId, entry);
+    record('received');
+    return entry.promise;
+  }
+
+  submission(key, clientMessageId) {
+    return this.#require(key).submissions.get(clientMessageId)?.receipt ?? null;
   }
 
   cancel(key, cause = 'user') {
