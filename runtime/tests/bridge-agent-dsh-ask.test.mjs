@@ -136,7 +136,7 @@ test('the call timebox returns a normal MCP continuation without cancelling DSH'
   await exited;
 });
 
-test('empty continuation reads the original answer completed between calls, then clears its cursor', async t => {
+test('empty continuation retains its cursor and cancellation target until a terminal reply', async t => {
   const dsh = longTask(t), service = createDshAsk(() => dsh, { maxWaitMs: 25 });
   t.after(() => service.close());
   const entry = await service.server('/w', { key: 'acp:agy/resume', signal: new AbortController().signal });
@@ -150,6 +150,21 @@ test('empty continuation reads the original answer completed between calls, then
   assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait').slice(-2), [['wait', 4], ['wait', 10]]);
   assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
   assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+  // Cancelling during the first state read withdraws only a previously submitted question.
+  for (const continuing of [false, true]) {
+    const stopped = controller([]), abort = new AbortController();
+    stopped.state = async (_request, signal) => {
+      stopped.calls.push(['state']);
+      if (stopped.calls.length === 1) return never(signal);
+      return { queue: [{ id: 'queued', rpcId: 'original-input' }] };
+    };
+    const waiting = askDsh(stopped, { prompt: continuing ? '' : 'new question', sessionId: 's1' }, abort.signal, {
+      pending: continuing ? { sessionId: 's1', cursor: 4, requestId: 'original-input' } : undefined,
+    });
+    queueMicrotask(() => abort.abort());
+    await assert.rejects(waiting, { name: 'AbortError' });
+    assert.deepEqual(stopped.calls, continuing ? [['state'], ['state'], ['remove', 'queued']] : [['state']]);
+  }
 });
 
 test('an agent keeps its DSH session across calls and reopens, until it ends', async t => {
