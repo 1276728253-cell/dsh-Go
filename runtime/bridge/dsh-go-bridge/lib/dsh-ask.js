@@ -1,19 +1,13 @@
-// Lets an external agent ask DSH on this host. Its stdio MCP server
-// (dsh-ask-mcp.js, one tool: ask_dsh) forwards each call to a loopback endpoint
-// here, which runs one turn of an ordinary DSH session and answers with DSH's
-// reply; anything it needs approved is approved in DSH Go, under the host's
-// default preset and policy. The bridge's own hub lends the server directly; an
-// agent host in another process finds the endpoint through ask.json. Calls with
-// the same key keep talking to the same DSH session unless they name one.
+// DSH's loopback endpoint for ask_dsh. Independent agent hosts discover it
+// through ask.json and lend their own stdio MCP server. Calls with the same
+// MCP key share a DSH session unless they name another one.
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 
-const MCP_SCRIPT = fileURLToPath(new URL('./dsh-ask-mcp.js', import.meta.url));
 const WAIT_SLICE_MS = 30_000;
 const ASK_TIMEOUT_MS = 150_000;
 const MAX_BODY = 256 * 1024;
@@ -78,7 +72,7 @@ async function turnEnd(controller, sessionId, cursor, throughSeq, signal) {
   return page.records.map(record => record.event).findLast(event => event.type === 'turn/end' && event.seq > cursor)?.data.reason;
 }
 
-/** The loopback endpoint: lent to this bridge's hub, and published for agent hosts elsewhere. */
+/** The loopback endpoint published for agent hosts in other processes. */
 export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {}) {
   const token = randomBytes(24).toString('hex');
   const server = createServer((req, res) => void handle(req, res));
@@ -146,13 +140,6 @@ export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {})
   }
 
   return {
-    /** The stdio MCP server for a session the bridge's hub opens in `cwd`; `key` is its MCP key. */
-    async server(cwd, key) {
-      return {
-        name: 'dsh', command: process.execPath, args: [MCP_SCRIPT],
-        env: { DSH_ASK_URL: await listen(), DSH_ASK_TOKEN: token, DSH_ASK_KEY: key, DSH_ASK_CWD: cwd },
-      };
-    },
     /** Writes `{url,token}` to `$DSH_HOME/dsh-go/ask.json` (0600) for agent hosts in other processes. */
     publish() {
       return published ??= (async () => {

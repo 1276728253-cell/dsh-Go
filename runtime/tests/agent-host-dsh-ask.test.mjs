@@ -1,6 +1,5 @@
-// ask_dsh: an agent the hub runs reaches DSH through the lent stdio MCP server,
-// handed over directly by the bridge's own hub or found in ask.json by the
-// separate agent host. A scripted session controller stands in for DSH.
+// ask_dsh: an agent the host runs discovers DSH through ask.json and the lent
+// stdio MCP server. A scripted session controller stands in for DSH.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
@@ -9,9 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
-import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/agents/dsh-ask.js';
+import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/dsh-ask.js';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
-import { AgentHub as BridgeHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 import { dshMcpServers as mcpServers } from '../agent-host/lib/agents/dsh-ask.js';
 
 const reply = text => ({ type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text }] } } } });
@@ -234,11 +232,10 @@ test('a scope serializes its calls and keeps its DSH session independently of ot
   assert.deepEqual(dsh.calls.filter(call => call[0] === 'prompt').map(call => call[1]), ['s1', 's1', 'chosen', 'chosen', 's2']);
 });
 
-test('the bridge lends its MCP server directly; it answers through the loopback endpoint, which wants its token', async t => {
+test('the discovered MCP server answers through the loopback endpoint, which wants its token', async t => {
   const dsh = controller([idle(6, 'done')], [ended(6)]);
-  const service = createDshAsk(() => dsh);
-  t.after(() => service.close());
-  const entry = await service.server('/project', 'scope-p');
+  await dshHome(t).start(dsh);
+  const entry = await mcpEntry('/project', 'scope-p');
   assert.equal(entry.name, 'dsh');
   assert.equal((await fetch(entry.env.DSH_ASK_URL, { method: 'POST', body: '{}' })).status, 404);
 
@@ -265,10 +262,7 @@ test('the bridge lends its MCP server directly; it answers through the loopback 
   assert.deepEqual(dsh.calls.at(-1), ['cancel', 's1']);
 });
 
-for (const [where, Hub, lend] of [
-  ['the agent host, through ask.json,', AgentHub, () => mcpServers],
-  ['the bridge, directly,', BridgeHub, service => async (cwd, key) => [await service.server(cwd, key)]],
-]) test(`an ACP agent on ${where} waits twice through the real MCP and returns DSH output to the hub`, { timeout: 10_000 }, async t => {
+test('an ACP agent waits twice through the discovered MCP server and returns DSH output to the hub', { timeout: 10_000 }, async t => {
   const dir = mkdtempSync(join(tmpdir(), 'ask-acp-chain-')), agent = join(dir, 'agent.cjs');
   writeFileSync(agent, String.raw`
 const { spawn } = require('node:child_process');
@@ -319,7 +313,7 @@ input.on('line', async line => {
   // Finish at the second call's state boundary, independent of subprocess notification timing.
   dsh.state = async () => { if (++reads === 2) dsh.finish(); return state(); };
   const service = await dshHome(t).start(dsh, { maxWaitMs: 25 });
-  const hub = new Hub({ dataRoot: dir, mcpServers: lend(service),
+  const hub = new AgentHub({ dataRoot: dir, mcpServers,
     load: async () => ({ ...real, ACP_PRESETS: [{ key: 'chain', label: 'Chain', command: process.execPath, args: [agent] }] }) });
   try {
     const key = await hub.start({ backendId: 'acp:chain', target: { kind: 'create', cwd: dir } });

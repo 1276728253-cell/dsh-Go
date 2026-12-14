@@ -2,11 +2,11 @@
 
 外部 Agent 的进程和会话由独立 agent-host 管理，App 通道负责观察和传递操作。Claude、Codex 与 ACP 通过适配器公开合同接入；DSH 是可选对端，自有聊天沿用原链路。
 
-本文解释所有权与顺序约束。图片、安装、登录、费用等字段见[桥契约](bridge-contract.md)；操作入口见 [commands.js](../../runtime/bridge/dsh-go-bridge/lib/agents/commands.js)，后端能力以当前会话实际声明为准。
+本文解释所有权与顺序约束。图片、安装、登录、费用等字段见[主机契约](agent-host.md)；操作入口见 [commands.js](../../runtime/agent-host/lib/agents/commands.js)，后端能力以当前会话实际声明为准。
 
 ## 会话由主机持有
 
-agent-host 进程持有一个 `AgentHub`，HTTP/WS 路由借用它；App 目前连的是桥插件里的同款 Hub。观察者断线只 detach，让后台回合继续；显式 close、后端结束、空闲回收或主机退出负责结束实例。owner 准入决定谁能调用主机，连接被撤销时解除该连接的观察。
+agent-host 进程持有一个 `AgentHub`，HTTP/WS 路由借用它；DSH 桥只提供可选的 ask_dsh 回环端点。观察者断线只 detach，让后台回合继续；显式 close、后端结束、空闲回收或主机退出负责结束实例。主机的 cookie 或 Bearer 准入决定谁能调用服务，连接关闭时解除该连接的观察。
 
 `key` 定位指定后端的会话，`instanceId` 区分每次建立的 live 实例。重连先找回 live，再 attach；进程已经结束时，按该后端的公开恢复能力重开。跨后端使用交接包新建会话，第一条输入由用户确认后发送。
 
@@ -42,7 +42,7 @@ open/attach 的新观察者先暂存增量，通道发送含快照的成功回�
 
 ## ask_dsh 分次等待
 
-桥内的 Hub 直接借出 DSH 的 ask 端点。agent-host 的 Hub 只在打开新 agent 进程时读取 `$DSH_HOME/dsh-go/ask.json`（未设置时为 `~/.dsh/dsh-go/ask.json`）。描述可用时借出 stdio MCP 服务，转发到 DSH 桥的随机回环端口；令牌验证调用权限，稳定的 MCP key 关联外部会话。读不到就正常打开会话，不借出工具。DSH 晚启动后，新会话可发现它，已有会话不补借。DSH 会话使用宿主默认预设与策略，审批和回答问题仍在普通 DSH 会话里完成。
+agent-host 的 Hub 只在打开新 agent 进程时读取 `$DSH_HOME/dsh-go/ask.json`（未设置时为 `~/.dsh/dsh-go/ask.json`）。描述可用时借出 stdio MCP 服务，转发到 DSH 桥的随机回环端口；令牌验证调用权限，稳定的 MCP key 关联外部会话。读不到就正常打开会话，不借出工具。DSH 晚启动后，新会话可发现它，已有会话不补借。DSH 会话使用宿主默认预设与策略，审批和回答问题仍在普通 DSH 会话里完成。
 
 同一 Hub 会话的调用依次执行，并默认续用上次 DSH 会话；显式 session_id 改变后续默认值。MCP 的 wire key 在打开后端前分配，成功后绑定到返回的公开 hub key；同一 Hub 内关闭后再恢复会复用它，因此默认 DSH 会话及未完成问题的 cursor/requestId 保持连续；host 重启不保留这张内存映射。新问题先检查 running、queue 和 pendingInput；仍有工作时返回 busy，空 prompt 继续等待。桥按请求的 key 排队，不依赖 agent-host 的进程内生命周期。
 
@@ -58,10 +58,10 @@ Pi 暂不支持 ask_dsh：pi-acp 0.0.36 不转发 mcpServers。
 
 ## Remote / Relay
 
-暂停，之后再做。已有远程接缝保留，后续继续核对 Host 部署、watch 首快照大小和打开成功后订阅失败的处理。
+独立 agent-host 提供 HTTP/WS；DSH 桥不再注册 agentBackends Remote 服务。Remote / Relay 接入另行设计。
 
 ## 实现与验证入口
 
 - [hub.js](../../runtime/agent-host/lib/agents/hub.js)：所有权、历史接缝、输入登记与取消；回归集中在 `runtime/tests/agent-host-{history,submission,cancel,stale-events}.test.mjs`。
 - [routes.js](../../runtime/agent-host/lib/agents/routes.js)：通道附件和快照屏障；回归见 `runtime/tests/agent-host-{snapshot,channel-lifecycle}.test.mjs`。
-- [dsh-ask.js](../../runtime/bridge/dsh-go-bridge/lib/agents/dsh-ask.js)：调用预算、续等和撤回；回归见 `runtime/tests/agent-host-dsh-ask.test.mjs`。字段与结果约定维护在[桥契约](bridge-contract.md)。
+- [dsh-ask.js](../../runtime/bridge/dsh-go-bridge/lib/dsh-ask.js)：调用预算、续等和撤回；回归见 `runtime/tests/agent-host-dsh-ask.test.mjs`。字段与结果约定维护在[主机契约](agent-host.md)。

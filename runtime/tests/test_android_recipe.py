@@ -19,7 +19,7 @@ class AndroidRecipe(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.runtime = Path(self.temporary.name)
-        for directory in ("lib", "patches/companion", "patches/ohos", "bridge", "boot", "direct", "session-deletion"):
+        for directory in ("lib", "patches/companion", "patches/ohos", "bridge", "agent-host", "boot", "direct", "session-deletion"):
             (self.runtime / directory).mkdir(parents=True, exist_ok=True)
         for name in ("lib/rtbuild.py", "lib/android_recipe.py"):
             shutil.copyfile(RUNTIME / name, self.runtime / name)
@@ -77,6 +77,17 @@ class AndroidRecipe(unittest.TestCase):
         self.pins["patches"]["common.diff"][VERSION]["file"]["after"] = "changed common pin"
         self.save()
         self.assertNotEqual(self.inputs(), before)
+
+    def test_agent_host_source_version_and_vendor_changes_rebuild_android(self):
+        for name in ("package.json", "bin/dsh-go-agents.js", "lib/server.js",
+                     "lib/vendor/agent-backends/agent-backends.mjs"):
+            with self.subTest(name=name):
+                path = self.runtime / "agent-host" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("original package input\n")
+                before = self.inputs()
+                path.write_text("changed package input\n")
+                self.assertNotEqual(self.inputs(), before)
 
 
 if __name__ == "__main__":

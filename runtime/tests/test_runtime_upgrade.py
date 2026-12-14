@@ -64,6 +64,9 @@ class RuntimeUpgradePackaging(unittest.TestCase):
             pnpm.mkdir(parents=True)
             (pnpm / 'pnpm.mjs').write_text('pnpm fixture')
             (pnpm / 'pnpx.mjs').write_text('pnpx fixture')
+            agent_host = root / 'agent-host'
+            agent_host.mkdir()
+            (agent_host / 'package.json').write_text('{"version":"0.0.0-fixture"}')
             versions = dict(runtimeVersion='test-engine', abi='arm64-v8a', ubuntuVersion='24.04.5',
                             nodeVersion='24', dshVersion='test', pnpmVersion='11', prootVersion='5',
                             tallocVersion='2', androidShmemVersion='0')
@@ -71,7 +74,8 @@ class RuntimeUpgradePackaging(unittest.TestCase):
             subprocess.run([sys.executable, '-I', str(HERE / 'lib/rtbuild.py'), 'assemble',
                             '--abi', 'arm64-v8a', '--base', str(base), '--node', str(node),
                             '--python', str(python), '--dsh-prefix', str(root / 'dsh'),
-                            '--pnpm-prefix', str(root / 'pnpm'), '--runtime-info', json.dumps(versions),
+                            '--pnpm-prefix', str(root / 'pnpm'), '--agent-host', str(agent_host),
+                            '--runtime-info', json.dumps(versions),
                             '--out', str(out), '--report', str(report), '--compress', 'gz'], check=True,
                            capture_output=True, text=True)
             with tarfile.open(out, 'r:gz') as tar:

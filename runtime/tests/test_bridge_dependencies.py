@@ -105,7 +105,7 @@ class BridgeDependencyTests(unittest.TestCase):
             target = runtime / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / 'runtime' / name, target)
-        for name in ['lib', 'patches', 'bridge', 'boot', 'direct', 'session-deletion']:
+        for name in ['lib', 'patches', 'bridge', 'agent-host', 'boot', 'direct', 'session-deletion']:
             shutil.copytree(ROOT / 'runtime' / name, runtime / name, symlinks=True,
                             ignore=shutil.ignore_patterns('node_modules', '__pycache__'))
         before = recipe.recipe_inputs(runtime, '0.3.0-rc.1')

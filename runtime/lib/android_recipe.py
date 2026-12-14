@@ -31,12 +31,12 @@ def recipe_inputs(runtime, version):
     series_digest = canonical(names)
     out = [digest(runtime / "build-runtime.sh") + "\n", digest(runtime / "lib/rtbuild.py") + "\n"]
 
-    # Recreate GNU find/sort/sha256sum over `patches bridge boot direct session-deletion`,
+    # Recreate GNU find/sort/sha256sum over `patches bridge agent-host boot direct session-deletion`,
     # with only Android diffs. Documentation and OHOS inputs do not affect an Android
     # image. Keep sha256sum's own filename escaping.
     paths = {"patches/" + name for name in names}
     paths.update(("patches/pins.json", "patches/series"))
-    for directory in ("bridge", "boot", "direct", "session-deletion"):
+    for directory in ("bridge", "agent-host", "boot", "direct", "session-deletion"):
         root = runtime / directory
         if not root.is_dir():
             raise FileNotFoundError(root)

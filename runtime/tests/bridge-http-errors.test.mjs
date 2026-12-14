@@ -220,7 +220,7 @@ test('capabilities advertise implemented families independently of service avail
   assert.deepEqual(response.body, {v: 1, bridge: version, capabilities: [
     'inventory', 'occupancy', 'native-ui', 'native-stream', 'native-media', 'native-files',
     'plugin-config', 'session-deletion', 'companion', 'companion-prompt-context', 'companion-recall', 'companion-signals',
-    'speech', 'exec-hosts', 'agent-backends',
+    'speech', 'exec-hosts',
   ]});
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
@@ -230,6 +230,13 @@ test('capabilities advertise implemented families independently of service avail
   const wrongMethod = await request('/dsh-go/v1/capabilities', {method: 'POST'});
   assert.equal(wrongMethod.status, 405);
   assert.equal(wrongMethod.body.error.code, 'method-not-allowed');
+});
+
+test('external agent routes are served only by the standalone host', async t => {
+  const request = await fixture(t);
+  const response = await request('/dsh-go/v1/agent-backends/image');
+  assert.equal(response.status, 404);
+  assert.equal(response.body.error.code, 'route-not-found');
 });
 
 test('capabilities HEAD returns GET metadata without a response body', async t => {

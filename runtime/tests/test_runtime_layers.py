@@ -74,6 +74,17 @@ class LayerPackaging(unittest.TestCase):
         for path in (self.dsh, self.bridge):
             path.parent.mkdir(parents=True)
             path.write_text('synthetic engine input')
+        self.agent_host = self.root / 'agent-host'
+        for name, data in {
+            'package.json': json.dumps({'name': 'dsh-go-agent-host', 'version': '0.0.0-fixture', 'type': 'module'}),
+            'bin/dsh-go-agents.js': "#!/usr/bin/env node\nimport '../lib/server.js';\n",
+            'lib/server.js': 'export const fixture = true;\n',
+            'lib/vendor/agent-backends/agent-backends.mjs': 'export const fixture = true;\n',
+        }.items():
+            path = self.agent_host / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(data)
+        (self.agent_host / 'bin/dsh-go-agents.js').chmod(0o755)
         self.pnpm.mkdir(parents=True)
         for name in ('pnpm.mjs', 'pnpx.mjs'):
             (self.pnpm / name).write_text('pnpm fixture')
@@ -89,7 +100,8 @@ class LayerPackaging(unittest.TestCase):
         command = [sys.executable, '-I', str(HERE / 'lib/rtbuild.py'), 'assemble',
                    '--abi', abi, '--base', str(self.base), '--node', str(self.node),
                    '--dsh-prefix', str(self.root / 'dsh'), '--pnpm-prefix', str(self.root / 'pnpm'),
-                   '--bridge', str(self.root / 'bridge'), '--runtime-info', json.dumps({**self.versions, 'abi': abi}),
+                   '--bridge', str(self.root / 'bridge'), '--agent-host', str(self.agent_host),
+                   '--runtime-info', json.dumps({**self.versions, 'abi': abi}),
                    '--report', str(out / 'report.json'), '--compress', compress, '--threads', '4']
         if with_python:
             command += ['--python', str(self.python)]
@@ -116,6 +128,45 @@ class LayerPackaging(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads((out / 'manifest.json').read_text())
         return result
+
+    def test_agent_host_is_upgraded_with_the_engine_and_reports_its_packaged_version(self):
+        first, first_report = self.build('agent-host-first')
+        base = members(first / 'base-arm64-v8a.tar.gz')
+        engine = members(first / 'engine-arm64-v8a.tar.gz')
+        package_root = 'opt/dsh-go/agent-host/'
+        for path in self.agent_host.rglob('*'):
+            if path.is_file():
+                name = package_root + path.relative_to(self.agent_host).as_posix()
+                self.assertEqual(engine[name][3], path.read_bytes())
+                self.assertNotIn(name, base)
+        command = 'usr/local/bin/dsh-go-agents'
+        self.assertNotIn(command, base)
+        self.assertIn(command, first_report['upgrade']['paths'])
+        self.assertEqual(engine[command][1], 0o755)
+        self.assertEqual(engine[command][3],
+                         b'#!/bin/sh\nexec /opt/node/bin/node /opt/dsh-go/agent-host/bin/dsh-go-agents.js "$@"\n')
+        self.assertEqual(engine[package_root + 'bin/dsh-go-agents.js'][1], 0o755)
+        info = json.loads(engine['etc/dsh-app/runtime.json'][3])
+        self.assertEqual(info['dshGoAgentHost'], '0.0.0-fixture')
+        expected = {'version': '0.0.0-fixture', 'path': '/opt/dsh-go/agent-host'}
+        self.assertEqual(first_report['dshGoAgentHost'], expected)
+        manifest = self.manifest(first)
+        self.assertEqual(manifest['dshGoAgentHost'], expected)
+        self.assertEqual(manifest['launch']['argv'][-1],
+                         'echo $$ > /tmp/dsh-web.pid; exec /usr/local/bin/dsh web --patch '
+                         '/etc/dsh-app/dsh-web.patch.yml --host 127.0.0.1 --port {PORT} --no-open')
+
+        (self.agent_host / 'package.json').write_text(json.dumps({'version': '0.0.1-fixture'}))
+        (self.agent_host / 'lib/vendor/agent-backends/agent-backends.mjs').write_text('changed vendor bytes')
+        second, second_report = self.build('agent-host-second')
+        self.assertEqual((first / 'base-arm64-v8a.tar.gz').read_bytes(),
+                         (second / 'base-arm64-v8a.tar.gz').read_bytes())
+        self.assertEqual(second_report['baseCache']['status'], 'reused')
+        self.assertNotEqual(first_report['layers']['engine']['sha256'], second_report['layers']['engine']['sha256'])
+        updated = members(second / 'engine-arm64-v8a.tar.gz')
+        self.assertEqual(json.loads(updated['etc/dsh-app/runtime.json'][3])['dshGoAgentHost'], '0.0.1-fixture')
+        self.assertEqual(self.manifest(second)['dshGoAgentHost'],
+                         {'version': '0.0.1-fixture', 'path': '/opt/dsh-go/agent-host'})
 
     def test_typescript_source_pruning_keeps_runtime_files_and_licenses(self):
         dropped = {'openai/src/client.ts', '@anthropic-ai/sdk/src/client.ts', '@js-temporal/polyfill/lib/instant.ts',

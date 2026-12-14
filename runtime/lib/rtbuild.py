@@ -29,6 +29,8 @@ NPMJS = "https://registry.npmjs.org/"
 DSH_WEB_PATCH = "/etc/dsh-app/dsh-web.patch.yml"
 # Where runtime/bridge/dsh-go-bridge lands in the rootfs (loaded by absolute path from the overlay).
 DSH_GO_BRIDGE = "/opt/dsh-go/dsh-go-bridge"
+DSH_GO_AGENT_HOST = "/opt/dsh-go/agent-host"
+AGENT_HOST_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent-host")
 # runtime/boot/boot-cache.mjs: path cache for `dsh web` while it boots, preloaded by the dsh shim.
 BOOT_CACHE = "/opt/dsh-go/boot-cache.mjs"
 BOOT_CACHE_SRC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "boot", "boot-cache.mjs")
@@ -41,7 +43,7 @@ PNPM_BINS = {"pnpm": "pnpm.mjs", "pnpx": "pnpx.mjs", "pn": "pnpm.mjs", "pnx": "p
 ENGINE_PATHS = [
     "opt/dsh", "opt/node", "opt/dsh-go", "etc/dsh-app",
     "etc/profile.d/dsh-app.sh", "usr/local/lib/node_modules/pnpm",
-] + ["usr/local/bin/" + name for name in ("dsh", "node", "npm", "npx", "corepack", *PNPM_BINS)]
+] + ["usr/local/bin/" + name for name in ("dsh", "dsh-go-agents", "node", "npm", "npx", "corepack", *PNPM_BINS)]
 
 
 def upgrade_descriptor(abi, ubuntu_version, base_sha, deb_shas, python_sha):
@@ -1086,6 +1088,8 @@ def overlay_entries(runtime_info, with_python=False, with_pnpm=False, with_bridg
       "  exec /opt/node/bin/node --import=" + LOCAL_WEB + " /opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js \"$@\"\n"
       "fi\n"
       "exec /opt/node/bin/node /opt/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js \"$@\"\n", 0o755)
+    f("usr/local/bin/dsh-go-agents",
+      "#!/bin/sh\nexec /opt/node/bin/node " + DSH_GO_AGENT_HOST + "/bin/dsh-go-agents.js \"$@\"\n", 0o755)
     if with_pnpm:
         # what `npm i -g pnpm` creates under npm's global prefix (/usr/local)
         for name, target in PNPM_BINS.items():
@@ -1218,7 +1222,7 @@ def write_archive(entries, out, args, *, layered=False):
         "uncompressedBytes": file_bytes,
         "counts": counts,
         "origins": {o: sum(1 for e in entries.values() if e.origin == o)
-                    for o in ("ubuntu", "deb", "python", "node", "dsh", "pnpm", "bridge", "overlay", "implicit")},
+                    for o in ("ubuntu", "deb", "python", "node", "dsh", "pnpm", "bridge", "agent-host", "overlay", "implicit")},
     }
 
 
@@ -1292,7 +1296,7 @@ def entry_statistics(entries):
                    for kind in ("dir", "file", "symlink")},
         "uncompressedBytes": sum(e.size() for e in entries.values() if e.kind == "file"),
         "origins": {origin: sum(e.origin == origin for e in entries.values())
-                    for origin in ("ubuntu", "deb", "python", "node", "dsh", "pnpm", "bridge", "overlay", "implicit")},
+                    for origin in ("ubuntu", "deb", "python", "node", "dsh", "pnpm", "bridge", "agent-host", "overlay", "implicit")},
     }
 
 
@@ -1418,6 +1422,9 @@ def cmd_assemble(args):
             samples.append(path)
 
     runtime_info = json.loads(args.runtime_info)
+    with open(os.path.join(args.agent_host, "package.json")) as package:
+        runtime_info["dshGoAgentHost"] = json.load(package)["version"]
+    report["dshGoAgentHost"] = {"version": runtime_info["dshGoAgentHost"], "path": DSH_GO_AGENT_HOST}
     def digest(path):
         with open(path, "rb") as source:
             return stream_digest(source)[0]
@@ -1630,6 +1637,7 @@ def cmd_assemble(args):
                  "pnpm", pnpm_drop_reason)
     if args.bridge:
         add_tree(args.bridge, DSH_GO_BRIDGE.lstrip("/"), "bridge", lambda rel, abi, prune: None)
+    add_tree(args.agent_host, DSH_GO_AGENT_HOST.lstrip("/"), "agent-host", lambda rel, abi, prune: None)
 
     # 4. dsh-app overlay (wins over everything above)
     for p, e in overlay_entries(runtime_info, with_python=bool(args.python), with_pnpm=bool(args.pnpm_prefix),
@@ -1893,6 +1901,7 @@ def cmd_manifest(args):
         "prootVersion": v["prootVersion"],
         "dshPatches": v.get("dshPatches", []),
         "dshGoBridge": {"version": v["dshGoBridge"], "path": DSH_GO_BRIDGE} if v.get("dshGoBridge") else None,
+        "dshGoAgentHost": report["dshGoAgentHost"],
         "tallocVersion": v["tallocVersion"],
         "androidShmemVersion": v["androidShmemVersion"],
         "npmRegistry": "https://registry.npmmirror.com",
@@ -1991,6 +2000,8 @@ def main():
     p.add_argument("--deb", action="append", help="extra .deb to unpack and register (no maintainer scripts)")
     p.add_argument("--python", help="python-build-standalone install_only tarball -> /opt/python")
     p.add_argument("--bridge", help="dsh-go-bridge package dir -> " + DSH_GO_BRIDGE + " (+ overlay row)")
+    p.add_argument("--agent-host", default=AGENT_HOST_SRC,
+                   help="dsh-go-agent-host package dir -> " + DSH_GO_AGENT_HOST)
     p.set_defaults(fn=cmd_assemble)
 
     p = sub.add_parser("manifest")
