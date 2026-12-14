@@ -661,12 +661,12 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change(index, 'return a!==null&&(o===null||o.mtime<a.mtime)',
            'return a!==null&&(o===null||(o.mtimeMs??o.mtime)<(a.mtimeMs??a.mtime))')
 
-    # A blank carried over a wrap must remain available for a later space break.
+    # The retained-width formula subtracts one for its separator.
     fold = 'chunks/chunk-Y62SXZKJ.js'
     change(fold, 'e=e.slice(o+1)+a,t=t-f-1+d,o=-1,f=0',
-           'e=e.slice(o+1)+a,t=t-f-1+d,o=a===" "||a==="\t"?e.length-1:-1,f=o<0?0:t-d')
+           'e=e.slice(o+1)+a,t=t-f-1+d,o=a===" "||i&&a==="\t"?e.length-1:-1,f=o<0?0:t-d')
     change(fold, 'e=a,t=d,o=-1,f=0',
-           'e=a,t=d,o=a===" "||a==="\t"?0:-1,f=0')
+           'e=a,t=d,o=a===" "||i&&a==="\t"?0:-1,f=0')
 
     notice = ('/* Modified for dsh-go OHOS: permission diagnostics, typed output and statement delivery.\n'
               ' * Derived from just-bash 3.6.0; Apache-2.0. See LICENSE and PROVENANCE.json. */\n')
