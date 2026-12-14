@@ -476,6 +476,12 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change('chunks/chunk-TUQG2YRH.js', 'if(e!=="0"&&e!=="")return e;e=r',
            'if(e==="0"||e==="")e=r')
 
+    # Finite explicit lists stop creating new TABs at the final listed column.
+    # Keep the shared next-stop helper and existing TAB handling unchanged.
+    change('chunks/chunk-2VWG4LDT.js',
+           'for(;p<r;){let h=C(p,e);',
+           'for(;p<r&&(e.length===1||p<e[e.length-1]);){let h=C(p,e);')
+
     # wc -m and -c are independent columns, including combined options and totals.
     wc = 'chunks/chunk-P5BOIHWV.js'
     change(wc, 'x(r,o,n,c,"",0)', 'x(r,o,n,c,"",0,l,e)')
