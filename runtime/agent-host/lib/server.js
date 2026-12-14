@@ -1,4 +1,5 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -76,23 +77,14 @@ export async function startAgentHost({ host = '127.0.0.1', port = 0, dataRoot = 
     let url;
     try { url = new URL(req.url, 'http://localhost'); }
     catch { return reject('400 Bad Request'); }
-    if (closing) return reject('503 Service Unavailable');
     if (!authenticated(req)) return reject('401 Unauthorized');
     if (req.headers.origin !== undefined && req.headers.origin !== `http://${req.headers.host}`) return reject('403 Forbidden');
     if (url.pathname !== AGENTS_CHANNEL_PATH) return reject('404 Not Found');
     routes.upgrade(req, socket, head);
   });
 
-  try {
-    await new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(port, host, () => { server.removeListener('error', reject); resolve(); });
-    });
-  } catch (failure) {
-    routes.dispose();
-    await hub.dispose();
-    throw failure;
-  }
+  server.listen(port, host);
+  await once(server, 'listening');
 
   const address = server.address();
   const hostname = address.family === 'IPv6' ? `[${address.address}]` : address.address;

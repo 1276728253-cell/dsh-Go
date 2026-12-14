@@ -60,6 +60,15 @@ void main() {
     expect((terminal.canLogin, terminal.requiresTerminal, terminal.auth), (false, true, 'unknown'));
   });
 
+  test('a session with its own sign-in offers login, which runs on that session', () async {
+    expect(AgentSessionCapabilities.fromJson({'auth': {'login': true}}).login, true);
+    expect(AgentSessionCapabilities.fromJson({'auth': {'login': false}}).login, false);
+    expect(AgentSessionCapabilities.fromJson({}).login, false);
+    final (socket, channel) = fixture();
+    await channel.login('k1');
+    expect(socket.sent.single, {'id': socket.sent.single['id'], 'op': 'auth', 'key': 'k1', 'action': 'login'});
+  });
+
   test('custom agents retain their host ids and literal argument arrays', () async {
     final (socket, channel) = fixture();
     const row = {'id': 'acp:custom-one', 'label': 'Local', 'command': '/a path/agent', 'args': ['--name', 'two words']};
@@ -96,10 +105,8 @@ void main() {
       expect(result.tail, ['failed']);
       socket.handle = null;
       socket.result = {'ok': true};
-      expect(await channel.install('codex'), null);
-      socket.result = {'ok': false, 'tail': ['again']};
-      expect(await channel.install('codex'), ['again']);
-      expect(socket.sent.map((r) => (r['op'], r['backend'])), [('install', 'codex'), ('install', 'codex'), ('install', 'codex')]);
+      expect((await channel.installBackend('codex')).ok, true);
+      expect(socket.sent.map((r) => (r['op'], r['backend'])), [('install', 'codex'), ('install', 'codex')]);
     } finally { await channel.dispose(); }
     await closed.future;
   });

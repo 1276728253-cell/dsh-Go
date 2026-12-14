@@ -314,6 +314,7 @@ class AgentChatController extends Notifier<AgentChatView> {
     final channel = _channel;
     final trimmed = text.trim();
     if (channel == null || trimmed.isEmpty || _pending != null) return;
+    if (trimmed == '/login' && await _login(channel)) return;
     final running = state.running;
     if (running && !state.acceptsWhileRunning) {
       state = _view(error: appL10n.agentBackendBusy);
@@ -356,6 +357,29 @@ class AgentChatController extends Notifier<AgentChatView> {
       _pending = null;
       state = _view(error: _describe(error));
     }
+  }
+
+  /// `/login` runs the backend's own sign-in (its steps arrive as a card)
+  /// instead of going to the model; false when the backend has none.
+  Future<bool> _login(AgentChannel channel) async {
+    try {
+      if (state.session == null) {
+        if (!await _reattach()) return false;
+        state = _view(opening: true);
+        final attachment = await channel.create(_backend, cwd: _cwd(), lang: _lang);
+        _adopt(attachment);
+        await _remember(attachment.session.key);
+      }
+      if (!state.capabilities.login) return false;
+      unawaited(
+        channel.login(state.session!.key).catchError((Object error) {
+          if (ref.mounted) state = _view(error: _describe(error));
+        }),
+      );
+    } catch (error) {
+      state = _view(error: _describe(error));
+    }
+    return true;
   }
 
   Future<void> stop() async {
