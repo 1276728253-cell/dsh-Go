@@ -20,10 +20,13 @@ const MAX_BODY = 256 * 1024;
 export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
   const id = sessionId ?? (await controller.create({ cwd })).sessionId;
   const { cursor } = await controller.state({ sessionId: id }, signal);
-  if (prompt) {
-    await controller.prompt({ requestId: randomUUID(), sessionId: id, mode: 'queue', content: [{ type: 'text', text: prompt }] }, signal);
-  }
+  let requestId;
   try {
+    if (prompt) {
+      signal.throwIfAborted();
+      requestId = randomUUID();
+      await controller.prompt({ requestId, sessionId: id, mode: 'queue', content: [{ type: 'text', text: prompt }] }, signal);
+    }
     for (;;) {
       const { reason, output } = await controller.wait({ sessionId: id, afterSeq: cursor, timeoutMs: WAIT_SLICE_MS }, signal);
       if (reason === 'timeout') continue;
@@ -41,8 +44,14 @@ export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
       return { sessionId: id, reason, text };
     }
   } catch (error) {
-    // The asking agent gave up: stop the work it asked for.
-    if (signal.aborted && prompt) await Promise.resolve().then(() => controller.cancel({ sessionId: id })).catch(() => {});
+    // Session-wide cancellation could stop another input's turn. Only remove our pending input.
+    if (requestId !== undefined) {
+      try {
+        const { queue } = await controller.state({ sessionId: id }, new AbortController().signal);
+        const item = queue?.find(row => row.rpcId === requestId);
+        if (item) await controller.updateQueue({ sessionId: id, itemId: item.id, action: { kind: 'remove' } });
+      } catch {}
+    }
     throw error;
   }
 }
