@@ -128,6 +128,20 @@ test('invalid persisted configuration is reported and never replaced with an emp
   assert.equal(readFileSync(path, 'utf8'), '{broken');
 });
 
+for (const [name, keys] of [
+  ['array keys', [['custom-duplicate'], ['custom-duplicate']]],
+  ['duplicate string keys', ['custom-duplicate', 'custom-duplicate']],
+]) {
+  test(`persisted ${name} are refused without rewriting the file`, async t => {
+    const { hub, root } = fixture(t);
+    const path = join(root, 'custom-acp.json');
+    const data = JSON.stringify(keys.map((key, index) => ({ key, ...spec(`Agent ${index}`) })));
+    writeFileSync(path, data);
+    await assert.rejects(hub.customAgents(), { code: 'custom-agents-invalid' });
+    assert.equal(readFileSync(path, 'utf8'), data);
+  });
+}
+
 test('the owner channel exposes custom configuration through add, list and remove', async t => {
   const { hub } = fixture(t);
   const socket = new Socket();
