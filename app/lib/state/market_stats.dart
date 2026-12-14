@@ -1065,6 +1065,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
           overrides: rolledBackOverrides,
           pendingLikes: {...state.pendingLikes}..remove(target),
         );
+        await _persist();
       }
       if (error is MarketApiException) rethrow;
       throw const MarketApiException(MarketApiErrorKind.offline, code: 'toggle_like_failed');
@@ -1178,6 +1179,7 @@ class MarketEngagementController extends Notifier<MarketEngagementState> {
           overrides: rolledBackOverrides,
           pendingReactions: {...state.pendingReactions}..remove(target),
         );
+        await _persist();
       }
       if (error is MarketApiException) rethrow;
       throw const MarketApiException(MarketApiErrorKind.offline, code: 'set_reactions_failed');
