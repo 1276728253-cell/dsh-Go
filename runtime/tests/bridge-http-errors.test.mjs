@@ -34,7 +34,7 @@ async function fixture(t, {connection = true, guardRoutes = false, rejection, gr
       if (name === 'loader' && entries) return {entries: () => entries};
     },
     effect(fn) { const stop = fn(); if (typeof stop === 'function') dispose.push(stop); },
-    inject(_deps, fn) { fn(ctx); },
+    inject(deps, fn) { if (deps.every(name => (ctx.get(name) ?? ctx[name]) !== undefined)) fn(ctx); },
   };
   if (entries) withSources(ctx, entries);
   apply(ctx, {persist: false, guardRoutes});
