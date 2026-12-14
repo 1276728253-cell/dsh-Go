@@ -5,16 +5,20 @@
 // the App can only point at the host terminal.
 import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, realpathSync } from 'node:fs';
+import { accessSync, constants, existsSync, realpathSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { AgentError } from './errors.js';
+import { cleanAgentDiagnostic } from './diagnostics.js';
 
 const DEVICE_URL = 'https://auth.openai.com/codex/device';
 const LOGIN_TIMEOUT_MS = 15 * 60_000; // how long Codex 0.177.4's device code lives
 const MAX_OUTPUT = 64 * 1024;
 const CODEX = { backend: 'codex', method: 'device-code', command: 'codex login --device-auth', login: true };
+const CLAUDE = { backend: 'claude', method: 'host', command: 'claude login', login: false };
 const AGY = { backend: 'acp:agy', method: 'paste-code', command: 'agy acp --login', login: false, requiresTerminal: true };
+const outputTail = output => output.split(/\r?\n/).map(cleanAgentDiagnostic)
+  .filter(line => line.trim()).slice(-20);
 
 /** Codex's executable; npm's Windows shim runs through its JS entry, never a shell. */
 function codexCommand() {
@@ -22,20 +26,22 @@ function codexCommand() {
   for (const directory of (process.env.PATH ?? '').split(delimiter).filter(Boolean)) {
     for (const name of names) {
       const file = join(directory, name);
-      if (!existsSync(file)) continue;
-      if (name === 'codex.cmd') {
-        const entry = join(directory, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
-        if (existsSync(entry)) return [process.execPath, entry];
-        continue;
-      }
-      const target = realpathSync(file);
-      return /\.[cm]?js$/.test(target) ? [process.execPath, target] : [file];
+      try {
+        accessSync(file, process.platform === 'win32' ? constants.F_OK : constants.X_OK);
+        if (name === 'codex.cmd') {
+          const entry = join(directory, 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+          if (existsSync(entry)) return [process.execPath, entry];
+          continue;
+        }
+        const target = realpathSync(file);
+        return /\.[cm]?js$/.test(target) ? [process.execPath, target] : [file];
+      } catch { /* Another PATH entry may contain the executable. */ }
     }
   }
   throw new AgentError('not-installed', 'install Codex on this host before signing in');
 }
 
-function codexStatus([file, ...args], signal) {
+function codexStatus([file, ...args], signal, job) {
   // `login status` leaves out keys in the environment, which Codex uses too.
   if (['OPENAI_API_KEY', 'CODEX_API_KEY'].some(name => process.env[name]?.trim())) return 'ok';
   return new Promise(resolve => {
@@ -45,8 +51,9 @@ function codexStatus([file, ...args], signal) {
       const notSignedIn = error.code === 1 && stripVTControlCharacters(`${stdout}${stderr}`).trim() === 'Not logged in';
       if (notSignedIn) auth = 'missing';
     });
+    if (job) job.child = child;
     // Abort can report an error before the check's process has closed.
-    child.once('close', () => resolve(auth));
+    child.once('close', () => { if (job) delete job.child; resolve(auth); });
   });
 }
 
@@ -60,7 +67,9 @@ function challenge(output) {
   return url === DEVICE_URL && /^[A-Za-z0-9-]{1,128}$/.test(code) ? { url, code } : null;
 }
 
-const view = job => ({ ...CODEX, loginId: job.id, state: job.state, ...job.challenge, ...(job.error ? { error: job.error } : {}) });
+const view = job => ({ ...CODEX, loginId: job.id, state: job.state, ...job.challenge,
+  ...(job.error ? { error: job.error } : {}), ...(job.tail ? { tail: job.tail } : {}) });
+const unfinished = job => job?.state === 'starting' || job?.state === 'waiting';
 
 export class AgentLogin {
   #jobs = new Map(); // backend -> its latest login
@@ -69,7 +78,8 @@ export class AgentLogin {
 
   constructor({ onComplete } = {}) { this.#onComplete = onComplete; }
 
-  async auth(backend, action, loginId) {
+  async auth(backend, action, loginId, force = false) {
+    if (backend === 'claude' && action === 'status') return { ...CLAUDE, auth: 'unknown' };
     if (backend === 'acp:agy') {
       if (action === 'login') throw new AgentError('auth-interactive-required', 'run agy acp --login on the host, then start a session');
       return { ...AGY, auth: 'unknown' };
@@ -78,29 +88,60 @@ export class AgentLogin {
     if (loginId !== undefined || action === 'cancel') {
       const job = this.#jobs.get(backend);
       if (job === undefined || job.id !== loginId) throw new AgentError('auth-flow-not-found', 'this login is no longer current');
-      if (action === 'cancel' && job.child) {
+      if (action === 'cancel' && unfinished(job)) {
         job.cancelled = true;
-        job.child.kill();
+        job.child?.kill();
+        await job.checking;
         await job.done;
       }
       return view(job);
     }
-    const command = codexCommand();
-    if (action === 'status') return { ...CODEX, auth: await codexStatus(command) };
     const current = this.#jobs.get(backend);
-    if (current && (current.state === 'starting' || current.state === 'waiting')) throw new AgentError('auth-busy', 'Codex is already signing in');
+    if (action === 'status') {
+      const auth = unfinished(current) ? 'unknown' : await codexStatus(codexCommand());
+      // A login may start while a standalone status check is still running.
+      const active = this.#jobs.get(backend);
+      return unfinished(active) ? { ...view(active), auth: 'unknown' } : { ...CODEX, auth };
+    }
+    const command = codexCommand();
+    if (unfinished(current)) throw new AgentError('auth-busy', 'Codex is already signing in');
     const job = { id: randomUUID(), state: 'starting' };
     this.#jobs.set(backend, job);
     // A device login drops Codex's current sign-in first.
-    job.checking = codexStatus(command, this.#stop.signal);
+    job.checking = codexStatus(command, this.#stop.signal, job);
     const auth = await job.checking;
     if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
+    if (job.cancelled) { job.state = 'cancelled'; return view(job); }
     if (auth === 'ok') {
-      this.#jobs.delete(backend);
-      throw new AgentError('auth-already-signed-in', 'Codex is already signed in on this host');
+      if (force !== true) {
+        this.#jobs.delete(backend);
+        throw new AgentError('auth-already-signed-in', 'Codex is already signed in on this host');
+      }
+      job.checking = this.#logout(job, command);
+      const result = await job.checking;
+      if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
+      if (job.cancelled) { job.state = 'cancelled'; return view(job); }
+      if (result.code !== 0) {
+        job.state = 'failed';
+        job.error = 'auth-command-failed';
+        job.tail = result.tail;
+        return view(job);
+      }
     }
     this.#start(job, command);
     return view(job);
+  }
+
+  #logout(job, [file, ...args]) {
+    const child = spawn(file, [...args, 'logout'], { signal: this.#stop.signal, timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    job.child = child;
+    let output = '';
+    const read = text => { output = (output + text).slice(-MAX_OUTPUT); };
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', read);
+    return new Promise(resolve => {
+      child.on('error', error => read(`\n${error.message}`));
+      child.on('close', code => { delete job.child; resolve({ code, tail: outputTail(output) }); });
+    });
   }
 
   #start(job, [file, ...args]) {
@@ -108,8 +149,8 @@ export class AgentLogin {
     job.child = child;
     let output = '';
     const read = text => {
-      if (job.state !== 'starting') return;
       output = (output + text).slice(-MAX_OUTPUT);
+      if (job.state !== 'starting') return;
       const found = challenge(output);
       if (found === null) {
         job.error = 'auth-output-unsupported';
@@ -121,7 +162,7 @@ export class AgentLogin {
     };
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', read);
     job.done = new Promise(resolve => {
-      child.on('error', () => { job.error ??= 'auth-command-failed'; });
+      child.on('error', error => { job.error ??= 'auth-command-failed'; output = `${output}\n${error.message}`.slice(-MAX_OUTPUT); });
       child.on('close', (exitCode, signal) => {
         delete job.child;
         delete job.challenge;
@@ -129,6 +170,10 @@ export class AgentLogin {
           : exitCode === 0 ? 'completed'
           : signal && !job.error ? 'timed-out'
           : 'failed';
+        if (job.state === 'failed') {
+          job.error ??= 'auth-command-failed';
+          job.tail = outputTail(output);
+        }
         if (job.state === 'completed') this.#onComplete?.('codex');
         resolve();
       });
