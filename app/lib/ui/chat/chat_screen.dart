@@ -713,6 +713,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     if (_creating != null) return null;
     final host = ref.read(activeHostProvider);
     final pendingFolder = ref.read(pendingSessionFolderProvider);
+    // What the chips show is what the session gets: a pick the Host no
+    // longer offers falls back to the default, a Host default not offered
+    // (hidden, or gone with its plugin) to the offered one. It goes with the
+    // create itself: a Host default that is gone would fail that first.
+    final presets = ref.read(agentPresetsProvider).value;
+    final preset = newChatPresetToApply(presets, ref.read(pendingNewChatModesProvider).preset);
     final attempt = Object();
     bool ownsCreation() => identical(_creating, attempt) && isCurrent();
     setState(() {
@@ -722,7 +728,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     try {
       final String sessionId;
       try {
-        sessionId = await ref.read(sessionsProvider.notifier).create();
+        sessionId = await ref
+            .read(sessionsProvider.notifier)
+            .create(
+              agentPreset: preset,
+              onPresetFallback: (missing, used) {
+                if (missing == null || !ownsCreation()) return;
+                final name = presets?.where((p) => p.id == used).firstOrNull?.name ?? used;
+                _toast(appL10n.chatPresetFallback(missing, name));
+              },
+            );
       } catch (e) {
         if (ownsCreation()) {
           // Like a failed send: the kind and Host code only, never its message.
@@ -749,13 +764,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
             );
         if (!ownsCreation() || ref.read(pendingSessionFolderProvider) != pendingFolder) return null;
       }
-      final pendingModes = ref.read(pendingNewChatModesProvider);
-      // What the chips show is what the session gets: a pick the Host no
-      // longer offers falls back to the default, a hidden Host default to
-      // the offered one.
       final setup = OwedSetup(
-        preset: newChatPresetToApply(ref.read(agentPresetsProvider).value, pendingModes.preset),
-        permission: newChatPermissionToApply(ref.read(permissionStateProvider(null)).value, pendingModes.permission),
+        permission: newChatPermissionToApply(
+          ref.read(permissionStateProvider(null)).value,
+          ref.read(pendingNewChatModesProvider).permission,
+        ),
         model: ref.read(pendingModelProvider),
       );
       _draftKey = sessionId;
@@ -768,11 +781,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       ref.read(generateModeProvider.notifier).move('new', sessionId);
       if (!ownsCreation() || _draftKey != sessionId) return null;
       _draftStore.clear('new');
-      if (!setup.isEmpty) {
+      if (preset != null || !setup.isEmpty) {
         if (!ownsCreation()) return null;
-        // The picks move to the session: owed until the Host confirms each.
+        // The picks move to the session: the preset came with it, the rest
+        // owed until the Host confirms each.
         ref.read(pendingNewChatModesProvider.notifier).clear();
         ref.read(pendingModelProvider.notifier).select(null);
+      }
+      if (!setup.isEmpty) {
         ref.read(owedSetupsProvider.notifier).put(host, sessionId, setup);
         if (!ownsCreation()) return null;
         if (!await _applyOwedSetup(host, sessionId, setup, ownsCreation)) return null;

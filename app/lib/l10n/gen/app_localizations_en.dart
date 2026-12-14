@@ -4228,6 +4228,11 @@ class L10nEn extends L10n {
   String get chatCreateFailed => 'Couldn’t create chat';
 
   @override
+  String chatPresetFallback(String missing, String used) {
+    return 'Preset “$missing” isn’t loaded, so this chat starts in “$used”';
+  }
+
+  @override
   String get chatSendMode => 'Send mode';
 
   @override
@@ -26166,6 +26171,11 @@ class L10nEn extends L10n {
 
   @override
   String get stateChatPresetMissing => 'This preset can’t be found';
+
+  @override
+  String stateChatPresetGone(String preset) {
+    return 'Preset “$preset” isn’t available. The plugin that provides it may have been removed or may not work with this engine version';
+  }
 
   @override
   String get stateChatImagesTooLarge => 'Images are too large. Send fewer at once.';

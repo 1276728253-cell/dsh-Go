@@ -7454,6 +7454,12 @@ abstract class L10n {
   /// **'新建对话失败'**
   String get chatCreateFailed;
 
+  /// No description provided for @chatPresetFallback.
+  ///
+  /// In zh, this message translates to:
+  /// **'预设「{missing}」没有加载，这次新对话先用「{used}」'**
+  String chatPresetFallback(String missing, String used);
+
   /// No description provided for @chatSendMode.
   ///
   /// In zh, this message translates to:
@@ -45701,6 +45707,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'找不到当前预设'**
   String get stateChatPresetMissing;
+
+  /// No description provided for @stateChatPresetGone.
+  ///
+  /// In zh, this message translates to:
+  /// **'找不到预设「{preset}」，提供它的插件可能已移除，或和当前引擎版本不兼容'**
+  String stateChatPresetGone(String preset);
 
   /// No description provided for @stateChatImagesTooLarge.
   ///

@@ -64,6 +64,17 @@ void main() {
       expect(error.detail, 'agent-preset/invalid\nlocal-adb-link: failed\n{"agentPreset":"standard"}');
     });
 
+    test('a preset the Host no longer has is named (#3685: its plugin did not load)', () {
+      final error = chatError(
+        const DshRemoteException('agent-preset/not-found', 'Unknown agent preset: ops-ptc', {
+          'agentPreset': 'ops-ptc',
+          'available': ['standard'],
+        }),
+        action: '发送失败',
+      );
+      expect(error.text, '发送失败：找不到预设「ops-ptc」，提供它的插件可能已移除，或和当前引擎版本不兼容');
+    });
+
     test('any other error is its own text', () {
       expect(chatError(StateError('not connected'), action: '新建对话失败').detail, 'Bad state: not connected');
     });

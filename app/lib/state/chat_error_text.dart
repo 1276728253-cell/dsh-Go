@@ -22,16 +22,21 @@ ChatError chatError(Object error, {required String action}) {
   };
   debugPrint('$action: $detail');
   final reason = switch (error) {
-    DshRemoteException(:final code) => switch (code) {
+    DshRemoteException(:final code, :final details) => switch (code) {
       'session/agent-busy' => appL10n.stateChatAgentBusy,
       'session/writer-held' => appL10n.stateChatWriterHeld,
       'session/model-unavailable' || 'session/provider-models-unavailable' => appL10n.stateChatModelUnavailable,
       'session/attachment-invalid' => appL10n.stateChatAttachmentInvalid,
       'session/fork-unavailable' => appL10n.stateChatForkUnavailable,
       // The session's preset could not be composed: a plugin in it failed to
-      // mount (the detail lists which), or the preset is gone.
+      // mount (the detail lists which), or the preset is gone — with the
+      // plugin that declared it, say one too old for this engine (#3685).
       'agent-preset/invalid' => appL10n.stateChatPresetBroken,
-      'agent-preset/not-found' || 'agent-preset/no-default' => appL10n.stateChatPresetMissing,
+      'agent-preset/not-found' => switch (details['agentPreset']) {
+        final String preset => appL10n.stateChatPresetGone(preset),
+        _ => appL10n.stateChatPresetMissing,
+      },
+      'agent-preset/no-default' => appL10n.stateChatPresetMissing,
       'FRAME_TOO_LARGE' => appL10n.stateChatImagesTooLarge,
       'WORKSPACE_UPLOAD_UNSUPPORTED' => appL10n.stateRemoteUploadUnsupported,
       'WORKSPACE_UPLOAD_TOO_LARGE' => appL10n.stateRemoteUploadTooLarge,
