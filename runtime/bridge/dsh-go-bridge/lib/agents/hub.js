@@ -210,9 +210,11 @@ export class AgentHub {
     };
     // Reserve the id before invoking the backend, including synchronous callbacks.
     // Keep it for this live session even after the replay log is trimmed.
-    entry.promise = Promise.resolve().then(() =>
-      live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement),
-    ).then(result => {
+    entry.promise = Promise.resolve().then(() => {
+      // Closing the session can remove it after admission, before this dispatch.
+      if (this.#live.get(key) !== live) return { accepted: false, reason: 'not-live', dropped: true };
+      return live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement);
+    }).then(result => {
       record(result.accepted ? 'accepted' : 'refused', { result });
       return result;
     }, error => {
