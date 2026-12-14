@@ -192,6 +192,57 @@ test('the hub binds actual keys and retires MCP contexts on failure and close', 
   assert.equal(contexts[2].signal.aborted, true);
 });
 
+for (const stage of ['mcp', 'history']) test(`dispose while ${stage} is pending never activates an MCP context`, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-ask-opening-'));
+  let entered, release, context, opened = 0, disposed = 0;
+  const ready = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { release = resolve; });
+  const backend = { id: 'codex', async open() {
+    opened += 1;
+    return { ref: { backendId: 'codex', sessionId: 'opening' }, cwd: '/a', status: 'idle', capabilities: {},
+      subscribe() { return () => {}; }, async dispose() { disposed += 1; },
+      async history() { if (stage === 'history') { entered(); await gate; } return []; } };
+  } };
+  const hub = new AgentHub({ dataRoot: root, load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }),
+    mcpServers: async (_cwd, value) => {
+      context = value;
+      if (stage === 'mcp') { entered(); await gate; context.signal.throwIfAborted(); }
+      return [];
+    } });
+  t.after(async () => { release(); await hub.dispose(); rmSync(root, { recursive: true, force: true }); });
+  const opening = hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/a' } }).then(value => ({ value }), error => ({ error }));
+  await ready;
+  assert.equal(context.key, undefined);
+  const closing = hub.dispose();
+  assert.equal(context.signal.aborted, true);
+  release();
+  assert.equal((await opening).error?.code, 'disposed');
+  await closing;
+  assert.equal(context.key, undefined);
+  assert.equal(opened, stage === 'mcp' ? 0 : 1);
+  assert.equal(disposed, opened);
+});
+
+test('different agents cannot overlap calls into the same explicit DSH session', async t => {
+  const dsh = controller([]);
+  let entered, finish;
+  const ready = new Promise(resolve => { entered = resolve; });
+  const gate = new Promise(resolve => { finish = resolve; });
+  dsh.wait = async () => { entered(); await gate; return { reason: 'idle', output: { records: [reply('done')] } }; };
+  const ask = createDshAsk(() => dsh);
+  t.after(async () => { finish(); await ask.close(); });
+  const first = await ask.server('/a', { key: 'acp:agy/a', signal: new AbortController().signal });
+  const other = await ask.server('/b', { key: 'acp:agy/b', signal: new AbortController().signal });
+  const active = localAsk(first, 'first task', 'shared');
+  await ready;
+  const refused = await progressDeadline(localAsk(other, 'second task', 'shared'));
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error.code, 'dsh-session-busy');
+  assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+  finish();
+  assert.equal((await active).status, 200);
+});
+
 
 const progressDeadline = async promise => {
   let timer;
