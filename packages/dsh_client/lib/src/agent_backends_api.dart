@@ -446,11 +446,23 @@ class AgentChannel {
   );
 
   /// Stops [turn] (the one this client saw running); a turn that has
-  /// already ended is left alone.
-  Future<void> cancel(String key, {AgentTurnTarget? turn}) => request('cancel', {
-    'key': key,
-    if (turn != null) 'target': {'instanceId': turn.instanceId, 'turnToken': turn.turnToken},
-  });
+  /// already ended is left alone. Throws when the Host could not confirm the
+  /// cancellation; a confirmed one still ends with the turn's own `turn.end`.
+  Future<void> cancel(String key, {AgentTurnTarget? turn}) async {
+    final receipt = asMapOrEmpty(
+      await request('cancel', {
+        'key': key,
+        if (turn != null) 'target': {'instanceId': turn.instanceId, 'turnToken': turn.turnToken},
+      }),
+    );
+    final outcome = asString(receipt['outcome']);
+    if (outcome != 'unknown' && outcome != 'failed') return;
+    throw DshRemoteException(
+      outcome == 'unknown' ? 'agent-backends/cancel-result-unknown' : 'agent-backends/cancel-failed',
+      asString(asMap(receipt['error'])?['message']) ?? 'The Host reported the cancellation as $outcome',
+      receipt,
+    );
+  }
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
