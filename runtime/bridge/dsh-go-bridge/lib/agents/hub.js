@@ -31,6 +31,7 @@ import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
+import { AgentLogin } from './login.js';
 import { SessionCost } from './session-cost.js';
 
 export { AgentError };
@@ -73,6 +74,7 @@ export class AgentHub {
   #closing = new Set();
   #installing = new Map();
   #stopInstall = new AbortController();
+  #login = new AgentLogin({ onComplete: id => this.#detected.delete(id) });
   #reaper;
   #load;
   #mcpServers;
@@ -510,6 +512,12 @@ export class AgentHub {
     return {};
   }
 
+  /** Signs a backend's CLI in on this host, before any session (login.js). */
+  authBackend(backend, action, loginId) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    return this.#login.auth(backend, action, loginId);
+  }
+
   async close(key) {
     const live = this.#live.get(key);
     if (live === undefined) return;
@@ -524,7 +532,7 @@ export class AgentHub {
     this.#disposed = true;
     clearInterval(this.#reaper);
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
