@@ -36,6 +36,7 @@ export { AgentError };
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 const DETECT_TTL_MS = 30_000;
 const DETECT_TIMEOUT_MS = 20_000;
+const PHONE_ACP_DETECT_TIMEOUT_MS = 45_000;
 const MAX_LOG = 20_000;
 const MAX_IMAGES = 200;
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
@@ -61,6 +62,7 @@ export class AgentHub {
   #appVersion;
   #maxLive;
   #idleMs;
+  #phone;
   #module;
   #detected = new Map();
   #live = new Map();
@@ -76,12 +78,12 @@ export class AgentHub {
 
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
-    const phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
+    this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
     this.#dataRoot = dataRoot;
     this.#logger = logger;
     this.#appVersion = appVersion;
-    this.#maxLive = maxLive ?? (phone ? 2 : 4);
-    this.#idleMs = idleMs ?? (phone ? 10 : 30) * 60_000;
+    this.#maxLive = maxLive ?? (this.#phone ? 2 : 4);
+    this.#idleMs = idleMs ?? (this.#phone ? 10 : 30) * 60_000;
     this.#load = load ?? (() => import(VENDOR.href));
     this.#reaper = setInterval(() => this.#reap(), 60_000);
     this.#reaper.unref?.();
@@ -123,7 +125,7 @@ export class AgentHub {
       if (detection === undefined) {
         detection = await withTimeout(
           backend.detect(host).catch(() => ({ installed: false })),
-          DETECT_TIMEOUT_MS,
+          this.#phone && kindOf(backend.id) === 'acp' ? PHONE_ACP_DETECT_TIMEOUT_MS : DETECT_TIMEOUT_MS,
           { installed: false, hint: 'detection timed out' },
         );
         this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
