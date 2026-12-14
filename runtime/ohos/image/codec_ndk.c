@@ -371,8 +371,42 @@ static int cleanup_packing(DshImageFrame *f) {
   DROP(packing, OH_PackingOptions_Release);
   return 1;
 }
+static void strip_packed_webp_icc(uint8_t *data, size_t *size) {
+  DshImageContainerFacts c;
+  size_t n = *size, at = 30;
+  /* The work map is already observed sRGB. Scan before changing its owned
+   * pack output so removing a profile cannot repair an invalid container. */
+  if (dsh_image_scan_container(data, n, &c) != DSH_IMAGE_SCAN_OK ||
+      c.format != DSH_IMAGE_WEBP || c.frames != 1 || n < 30 ||
+      memcmp(data + 12, "VP8X", 4) != 0 || !(data[20] & 0x20) ||
+      (data[20] & 0x02)) return; /* A one-frame animation is still animation. */
+  while (at < n) {
+    size_t payload, padded, span;
+    if (n - at < 8) return;
+    payload = (uint32_t)data[at + 4] | ((uint32_t)data[at + 5] << 8) |
+        ((uint32_t)data[at + 6] << 16) | ((uint32_t)data[at + 7] << 24);
+    if (payload > n - at - 8) return;
+    padded = payload + (payload & 1);
+    if (padded > n - at - 8) return;
+    span = 8 + padded;
+    if (memcmp(data + at, "ICCP", 4) == 0) {
+      /* The scanner proved this is the unique profile before image data.
+       * Keep VP8X, its alpha bit, and all non-ICC chunk bytes and padding. */
+      memmove(data + at, data + at + span, n - at - span);
+      n -= span;
+      data[20] = (uint8_t)(data[20] & ~0x20u);
+      uint32_t riff_size = (uint32_t)(n - 8);
+      data[4] = (uint8_t)riff_size; data[5] = (uint8_t)(riff_size >> 8);
+      data[6] = (uint8_t)(riff_size >> 16); data[7] = (uint8_t)(riff_size >> 24);
+      *size = n;
+      return;
+    }
+    at += span;
+  }
+}
 static int32_t pack_once(void *context, uint32_t quality, uint8_t *data, size_t *size) {
   DshImageFrame *f = context;
+  const size_t capacity = *size;
   Image_ErrorCode code;
   DshImageStatus status;
   Image_MimeType mime;
@@ -401,6 +435,8 @@ static int32_t pack_once(void *context, uint32_t quality, uint8_t *data, size_t 
     f->pack_status = DSH_IMAGE_CLEANUP_UNCONFIRMED; f->pack_error = f->cleanup_error;
     return 1;
   }
+  if (f->pack_format == DSH_IMAGE_CODEC_FORMAT_WEBP && *size > 0 && *size <= capacity)
+    strip_packed_webp_icc(data, size);
   f->pack_status = DSH_IMAGE_OK;
   return 0;
 failed:
