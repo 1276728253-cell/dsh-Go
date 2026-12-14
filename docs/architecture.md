@@ -180,6 +180,8 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 
 插件配置的准入失败由 WebServer 原生鉴权决定。仅当 `/dsh-go/v1/plugin-config` 或其子路径被原生鉴权拒绝为 503 时，响应提供 `host-unavailable` 业务错误，让客户端与 App 保持“主机暂不可用”的分类；HEAD 保留响应头而不发送正文。`x-dsh-go-guard: reject` 仅兼容现有诊断探针，不参与准入。401/403、其他路径、业务 handler 自己返回的 503 及 upgrade 响应保持各自语义；服务恢复后由下一请求重新执行原生鉴权。
 
+外部 Agent 取消客户端由 `packages/dsh_client/lib/src/agent_backends_api.dart` 与 `agent_cancel.dart` 提供。快照和 events 信封保留同次观察的 `instanceId` / `activeTurn`；调用方明确传入 `AgentCancelTarget`，缺目标时本地拒绝，不能刷新后自动选新回合。`cancelTarget` 返回队列回执，不合成 `turn.end`；原 `Future<void> cancel` 签名保留并明确报告 unknown / failed。定向验证为 `(cd packages/dsh_client && dart test test/agent_cancel_target_test.dart)`；App 接线在 `app/lib/state/agent_backend_state.dart`。
+
 ## 3. 按功能找文件 & 改法速查矩阵
 
 | 功能垂线 | UI 入口 | State / 核心逻辑 | Client / Bridge / 原生 / 云端 | 关键契约 / 生成脚本 | 最小验证命令 |

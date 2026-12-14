@@ -17,11 +17,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'agent_cancel.dart';
 import 'carrier.dart';
 import 'connection.dart';
 import 'errors.dart';
 import 'json.dart';
 import 'session_api.dart';
+
+export 'agent_cancel.dart';
 
 const agentBackendsPath = '/dsh-go/v1/agent-backends';
 const agentBackendsChannelPath = '$agentBackendsPath/channel';
@@ -99,6 +102,8 @@ class AgentLiveSession {
     required this.status,
     this.model,
     this.title,
+    this.instanceId,
+    this.activeTurn,
   });
 
   factory AgentLiveSession.fromJson(Object? json) {
@@ -111,6 +116,8 @@ class AgentLiveSession {
       status: asString(map['status']) ?? 'idle',
       model: asString(map['model']),
       title: asString(map['title']),
+      instanceId: asString(map['instanceId']),
+      activeTurn: AgentActiveTurn.tryFromJson(map['activeTurn']),
     );
   }
 
@@ -124,6 +131,12 @@ class AgentLiveSession {
   final String status;
   final String? model;
   final String? title;
+  final String? instanceId;
+  final AgentActiveTurn? activeTurn;
+
+  /// Capture this value for a user intent; do not replace it after an await.
+  AgentCancelTarget? get cancelTarget =>
+      AgentCancelTarget.tryFromJson({'instanceId': instanceId, 'turnToken': activeTurn?.turnToken});
 }
 
 class AgentBackendsSnapshot {
@@ -263,9 +276,25 @@ sealed class AgentChannelPush {
 
 /// New events of an attached session.
 final class AgentEventsPush extends AgentChannelPush {
-  const AgentEventsPush(this.key, this.events);
+  const AgentEventsPush(this.key, this.events, {this.instanceId, this.activeTurn});
+
+  factory AgentEventsPush.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return AgentEventsPush(
+      asString(map['key']) ?? '',
+      asListOrEmpty(map['events']).map(asMapOrEmpty).toList(growable: false),
+      instanceId: asString(map['instanceId']),
+      activeTurn: AgentActiveTurn.tryFromJson(map['activeTurn']),
+    );
+  }
+
   final String key;
   final List<JsonMap> events;
+  final String? instanceId;
+  final AgentActiveTurn? activeTurn;
+
+  AgentCancelTarget? get cancelTarget =>
+      AgentCancelTarget.tryFromJson({'instanceId': instanceId, 'turnToken': activeTurn?.turnToken});
 }
 
 /// The session ended on the Host (`ended`) or was closed (`closed`).
@@ -330,7 +359,35 @@ class AgentChannel {
         }),
       );
 
-  Future<void> cancel(String key) => request('cancel', {'key': key});
+  /// Source-compatible wrapper. Missing targets are refused before connecting;
+  /// use [cancelTarget] to inspect the full queue receipt.
+  Future<void> cancel(String key, {AgentCancelTarget? target, String cause = 'user'}) async {
+    if (target == null) {
+      throw const DshRemoteException(
+        'agent-backends/cancel-target-required',
+        'Refresh the session and confirm which observed turn to cancel',
+      );
+    }
+    final receipt = await cancelTarget(key, target: target, cause: cause);
+    if (receipt.outcome == 'unknown' || receipt.outcome == 'failed') {
+      throw DshRemoteException(
+        receipt.outcome == 'unknown' ? 'agent-backends/cancel-result-unknown' : 'agent-backends/cancel-failed',
+        asString(receipt.error?['message']) ?? 'The Host reported cancellation as ${receipt.outcome}',
+        receipt.toJson(),
+      );
+    }
+  }
+
+  /// Sends exactly [target]. New observations, reconnects and lost replies never
+  /// retarget or repeat this intent. Even confirmed still needs a real turn.end.
+  Future<AgentCancelReceipt> cancelTarget(String key, {required AgentCancelTarget target, String cause = 'user'}) async {
+    if (cause != 'user' && cause != 'interrupt') throw ArgumentError.value(cause, 'cause', 'expected user or interrupt');
+    final receipt = AgentCancelReceipt.fromJson(
+      await request('cancel', {'key': key, 'cause': cause, 'target': target.toJson()}),
+    );
+    if (receipt.target != target) throw const DshProtocolException('agent-backends: cancellation target mismatch');
+    return receipt;
+  }
 
   /// [decision]: `allow-once`, `allow-always` (with the backend's [optionId]
   /// when it offers several) or `reject`.
@@ -417,12 +474,7 @@ class AgentChannel {
     }
     switch (message['op']) {
       case 'events':
-        _pushes.add(
-          AgentEventsPush(
-            asString(message['key']) ?? '',
-            asListOrEmpty(message['events']).map(asMapOrEmpty).toList(growable: false),
-          ),
-        );
+        _pushes.add(AgentEventsPush.fromJson(message));
       case 'closed':
         _pushes.add(AgentClosedPush(asString(message['key']) ?? '', asString(message['reason']) ?? 'closed'));
     }

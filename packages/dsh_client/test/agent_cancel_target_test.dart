@@ -88,7 +88,7 @@ void main() {
     });
     addTearDown(channel.dispose);
     // Keep the pre-existing App callback's Future<void> signature valid.
-    Future<void> Function() oldCaller = () => channel.cancel('codex/s1');
+    final Future<void> Function() oldCaller = () => channel.cancel('codex/s1');
     await expectLater(oldCaller(), throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', 'agent-backends/cancel-target-required')));
     expect(connects, 0);
   });
@@ -136,6 +136,44 @@ void main() {
       'error': {'code': 'cancel-result-unknown', 'message': 'no receipt'},
     });
     expect(unknown.error?['code'], 'cancel-result-unknown');
+  });
+
+  for (final outcome in ['unknown', 'failed']) {
+    test('the void wrapper reports $outcome with the original receipt', () async {
+      final socket = _Socket();
+      final channel = AgentChannel(() async => socket);
+      addTearDown(channel.dispose);
+      final target = AgentCancelTarget(instanceId: 'instance-a', turnToken: 1);
+      socket.onRequest = (request) => socket.reply(request, {
+        ...receipt(target, outcome), 'stillQueued': ['covered-input'],
+      });
+      await expectLater(
+        channel.cancel('codex/s1', target: target),
+        throwsA(isA<DshRemoteException>()
+            .having((e) => e.code, 'code', outcome == 'unknown'
+                ? 'agent-backends/cancel-result-unknown' : 'agent-backends/cancel-failed')
+            .having((e) => e.details['outcome'], 'outcome', outcome)
+            .having((e) => e.details['stillQueued'], 'queue', ['covered-input'])),
+      );
+      expect(socket.sent, hasLength(1));
+    });
+  }
+
+  test('connecting later cannot change the captured target when its source JSON changes', () async {
+    final socket = _Socket();
+    final connected = Completer<WebSocket>();
+    final channel = AgentChannel(() => connected.future);
+    addTearDown(channel.dispose);
+    final raw = observation('instance-a', 7);
+    final target = AgentLiveSession.fromJson(raw).cancelTarget!;
+    socket.onRequest = (request) => socket.reply(request, receipt(target, 'confirmed'));
+    final result = channel.cancelTarget('codex/s1', target: target);
+    raw['instanceId'] = 'instance-b';
+    (raw['activeTurn'] as Map<String, Object?>)['turnToken'] = 8;
+    expect(socket.sent, isEmpty);
+    connected.complete(socket);
+    expect((await result).target, target);
+    expect(socket.sent.single['target'], {'instanceId': 'instance-a', 'turnToken': 7});
   });
 
   test('a receipt for another target is a protocol failure, never a retargeted success', () async {
