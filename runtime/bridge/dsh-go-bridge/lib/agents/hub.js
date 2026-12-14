@@ -7,13 +7,17 @@
 // output are dropped from it once their message or result settles, so a
 // reattach replays settled facts plus whatever is still streaming.
 //
+// Events leave the hub as JSON, so an image ref in an event becomes a
+// descriptor ({id, width, height, mediaType?, name?}); the ref itself stays
+// here (the newest MAX_IMAGES per session) for the image route to read.
+//
 // Nothing here retries: a submission the backend refused is reported as
 // refused, and an input whose delivery is unknown is never sent again.
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
 import { AgentError } from './errors.js';
 import { imageLimits } from './image-input.js';
-import { SessionImages } from './images.js';
+import { SessionImageInputs } from './input-images.js';
 
 export { AgentError } from './errors.js';
 
@@ -21,6 +25,10 @@ const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.met
 const DETECT_TTL_MS = 30_000;
 const DETECT_TIMEOUT_MS = 20_000;
 const MAX_LOG = 20_000;
+const MAX_IMAGES = 200;
+const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
+// Capabilities the App only needs to know exist.
+const FLAGS = ['permissions', 'questions', 'compact', 'init', 'context', 'tasks', 'account', 'fork', 'rewind'];
 
 const withTimeout = (promise, ms, fallback) => {
   let timer;
@@ -29,6 +37,11 @@ const withTimeout = (promise, ms, fallback) => {
 };
 
 const kindOf = id => (id.startsWith('acp:') ? 'acp' : 'native');
+const optional = (name, value) => (value === undefined ? {} : { [name]: value });
+const levelOf = level => ({ id: level.id, label: level.label, ...optional('description', level.description) });
+const commandOf = command => ({ name: command.name, ...optional('description', command.description), ...optional('argumentHint', command.argumentHint) });
+const imageOf = ref => ({ id: ref.id, width: ref.width, height: ref.height, ...optional('mediaType', ref.mediaType), ...optional('name', ref.name) });
+const commandsOf = async capabilities => (capabilities.commands === undefined ? [] : (await capabilities.commands.list().catch(() => [])).map(commandOf));
 
 export class AgentHub {
   #dataRoot;
@@ -151,10 +164,11 @@ export class AgentHub {
       await session.dispose().catch(() => {});
       return key;
     }
-    const live = { key, backendId, session, log: [], clients: new Set(), lastActive: Date.now(), images: new SessionImages() };
+    const live = { key, backendId, session, log: [], images: new Map(), inputs: new SessionImageInputs(),
+      clients: new Set(), lastActive: Date.now() };
     this.#live.set(key, live);
     // Read history and subscribe in one tick: nothing falls between them.
-    live.log.push(...live.images.events(await session.history()));
+    live.log.push(...(await session.history()).map(event => this.#relay(live, event)));
     live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
     return key;
   }
@@ -170,16 +184,23 @@ export class AgentHub {
   async capabilities(key) {
     const { capabilities } = this.#require(key).session;
     return {
-      permissions: capabilities.permissions !== undefined,
-      questions: capabilities.questions !== undefined,
+      ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
       images: imageLimits(capabilities.images?.limits),
       models: capabilities.models === undefined ? null : {
         current: capabilities.models.current().model,
         options: await capabilities.models.list().catch(() => []),
       },
       modes: capabilities.modes === undefined ? null : { current: capabilities.modes.current(), options: capabilities.modes.list() },
-      effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, options: capabilities.effort.levels() },
+      effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, levels: capabilities.effort.levels().map(levelOf) },
+      commands: await commandsOf(capabilities),
     };
+  }
+
+  /** A remembered image of a live session (see the header). */
+  image(key, id) {
+    const ref = this.#require(key).images.get(id);
+    if (ref === undefined) throw new AgentError('not-found', 'no such image in this session');
+    return ref;
   }
 
   /** Live sessions, newest activity first. */
@@ -194,26 +215,22 @@ export class AgentHub {
     live.lastActive = Date.now();
     let staged;
     if (input.images !== undefined) {
-      staged = await live.images.stage(input.images, live.session.capabilities.images?.limits);
+      staged = await live.inputs.stage(input.images, live.session.capabilities.images?.limits);
       if (this.#live.get(key) !== live) {
         await staged?.release();
         throw new AgentError('not-live', 'this session is no longer running on the host');
       }
     }
-    if (staged) live.images.rememberInput(input.clientMessageId, staged.images);
+    if (staged) live.inputs.rememberInput(input.clientMessageId, staged.images);
     const receipt = await live.session.submit({ text: input.text, clientMessageId: input.clientMessageId,
       ...(staged ? { images: staged.images } : {}) }, placement);
-    // A queued input can read its files later. An exception is also not proof
-    // of refusal: retain those files until close, without retrying delivery.
+    // Queued and unknown deliveries may still read their files. Only a known
+    // refusal releases them here; no delivery is retried.
     if (staged && receipt.accepted === false) {
-      live.images.forgetInput(input.clientMessageId);
+      live.inputs.forgetInput(input.clientMessageId);
       await staged.release();
     }
     return receipt;
-  }
-
-  readImage(key, id) {
-    return this.#require(key).images.read(id);
   }
 
   cancel(key, cause = 'user') {
@@ -221,28 +238,53 @@ export class AgentHub {
   }
 
   respondPermission(key, requestId, decision) {
-    const permissions = this.#require(key).session.capabilities.permissions;
-    if (permissions === undefined) throw new AgentError('unsupported', 'this session has no permission prompts');
-    permissions.respond(requestId, decision);
+    this.#capability(key, 'permissions', 'has no permission prompts').respond(requestId, decision);
   }
 
   answerQuestion(key, requestId, answers) {
-    const questions = this.#require(key).session.capabilities.questions;
-    if (questions === undefined) throw new AgentError('unsupported', 'this session has no questions');
+    const questions = this.#capability(key, 'questions', 'has no questions');
     if (answers === null) questions.cancel(requestId);
     else questions.respond(requestId, answers);
   }
 
   async setModel(key, model) {
-    const models = this.#require(key).session.capabilities.models;
-    if (models === undefined) throw new AgentError('unsupported', 'this session cannot switch models');
-    return models.set({ model });
+    return this.#capability(key, 'models', 'cannot switch models').set({ model });
   }
 
   async setMode(key, mode) {
-    const modes = this.#require(key).session.capabilities.modes;
-    if (modes === undefined) throw new AgentError('unsupported', 'this session has no modes');
-    await modes.set(mode);
+    await this.#capability(key, 'modes', 'has no modes').set(mode);
+  }
+
+  async setEffort(key, effort) {
+    return this.#capability(key, 'effort', 'has no effort levels').set(effort);
+  }
+
+  async compact(key) {
+    await this.#capability(key, 'compact', 'cannot compact').run();
+  }
+
+  async init(key) {
+    await this.#capability(key, 'init', 'cannot initialize project instructions').run();
+  }
+
+  async contextUsage(key) {
+    return this.#capability(key, 'context', 'does not report context usage').usage('summary');
+  }
+
+  async stopTask(key, taskId) {
+    return this.#capability(key, 'tasks', 'has no background tasks').stop(taskId);
+  }
+
+  async taskOutput(key, taskId) {
+    return (await this.#capability(key, 'tasks', 'has no background tasks').readOutput?.(taskId)) ?? null;
+  }
+
+  async account(key) {
+    return this.#capability(key, 'account', 'does not report its account').info();
+  }
+
+  async commands(key) {
+    return commandsOf(this.#require(key).session.capabilities);
   }
 
   async close(key) {
@@ -280,8 +322,8 @@ export class AgentHub {
 
   #receive(live, batch) {
     live.lastActive = Date.now();
-    batch = live.images.events(batch);
-    for (const event of batch) {
+    const events = batch.map(event => this.#relay(live, event));
+    for (const event of events) {
       if (event.type === 'assistant.attempt.end') {
         live.log = live.log.filter(e => !(e.type === 'assistant.delta' && e.attemptId === event.attemptId));
       } else if (event.type === 'tool.result') {
@@ -290,7 +332,7 @@ export class AgentHub {
       live.log.push(event);
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
-    for (const client of live.clients) client({ op: 'events', key: live.key, events: batch });
+    for (const client of live.clients) client({ op: 'events', key: live.key, events });
     if (live.session.status === 'disposed') {
       this.#live.delete(live.key);
       void this.#disposeLive(live, false);
@@ -299,17 +341,32 @@ export class AgentHub {
     }
   }
 
+  /** The event as JSON can carry it: image refs become descriptors, the refs are remembered. */
+  #relay(live, event) {
+    event = live.inputs.withInputImages(event);
+    if (!IMAGE_EVENTS.has(event.type) || !event.images?.length) return event;
+    return {
+      ...event,
+      images: event.images.map(ref => {
+        live.images.delete(ref.id);
+        live.images.set(ref.id, ref);
+        if (live.images.size > MAX_IMAGES) live.images.delete(live.images.keys().next().value);
+        return imageOf(ref);
+      }),
+    };
+  }
+
   #disposeLive(live, disposeBackend) {
     // Register the entire close before the backend or client callbacks run:
-    // hub shutdown must still see a close that has already left #live.
+    // shutdown must see a close that has already left the live map.
     const disposal = Promise.resolve().then(async () => {
       if (disposeBackend) await live.session.dispose().catch(() => {});
-      await live.images.dispose();
+      await live.inputs.dispose();
     });
     this.#disposals.add(disposal);
     disposal.then(() => this.#disposals.delete(disposal), error => {
       this.#disposals.delete(disposal);
-      this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? 'unknown'})`);
+      this.#logger?.warn?.(`agents: image input cleanup failed (${error?.code ?? 'unknown'})`);
     });
     return disposal;
   }
@@ -318,6 +375,12 @@ export class AgentHub {
     const live = this.#live.get(key);
     if (live === undefined) throw new AgentError('not-live', 'this session is no longer running on the host');
     return live;
+  }
+
+  #capability(key, name, lacks) {
+    const capability = this.#require(key).session.capabilities[name];
+    if (capability === undefined) throw new AgentError('unsupported', `this session ${lacks}`);
+    return capability;
   }
 
   #idle(live) {

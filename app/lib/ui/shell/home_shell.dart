@@ -18,8 +18,10 @@ import '../../state/adaptive_layout_state.dart';
 import '../../state/android_features.dart';
 import '../../state/drawer_view_state.dart' show drawerSelectionProvider;
 import '../../state/quick_panel_state.dart';
+import '../../state/agent_backend_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
 import '../bots/bot_alerts.dart';
+import '../chat/agent_chat_screen.dart';
 import '../chat/chat_screen.dart';
 import '../chat/composer_toast.dart' show composerToastGap;
 import '../companion/social/social_invite_host.dart';
@@ -314,7 +316,17 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
         if (mounted) _quickPanel.value = 0;
       });
     }
-    final chat = widget.chatBuilder?.call(_onMenu) ?? ChatScreen(onOpenDrawer: _onMenu, backdrop: false);
+    // An external agent engine (Claude Code, Codex…) has its own chat; opening
+    // a DSH conversation from the drawer goes back to DSH.
+    final external = ref.watch(activeAgentBackendProvider) != null;
+    ref.listen(currentSessionProvider, (previous, next) {
+      if (next != null && next != previous && ref.read(activeAgentBackendProvider) != null) {
+        unawaited(ref.read(agentBackendChoiceProvider.notifier).select(null));
+      }
+    });
+    final chat =
+        widget.chatBuilder?.call(_onMenu) ??
+        (external ? AgentChatScreen(onOpenDrawer: _onMenu) : ChatScreen(onOpenDrawer: _onMenu, backdrop: false));
     // The floating pet outside the app hears every pet state.
     ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
     final openSignals = Listenable.merge([_drawerOpen, _quickPanelOpen]);
@@ -389,10 +401,8 @@ class _HomeShellState extends ConsumerState<HomeShell> with TickerProviderStateM
                       const BotAlertsHost(),
                       ListenableBuilder(
                         listenable: openSignals,
-                        builder: (context, child) => ExcludeSemantics(
-                          excluding: _drawerOpen.value || _quickPanelOpen.value,
-                          child: child!,
-                        ),
+                        builder: (context, child) =>
+                            ExcludeSemantics(excluding: _drawerOpen.value || _quickPanelOpen.value, child: child!),
                         child: _SideParallax(
                           drawer: _drawer,
                           drawerWidth: width,

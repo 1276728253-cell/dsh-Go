@@ -5,18 +5,43 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
-import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
+import { createAgentRoutes, serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
+/** An ImageRef: a JSON-unfriendly facade whose bytes come from read(). */
+const imageRef = (id, bytes, extra = {}) => ({ id, width: 2, height: 1, ...extra, read: async () => bytes });
+
+/** The session controls a native fake offers (ACP fakes have none). */
+function controls(calls) {
+  return {
+    effort: {
+      levels: () => [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High', description: 'Thinks longer' }],
+      current: () => 'low',
+      set: async id => { calls.push(['effort', id]); },
+    },
+    commands: { list: async () => [{ name: 'review', description: 'Review a diff', argumentHint: '<pr>' }, { name: 'init' }] },
+    compact: { run: async () => { calls.push(['compact']); } },
+    init: { run: async () => { calls.push(['init']); } },
+    context: { usage: async detail => { calls.push(['context', detail]); return { used: 10, max: 100, categories: [] }; } },
+    tasks: {
+      stop: async taskId => { calls.push(['task-stop', taskId]); return true; },
+      readOutput: async taskId => `tail of ${taskId}`,
+    },
+    account: { info: async () => ({ subscription: 'pro', provider: 'anthropic' }) },
+  };
+}
+
 /** A scriptable backend session. */
-function fakeSession(sessionId, cwd) {
+function fakeSession(sessionId, cwd, { native = true, seed = [] } = {}) {
   const listeners = new Set();
   const decisions = [];
+  const calls = [];
   const session = {
     ref: { backendId: 'fake', sessionId },
     cwd,
@@ -28,9 +53,11 @@ function fakeSession(sessionId, cwd) {
       native: {},
       permissions: { respond: (id, decision) => decisions.push([id, decision]), pending: () => [] },
       models: { list: async () => [{ id: 'm1', label: 'One' }], current: () => ({ model: 'm1' }), set: async () => ({ kind: 'switched' }) },
+      ...(native ? controls(calls) : {}),
     },
     decisions,
-    history: async () => [{ type: 'session.ready', sessionId, cwd, model: 'm1' }],
+    calls,
+    history: async () => [{ type: 'session.ready', sessionId, cwd, model: 'm1' }, ...seed],
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     async submit(input) { session.submitted.push(input); return { accepted: true }; },
     async cancel() { session.cancelled += 1; return { stillQueued: [], outcome: 'confirmed' }; },
@@ -40,7 +67,7 @@ function fakeSession(sessionId, cwd) {
   return session;
 }
 
-function fakeModule() {
+function fakeModule({ seed } = {}) {
   const opened = [];
   let next = 0;
   const backend = (id, label) => ({
@@ -48,7 +75,7 @@ function fakeModule() {
     descriptor: { label },
     detect: async () => (id === 'claude' ? { installed: false, hint: 'sdk missing' } : { installed: true, auth: 'ok', version: '1.0.0' }),
     async open(target) {
-      const session = fakeSession(target.kind === 'resume' ? target.sessionId : `s${++next}`, target.cwd ?? '/w');
+      const session = fakeSession(target.kind === 'resume' ? target.sessionId : `s${++next}`, target.cwd ?? '/w', { native: !id.startsWith('acp:'), seed });
       session.ref.backendId = id;
       opened.push(session);
       return session;
@@ -217,6 +244,117 @@ test('the channel opens a session, relays input and decisions, and detaches on c
     assert.equal(socket.sent.length, before, 'a closed channel is detached');
     assert.equal(session.disposed, false, 'closing the channel leaves the session running');
   } finally { await cleanup(); }
+});
+
+test('capabilities report effort levels, commands and which session controls exist', async () => {
+  const { hub, cleanup } = hubWith(fakeModule());
+  try {
+    const socket = new FakeSocket();
+    serve(socket, hub);
+    const native = (await socket.request({ id: 1, op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/w' } })).result.capabilities;
+    assert.deepEqual(native.effort, { current: 'low', levels: [{ id: 'low', label: 'Low' }, { id: 'high', label: 'High', description: 'Thinks longer' }] });
+    assert.deepEqual(native.commands, [{ name: 'review', description: 'Review a diff', argumentHint: '<pr>' }, { name: 'init' }]);
+    for (const name of ['compact', 'init', 'context', 'tasks', 'account']) assert.equal(native[name], true, name);
+    for (const name of ['fork', 'rewind']) assert.equal(native[name], false, name);
+
+    const acp = (await socket.request({ id: 2, op: 'open', backend: 'acp:agy', target: { kind: 'create', cwd: '/w' } })).result.capabilities;
+    assert.equal(acp.effort, null);
+    assert.deepEqual(acp.commands, []);
+    for (const name of ['compact', 'init', 'context', 'tasks', 'account', 'fork', 'rewind']) assert.equal(acp[name], false, name);
+  } finally { await cleanup(); }
+});
+
+test('the channel relays each session control, and a session without it answers unsupported', async () => {
+  const fake = fakeModule();
+  const { hub, cleanup } = hubWith(fake);
+  try {
+    const socket = new FakeSocket();
+    serve(socket, hub);
+    let id = 0;
+    const call = message => socket.request({ id: ++id, ...message });
+    const key = (await call({ op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/w' } })).result.key;
+    const session = fake.opened[0];
+
+    assert.deepEqual((await call({ op: 'effort', key, effort: 'high' })).result, {});
+    assert.deepEqual((await call({ op: 'effort', key, effort: null })).result, {});
+    assert.equal((await call({ op: 'effort', key })).error.code, 'bad-request');
+    assert.deepEqual((await call({ op: 'compact', key })).result, {});
+    assert.deepEqual((await call({ op: 'init', key })).result, {});
+    assert.deepEqual((await call({ op: 'context', key })).result, { used: 10, max: 100, categories: [] });
+    assert.deepEqual((await call({ op: 'task-stop', key, taskId: 't1' })).result, { stopped: true });
+    assert.deepEqual((await call({ op: 'task-output', key, taskId: 't1' })).result, { text: 'tail of t1' });
+    assert.equal((await call({ op: 'task-stop', key })).error.code, 'bad-request');
+    assert.deepEqual((await call({ op: 'account', key })).result, { subscription: 'pro', provider: 'anthropic' });
+    assert.deepEqual((await call({ op: 'commands', key })).result.commands.map(c => c.name), ['review', 'init']);
+    assert.deepEqual(session.calls, [['effort', 'high'], ['effort', null], ['compact'], ['init'], ['context', 'summary'], ['task-stop', 't1']]);
+    session.capabilities.tasks = { stop: async () => false };
+    assert.deepEqual((await call({ op: 'task-output', key, taskId: 't1' })).result, { text: null });
+
+    const bare = (await call({ op: 'open', backend: 'acp:agy', target: { kind: 'create', cwd: '/w' } })).result.key;
+    for (const message of [{ op: 'effort', effort: 'high' }, { op: 'compact' }, { op: 'init' }, { op: 'context' }, { op: 'task-stop', taskId: 't1' }, { op: 'task-output', taskId: 't1' }, { op: 'account' }]) {
+      assert.equal((await call({ ...message, key: bare })).error?.code, 'unsupported', message.op);
+    }
+    assert.deepEqual((await call({ op: 'commands', key: bare })).result, { commands: [] });
+    assert.equal((await call({ op: 'compact', key: 'codex/gone' })).error.code, 'not-live');
+  } finally { await cleanup(); }
+});
+
+/** The bridge's JSON responder, as lib/index.js hands it to the routes. */
+function send(res, status, body) {
+  res.writeHead(status, { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+}
+
+test('image refs become descriptors in relayed events and the image route serves their bytes', async () => {
+  const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+  const fake = fakeModule({ seed: [
+    { type: 'user.message', id: 'u', anchor: 'u', seq: 1, time: 1, source: 'user', text: 'look', blocks: [], images: [imageRef('u1', png, { mediaType: 'image/png', name: 'shot.png', bytes: 4, path: '/home/me/shot.png' })] },
+  ] });
+  const { hub, cleanup } = hubWith(fake);
+  const routes = createAgentRoutes({}, { send, hub });
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://bridge.invalid');
+    if (!await routes.handle(req, res, url.pathname, url)) send(res, 404, {});
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const image = (key, id) => fetch(`http://127.0.0.1:${server.address().port}/dsh-go/v1/agent-backends/image?${new URLSearchParams({ key, id })}`);
+  try {
+    const socket = new FakeSocket();
+    serve(socket, hub);
+    const { key, events } = (await socket.request({ id: 1, op: 'open', backend: 'codex', target: { kind: 'create', cwd: '/w' } })).result;
+    assert.deepEqual(events[1].images, [{ id: 'u1', width: 2, height: 1, mediaType: 'image/png', name: 'shot.png' }], 'history images are described');
+
+    const session = fake.opened[0];
+    session.emit([{ type: 'tool.result', seq: 2, turn: 1, step: 1, callId: 'c1', isError: false, time: 2, content: [], text: '', images: [imageRef('r1', new Uint8Array([1, 2, 3]))] }]);
+    assert.deepEqual(socket.sent.at(-1).events[0].images, [{ id: 'r1', width: 2, height: 1 }], 'live images are described');
+    assert.deepEqual(hub.attach(key, () => {}).events.at(-1).images, [{ id: 'r1', width: 2, height: 1 }], 'the log keeps the descriptor');
+
+    const shot = await image(key, 'u1');
+    assert.equal(shot.status, 200);
+    assert.equal(shot.headers.get('content-type'), 'image/png');
+    assert.equal(shot.headers.get('cache-control'), 'private, max-age=3600');
+    assert.deepEqual(new Uint8Array(await shot.arrayBuffer()), png);
+    const untyped = await image(key, 'r1');
+    assert.equal(untyped.headers.get('content-type'), 'application/octet-stream');
+    assert.deepEqual(new Uint8Array(await untyped.arrayBuffer()), new Uint8Array([1, 2, 3]));
+    const unknownId = await image(key, 'nope');
+    assert.equal(unknownId.status, 404);
+    assert.equal((await unknownId.json()).error.code, 'not-found');
+    assert.equal((await image('codex/gone', 'u1')).status, 404);
+
+    session.emit([{ type: 'assistant.message', seq: 3, anchor: 'a', attemptId: 'a', time: 3, blocks: [], canonical: true, images: [imageRef('big', new Uint8Array(25 * 1024 * 1024 + 1))] }]);
+    const big = await image(key, 'big');
+    assert.equal(big.status, 413);
+    assert.equal((await big.json()).error.code, 'too-large');
+
+    session.emit(Array.from({ length: 200 }, (_, i) => ({ type: 'tool.result', seq: 10 + i, turn: 2, step: 1, callId: `k${i}`, isError: false, time: 4, content: [], text: '', images: [imageRef(`n${i}`, png)] })));
+    assert.equal((await image(key, 'u1')).status, 404, 'the oldest refs are evicted past the cap');
+    assert.equal((await image(key, 'n199')).status, 200);
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    await cleanup();
+  }
 });
 
 test('the vendored dsh-TUI bundle drives an ACP agent end to end through the hub', async () => {

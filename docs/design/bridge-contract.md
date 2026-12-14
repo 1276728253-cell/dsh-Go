@@ -88,9 +88,9 @@ stdin 的 ACK 允许早于整帧发完；发送方逐帧等待 ACK，使 SSH 上
 
 主机将已接纳的图片暂存在私有临时目录，并交给后端真实 `ImageRef`。断开通道只 detach，不清除仍可能被后端读取的文件。明确 `accepted:false` 时立即清理该次图片；已接纳或结果不明的文件保留到会话关闭或后端结束。图片和图片 ID 仅在该主机进程的 live session 生命周期内有效，不承诺跨主机重启保存。主机被强制结束时，本实现不能运行清理；遗留临时目录是否以及何时回收取决于环境，不提供自动回收保证。
 
-历史和推送事件的 `images` 仅包含 `{id,width,height,name?,mediaType?,bytes?}`；不包含 `path`、`read` 或图片数据。原生 `image` 内容块也去除内联数据。后端没有返回 `ImageRef` 的输出块不构造虚假的可读取图片。已有 canonical `user.message.id` 与输入的 `clientMessageId` 匹配时，桥可补入已暂存图片的元数据；接纳回执本身不会生成用户消息。
+图片输出使用主线 `hub.image(key,id)` 和事件投影：`images` 为 `{id,width,height,name?,mediaType?}` 描述，引用保留在该 live session 的 images Map 中。输入所有者不另建输出缓存。已有 canonical `user.message.id` 与输入的 `clientMessageId` 匹配时，桥补入该输入的暂存引用，再交给同一主线投影；该用户回声的原生 `image` 内容块去除内联数据。接纳回执本身不会生成用户消息。
 
-客户端按事件中的 ID 发送 `{id,op:"image.read",key,imageId}`，成功结果为 `{id,width,height,name?,mediaType?,bytes,base64}`。这是只读操作，只能读取当前会话已经记录的引用，不接受文件路径。单次最多返回 **2 MiB** 原始图片字节；未知 ID 返回 `image-not-found`，读取失败返回 `image-unavailable`，超限返回 `image-too-large`，会话已结束返回 `not-live`。若引用没有 `bytes`，必须先调用其 `read()` 才能知道实际大小；合同只提供整图读取，桥无法限制适配层内部为此次读取分配的内存。取字节不会把 base64 写回日志。
+客户端以同一已认证连接请求 `GET /dsh-go/v1/agent-backends/image?key=&id=`，成功响应直接返回图片字节；Dart 使用 `agentImage(key,id)`。旧通道操作 `image.read` 不再提供。主线目前保留最新 200 个引用，未知 ID 返回 `not-found`，会话已结束返回 `not-live`；GET 读完后检查 **25 MiB** 上限，超限返回 `too-large`。这与输入的 2 MiB 预算分别定义；公共引用只有整图 `read()`，不能据返回上限声称读取前的分配也受限。该 HTTP 地址不代表 Relay 可达，Remote 取图承载需另行接续。
 
 图片输入格式错误为 `bad-image`，类型或能力不支持为 `unsupported`，数量或尺寸超限为 `image-limit`，字节超限为 `image-too-large`。上述拒绝均发生在调用后端之前。
 
