@@ -1,9 +1,12 @@
 // Real temporary files and the host logger; no agent, package download or credentials.
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate as tick } from 'node:timers/promises';
 import { createDiagnosticLog } from '../agent-host/lib/diagnostic-log.js';
 
 const LIMIT = 2 * 1024 * 1024;
@@ -100,4 +103,50 @@ test('file failure preserves stderr, reports only one error code and never rejec
   assert.ok(stderr.includes('second diagnostic'));
   assert.ok(stderr.includes('after file failure'));
   assert.equal(await readFile(join(root, 'logs'), 'utf8'), 'a file prevents creating the log directory');
+});
+
+test('close waits for diagnostics accepted by a synchronous stderr callback', async t => {
+  const root = await directory(t);
+  const entered = Promise.withResolvers(), release = Promise.withResolvers();
+  const accepted = Promise.withResolvers(), written = [];
+  let opened = 0, nested = false;
+  // Hold the first filesystem operation at a barrier; all later operations finish.
+  t.mock.method(fs, 'mkdir', async () => {});
+  t.mock.method(fs, 'open', async () => {
+    const first = ++opened === 1;
+    return {
+      async stat() { if (first) { entered.resolve(); await release.promise; } return { size: 0 }; },
+      async writeFile(bytes) { written.push(bytes.toString('utf8')); },
+      async close() {},
+    };
+  });
+  syncBuiltinESMExports();
+  t.after(async () => {
+    release.resolve();
+    await tick();
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const log = createDiagnosticLog(root, {
+    debug() {},
+    warn(line) {
+      if (line.includes('dropped ') && !nested) {
+        nested = true;
+        log.debug('accepted from stderr');
+        accepted.resolve();
+      }
+    },
+  });
+  log.debug('界'.repeat(800_000));
+  await accepted.promise;
+  await entered.promise;
+  let closed = false;
+  const closing = log.close().then(() => { closed = true; });
+  await tick();
+  const closedBeforeRelease = closed;
+  release.resolve();
+  await closing;
+  await tick();
+  assert.equal(closedBeforeRelease, false, 'close must wait for the already accepted record');
+  assert.match(written.join(''), /accepted from stderr/);
 });
