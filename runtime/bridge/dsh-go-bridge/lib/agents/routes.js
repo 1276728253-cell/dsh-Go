@@ -23,6 +23,7 @@ const STATUS = new Map([['unknown-backend', 404], ['not-live', 404], ['not-found
 const TARGET_KINDS = new Set(['create', 'resume']);
 const PLACEMENTS = new Set(['turn', 'steer', 'followup', 'now']);
 const DECISIONS = new Set(['allow-once', 'allow-always', 'reject']);
+const SNAPSHOT = Symbol('snapshot');
 
 function dataRoot() {
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
@@ -129,19 +130,29 @@ export function serve(connection, hub) {
   const attaching = new Map();
   let closed = false;
   const push = message => { if (!closed) connection.send(JSON.stringify(message)); };
-  const listener = message => push(message);
+  const cancelled = () => new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
   const attach = async key => {
     const pending = {};
     attaching.set(key, pending);
     try {
       const capabilities = await hub.capabilities(key);
-      if (closed || attaching.get(key) !== pending) throw new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
-      // Detach first: the hub keeps listeners in a Set and this channel reuses one.
+      if (closed || attaching.get(key) !== pending) throw cancelled();
+      // This attachment's own listener holds events until the reply carrying
+      // the log so far has gone out (see the message handler).
+      let held = [];
+      let attachment;
+      const current = () => !closed && attached.get(key) === attachment;
       attached.get(key)?.detach();
-      const attachment = hub.attach(key, listener);
+      attachment = hub.attach(key, message => {
+        if (!current()) return;
+        if (held === null) push(message);
+        else held.push(message);
+      });
       attached.set(key, attachment);
       const { detach, ...view } = attachment;
-      return { ...view, capabilities };
+      // Iterating the array itself: an event held during the flush is flushed too.
+      const release = () => { for (const message of held) push(message); held = null; };
+      return { ...view, capabilities, [SNAPSHOT]: { current, release } };
     } finally {
       if (attaching.get(key) === pending) attaching.delete(key);
     }
@@ -256,7 +267,11 @@ export function serve(connection, hub) {
       return;
     }
     try {
-      push({ id, ok: true, result: await op(message) });
+      const result = await op(message);
+      const snapshot = result?.[SNAPSHOT];
+      if (snapshot && !snapshot.current()) throw cancelled();
+      push({ id, ok: true, result });
+      snapshot?.release();
     } catch (error) {
       push({ id, ok: false, error: { code: error instanceof AgentError ? error.code : 'failed', message: String(error?.message ?? error) } });
     }
