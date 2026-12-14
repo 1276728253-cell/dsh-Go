@@ -60,7 +60,7 @@ class Socket extends EventEmitter {
   }
 }
 
-async function setup(t, { imageLimits = limits, history = [], submit } = {}) {
+async function setup(t, { imageLimits = limits, history = [], submit, dispose } = {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'agent-images-test-'));
   const listeners = new Set();
   const session = {
@@ -70,7 +70,7 @@ async function setup(t, { imageLimits = limits, history = [], submit } = {}) {
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     emit(batch) { for (const listener of listeners) listener(batch); },
     async submit(input) { this.submitted.push(input); return submit ? submit(input, session) : { accepted: true }; },
-    async dispose() { this.status = 'disposed'; },
+    async dispose() { this.status = 'disposed'; await dispose?.(); },
   };
   const backend = { id: 'codex', descriptor: { label: 'Test' }, open: async () => session };
   const module = { codexBackend: backend, claudeBackend: { ...backend, id: 'claude' }, ACP_PRESETS: [], useClaudeSdkModule() {} };
@@ -232,6 +232,27 @@ test('backend disposal releases staging files even without a client close reques
   session.emit([{ type: 'session.status', status: 'disposed' }]);
   await hub.dispose();
   assert.equal(existsSync(dirname(ref.path)), false);
+});
+
+test('hub shutdown waits for an in-flight explicit close through backend disposal and image cleanup', async t => {
+  const entered = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const { hub, key, session } = await setup(t, { dispose: async () => { entered.resolve(); await finish.promise; } });
+  await hub.submit(key, { text: '', clientMessageId: 'close-and-shutdown', images: [wireImage()] });
+  const directory = dirname(session.submitted[0].images[0].path);
+  const closing = hub.close(key);
+  await entered.promise;
+  let shutdownSettled = false;
+  const shutdown = hub.dispose().then(() => { shutdownSettled = true; });
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(shutdownSettled, false, 'removal from the live map is not completion of disposal');
+    assert.equal(existsSync(directory), true, 'the backend still owns its accepted input while disposing');
+  } finally {
+    finish.resolve();
+    await Promise.all([closing, shutdown]);
+  }
+  assert.equal(existsSync(directory), false, 'hub shutdown also waits for the staging directory removal');
 });
 
 test('closing during asynchronous staging prevents a late backend invocation', async t => {
