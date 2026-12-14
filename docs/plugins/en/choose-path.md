@@ -74,7 +74,7 @@ Move only the pieces you care about; the rest stays on the web.
 | | Tool cards | Native places | Web islands |
 |---|---|---|---|
 | The phone's own engine | ✅ | ✅ | ✅ |
-| SSH host | ✅ | ❌ the bridge can't be installed there yet | ✅ |
+| SSH host | ✅ | Requires a compatible remote bridge and HTTP routes reachable through the SSH tunnel; live streams also need the WebSocket route | ✅ |
 | Relay host | ✅ | ❌ | ❌ |
 
 See [Hosts, installing and fallbacks](hosts.md).
