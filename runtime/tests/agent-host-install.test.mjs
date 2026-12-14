@@ -194,6 +194,25 @@ test('disposing settles every backend install after its child exits', async () =
   assert.ok(outcomes.every(result => result.ok === false));
 });
 
+for (const bridge of [false, true]) {
+  test(`${bridge ? 'bridge' : 'host'}: cancellation during final detection cannot report installation success`, async () => {
+    const { result, stages, installed, calls } = await fixture(`
+      const stages=[];
+      const installing=hub.install('codex',event=>stages.push(event.stage));
+      await oldEntered;
+      const disposed=hub.dispose();
+      releaseOld({installed:true});
+      const result=await installing;
+      await disposed;
+      console.log(JSON.stringify({result,stages,installed:fs.existsSync(command('codex'))}));
+    `, { oldDetect: true, bridge });
+    assert.deepEqual({ok:result.ok,stage:stages.at(-1)}, {ok:false,stage:'failed'});
+    assert.match(result.tail.join('\n'), /cancelled/);
+    assert.equal(calls.filter(call => call.args[0] === 'install').length, 1);
+    assert.equal(installed, true, 'cancellation does not roll back installed files');
+  });
+}
+
 test('agy download failure never runs its script or switches download sources', { skip: WINDOWS }, async () => {
   const { result, calls } = await fixture(`console.log(JSON.stringify({result:await hub.install('acp:agy')}));`, { failDownload: true });
   assert.equal(result.ok, false);
