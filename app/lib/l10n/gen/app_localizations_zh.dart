@@ -2287,6 +2287,49 @@ class L10nZh extends L10n {
   String get agentControlResend => '重发';
 
   @override
+  String get agentAccountViaKey => 'API Key';
+
+  @override
+  String agentAccountViaKeyNamed(String name) {
+    return 'API Key · $name';
+  }
+
+  @override
+  String get agentAccountViaAccount => '账号登录';
+
+  @override
+  String get agentContextSystemPrompt => '系统提示词';
+
+  @override
+  String get agentContextSystemTools => '系统工具';
+
+  @override
+  String get agentContextMcpTools => 'MCP 工具';
+
+  @override
+  String get agentContextCustomAgents => '自定义 Agent';
+
+  @override
+  String get agentContextMemoryFiles => '记忆文件';
+
+  @override
+  String get agentContextSkills => '技能';
+
+  @override
+  String get agentContextMessages => '消息';
+
+  @override
+  String get agentContextAutocompact => '自动压缩预留';
+
+  @override
+  String get agentContextFree => '剩余空间';
+
+  @override
+  String agentContextDeferred(String name) {
+    return '$name（按需加载）';
+  }
+
+  @override
   String get agentCustomTitle => '自定义 Agent';
 
   @override

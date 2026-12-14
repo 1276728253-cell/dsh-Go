@@ -454,7 +454,23 @@ class _SessionSheetState extends ConsumerState<_SessionSheet> {
           margin: _margin,
           children: [InfoRow(label: l10n.agentControlCost, value: agentMoney(cost))],
         ),
-      if (_account case final account?) _section(l10n.agentControlAccount, children: [_AccountRows(future: account)]),
+      if (_account case final account?)
+        _section(
+          l10n.agentControlAccount,
+          children: [
+            _AccountRows(
+              future: account,
+              keyName: ref
+                  .read(agentBackendsProvider)
+                  .value
+                  ?.backends
+                  .where((b) => b.id == view.backendId)
+                  .firstOrNull
+                  ?.apiKey
+                  ?.name,
+            ),
+          ],
+        ),
       _section(
         l10n.commonMore,
         children: [
@@ -622,7 +638,7 @@ class _ContextCard extends StatelessWidget {
                               children: [
                                 Expanded(
                                   child: Text(
-                                    part.name,
+                                    agentContextCategory(l10n, part.name),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: small.copyWith(color: scheme.onSurfaceVariant),
@@ -699,9 +715,12 @@ class _LimitRow extends StatelessWidget {
 
 /// The account the agent runs as, read when the sheet opens.
 class _AccountRows extends StatelessWidget {
-  const _AccountRows({required this.future});
+  const _AccountRows({required this.future, this.keyName});
 
   final Future<Map<String, Object?>?> future;
+
+  /// The API key the agent runs on, by the name it was saved under.
+  final String? keyName;
 
   @override
   Widget build(BuildContext context) {
@@ -727,7 +746,8 @@ class _AccountRows extends StatelessWidget {
               ('tokenSource', l10n.agentControlAccountSignIn),
               ('apiKeySource', l10n.agentControlAccountApiKey),
             ])
-              if (data[key] case final String value when value.isNotEmpty) InfoRow(label: label, value: value),
+              if (data[key] case final String value when value.isNotEmpty)
+                if (_accountValue(l10n, key, value, keyName) case final shown?) InfoRow(label: label, value: shown),
           ];
           body = rows.isEmpty
               ? note(l10n.agentControlAccountUnavailable)
@@ -742,4 +762,37 @@ class _AccountRows extends StatelessWidget {
       },
     );
   }
+}
+
+/// An account field as the agent reports it, in the reader's words: how it
+/// signs in, the provider. Null hides a field that says there is none.
+String? _accountValue(L10n l10n, String key, String value, String? keyName) => switch ((key, value)) {
+  (_, 'none') => null,
+  ('tokenSource', 'channel') => keyName == null ? l10n.agentAccountViaKey : l10n.agentAccountViaKeyNamed(keyName),
+  ('tokenSource', 'claude.ai' || 'chatgpt' || 'dsh-auth') => l10n.agentAccountViaAccount,
+  (_, 'api-key' || 'ANTHROPIC_API_KEY' || 'OPENAI_API_KEY' || 'CODEX_API_KEY') => l10n.agentAccountViaKey,
+  ('provider', 'firstParty') => 'Anthropic',
+  ('provider', 'openai') => 'OpenAI',
+  _ => value,
+};
+
+/// Claude Code's context categories in the reader's language; others as sent.
+String agentContextCategory(L10n l10n, String name) {
+  const suffix = ' (deferred)';
+  final deferred = name.endsWith(suffix);
+  final base = deferred ? name.substring(0, name.length - suffix.length) : name;
+  final label = switch (base) {
+    'System prompt' => l10n.agentContextSystemPrompt,
+    'System tools' => l10n.agentContextSystemTools,
+    'MCP tools' => l10n.agentContextMcpTools,
+    'Custom agents' => l10n.agentContextCustomAgents,
+    'Memory files' => l10n.agentContextMemoryFiles,
+    'Skills' => l10n.agentContextSkills,
+    'Messages' => l10n.agentContextMessages,
+    'Autocompact buffer' => l10n.agentContextAutocompact,
+    'Free space' => l10n.agentContextFree,
+    _ => null,
+  };
+  if (label == null) return name;
+  return deferred ? l10n.agentContextDeferred(label) : label;
 }
