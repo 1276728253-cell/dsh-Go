@@ -419,7 +419,7 @@ int _decimals(String code) {
 
 String _fixed(double value, int decimals, {required bool grouped}) {
   final text = value.toStringAsFixed(decimals);
-  if (!grouped) return text;
+  if (!grouped || text.contains('e')) return text;
   final negative = text.startsWith('-');
   final body = negative ? text.substring(1) : text;
   final dot = body.indexOf('.');
