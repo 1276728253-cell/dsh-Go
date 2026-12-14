@@ -985,12 +985,12 @@ def install_ca_bundle(entries, report):
             "# Lines starting with ! are deselected; run update-ca-certificates after editing.\n"
             + "".join(p[len(prefix):] + "\n" for p in certs))
     entries["etc/ca-certificates.conf"] = Entry("file", 0o644, data=conf.encode(), origin="deb")
-    bundle = b""
+    parts = []
     hashes = {}
     have_openssl = shutil.which("openssl") is not None
     for p in certs:
         data = entries[p].data
-        bundle += data if data.endswith(b"\n") else data + b"\n"
+        parts.append(data if data.endswith(b"\n") else data + b"\n")
         pem = posixpath.basename(p)[:-4] + ".pem"
         entries["etc/ssl/certs/" + pem] = Entry("symlink", 0o777, link="/" + p, origin="deb")
         if have_openssl:
@@ -1000,6 +1000,7 @@ def install_ca_bundle(entries, report):
                 n = hashes.get(h, 0)
                 hashes[h] = n + 1
                 entries["etc/ssl/certs/%s.%d" % (h, n)] = Entry("symlink", 0o777, link=pem, origin="deb")
+    bundle = b"".join(parts)
     entries["etc/ssl/certs/ca-certificates.crt"] = Entry("file", 0o644, data=bundle, origin="deb")
     # OpenSSL's built-in default CA file (python-build-standalone reads /etc/ssl/cert.pem)
     entries["etc/ssl/cert.pem"] = Entry("symlink", 0o777, link="certs/ca-certificates.crt", origin="deb")
