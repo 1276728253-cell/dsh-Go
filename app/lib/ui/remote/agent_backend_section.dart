@@ -153,12 +153,12 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
 
   Future<void> _tap(AgentBackendInfo backend) async {
     final l10n = context.l10n;
-    if (!backend.installed) {
-      await _explain(backend.label, l10n.agentBackendHowToInstall(backend.label), backend.hint);
-      return;
-    }
     if (backend.installVersion != null) {
       await _install(backend);
+      return;
+    }
+    if (!backend.installed) {
+      await _explain(backend.label, l10n.agentBackendHowToInstall(backend.label), backend.hint);
       return;
     }
     if (backend.signInMissing && !backend.loginInSession) {
@@ -217,7 +217,10 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 SheetTitleBar(title),
-                Text(message, style: theme.textTheme.bodyMedium?.copyWith(color: Theme.of(sheet).colorScheme.onSurfaceVariant)),
+                Text(
+                  message,
+                  style: theme.textTheme.bodyMedium?.copyWith(color: Theme.of(sheet).colorScheme.onSurfaceVariant),
+                ),
                 if (command != null && command.isNotEmpty) ...[
                   const SizedBox(height: 14),
                   _CommandBox(command: command),

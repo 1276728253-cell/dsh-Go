@@ -10,11 +10,26 @@
 // Events leave the hub as JSON, so an image ref in an event becomes a
 // descriptor ({id, width, height, mediaType?, name?}); the ref itself stays
 // here (the newest MAX_IMAGES per session) for the image route to read.
+// Images a client attaches to an input are staged as files the backend reads
+// (image-input.js) and are described the same way in that input's echo.
 //
 // Nothing here retries: a submission the backend refused is reported as
 // refused, and an input whose delivery is unknown is never sent again.
+//
+// A cancel names the turn the client saw ({instanceId, turnToken}); a stale
+// target is skipped without calling the backend. From the cancel until the
+// backend confirms it and the target's own turn.end arrives, new input is
+// refused. Turns are tracked by the backend's turn number, so a number started
+// again while still open is ambiguous: no later end can prove which one ended,
+// and a cancellation of it stays fenced until the session is closed.
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { AgentError } from './errors.js';
+import { createHandoff } from './handoff.js';
+import { decodeImages, imageLimits, StagedImages } from './image-input.js';
+
+export { AgentError };
 
 const VENDOR = new URL('../vendor/agent-backends/agent-backends.mjs', import.meta.url);
 const DETECT_TTL_MS = 30_000;
@@ -24,13 +39,6 @@ const MAX_IMAGES = 200;
 const IMAGE_EVENTS = new Set(['user.message', 'assistant.message', 'tool.result']);
 // Capabilities the App only needs to know exist.
 const FLAGS = ['permissions', 'questions', 'compact', 'init', 'context', 'tasks', 'account', 'fork', 'rewind'];
-
-export class AgentError extends Error {
-  constructor(code, message) {
-    super(message);
-    this.code = code;
-  }
-}
 
 const withTimeout = (promise, ms, fallback) => {
   let timer;
@@ -54,7 +62,12 @@ export class AgentHub {
   #module;
   #detected = new Map();
   #live = new Map();
+  #opening = Promise.resolve();
+  #closing = new Set();
   #installing;
+  #installListeners = new Set();
+  #installProgress;
+  #stopInstall = new AbortController();
   #reaper;
   #load;
   #disposed = false;
@@ -114,20 +127,41 @@ export class AgentHub {
         label: backend.descriptor.label,
         kind: kindOf(backend.id),
         ...detection,
+        // Claude's login needs a browser callback on the host, which the App cannot give.
+        ...(backend.id === 'claude' ? { loginInSession: false } : {}),
         ...(backend.id === 'claude' && !detection.installed ? { install: { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION } } : {}),
-        resumable: backend.catalog !== undefined || kindOf(backend.id) === 'acp',
+        resumable: backend.catalog !== undefined,
       };
     }));
     return rows;
   }
 
-  /** Install a backend's missing host component (only the Claude SDK today). */
-  async install(backendId) {
+  /** Install a backend's missing host component (only the Claude SDK today); every caller sees its progress. */
+  async install(backendId, onProgress) {
     if (backendId !== 'claude') throw new AgentError('unsupported', `${backendId} has nothing to install`);
     const { module } = await this.#backends();
-    this.#installing ??= installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION).finally(() => { this.#installing = undefined; });
-    const result = await this.#installing;
-    if (result.ok) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (onProgress) {
+      this.#installListeners.add(onProgress);
+      if (this.#installProgress) onProgress(this.#installProgress);
+    }
+    this.#installing ??= this.#installClaude(module).finally(() => { this.#installing = undefined; this.#installProgress = undefined; });
+    try {
+      return await this.#installing;
+    } finally {
+      this.#installListeners.delete(onProgress);
+    }
+  }
+
+  async #installClaude(module) {
+    const result = await installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION, {
+      signal: this.#stopInstall.signal,
+      onProgress: progress => {
+        this.#installProgress = progress;
+        for (const listener of this.#installListeners) listener(progress);
+      },
+    });
+    if (result.ok && !this.#disposed) {
       useInstalledClaudeSdk(module, this.#dataRoot);
       this.#detected.delete('claude');
     }
@@ -151,24 +185,54 @@ export class AgentHub {
   }
 
   /** Open a session (or find the live one) and return its key; attach to receive its events. */
-  async start({ backendId, target, locale }) {
-    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+  start(options) {
+    // One start at a time: the capacity check, open and publish cannot interleave.
+    const opening = this.#opening.then(() => this.#start(options));
+    this.#opening = opening.catch(() => {});
+    return opening;
+  }
+
+  async #start({ backendId, target, locale }) {
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
-    this.#makeRoom();
+    // A closing process keeps its slot until its dispose resolves.
+    for (;;) {
+      if (this.#closing.size > 0) {
+        await Promise.all(this.#closing);
+        continue;
+      }
+      if (this.#live.size < this.#maxLive) break;
+      const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
+      if (victim === undefined) throw new AgentError('too-many-sessions', `at most ${this.#maxLive} agent sessions can run on this host at once`);
+      await this.close(victim.key);
+    }
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const session = await backend.open(target, this.#host(backendId, cwd, locale));
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
-      // Two clients resumed the same session at once: keep the first.
+      // The backend resolved the target to a session that is already live.
       await session.dispose().catch(() => {});
       return key;
     }
-    const live = { key, backendId, session, log: [], images: new Map(), clients: new Set(), lastActive: Date.now() };
+    let history;
+    try {
+      history = await session.history();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    } catch (error) {
+      await session.dispose().catch(() => {});
+      throw error;
+    }
+    // Publish only a complete session; map the history and subscribe in one tick.
+    const live = {
+      key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
+      staged: new StagedImages(), inputImages: new Map(),
+      instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
+    };
     this.#live.set(key, live);
-    // Read history and subscribe in one tick: nothing falls between them.
-    live.log.push(...(await session.history()).map(event => this.#relay(live, event)));
+    this.#updateTurns(live, history);
+    live.log = history.map(event => this.#relay(live, event));
     live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
     return key;
   }
@@ -178,14 +242,17 @@ export class AgentHub {
     const live = this.#require(key);
     live.clients.add(listener);
     live.lastActive = Date.now();
-    return { key, events: [...live.log], ...this.#describe(live), detach: () => { live.clients.delete(listener); live.lastActive = Date.now(); } };
+    return {
+      key, events: [...live.log], submissions: [...live.submissions.values()].map(entry => entry.receipt),
+      ...this.#describe(live), detach: () => { live.clients.delete(listener); live.lastActive = Date.now(); },
+    };
   }
 
   async capabilities(key) {
     const { capabilities } = this.#require(key).session;
     return {
       ...Object.fromEntries(FLAGS.map(name => [name, capabilities[name] !== undefined])),
-      images: capabilities.images?.limits ?? null,
+      images: imageLimits(capabilities.images?.limits),
       models: capabilities.models === undefined ? null : {
         current: capabilities.models.current().model,
         options: await capabilities.models.list().catch(() => []),
@@ -193,6 +260,7 @@ export class AgentHub {
       modes: capabilities.modes === undefined ? null : { current: capabilities.modes.current(), options: capabilities.modes.list() },
       effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, levels: capabilities.effort.levels().map(levelOf) },
       commands: await commandsOf(capabilities),
+      auth: capabilities.auth === undefined ? null : { login: typeof capabilities.auth.login === 'function' },
     };
   }
 
@@ -213,11 +281,102 @@ export class AgentHub {
   async submit(key, input, placement = 'turn') {
     const live = this.#require(key);
     live.lastActive = Date.now();
-    return live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement);
+    const fingerprint = createHash('sha256').update(JSON.stringify([placement, input.text, input.images])).digest('hex');
+    const previous = live.submissions.get(input.clientMessageId);
+    if (previous) {
+      if (previous.fingerprint !== fingerprint) throw new AgentError('input-id-conflict', 'clientMessageId already belongs to a different input');
+      return previous.promise;
+    }
+    // A malformed or oversized image is refused before the id is taken.
+    const images = input.images === undefined ? [] : decodeImages(input.images, live.session.capabilities.images?.limits);
+    const entry = { fingerprint };
+    const record = (state, detail = {}) => {
+      entry.receipt = { type: 'input.delivery', clientMessageId: input.clientMessageId, placement, state, time: Date.now(), ...detail };
+      this.#publish(live, [entry.receipt]);
+    };
+    // Reserve the id before staging or invoking the backend, including synchronous callbacks.
+    // Keep it for this live session even after the replay log is trimmed.
+    entry.promise = Promise.resolve().then(() => this.#deliver(live, input, images, placement)).then(result => {
+      record(result.accepted ? 'accepted' : 'refused', { result });
+      return result;
+    }, error => {
+      const failure = new AgentError('submission-unknown', String(error?.message ?? error));
+      record('unknown', { error: { code: failure.code, message: failure.message } });
+      throw failure;
+    });
+    live.submissions.set(input.clientMessageId, entry);
+    record('received');
+    return entry.promise;
   }
 
-  cancel(key, cause = 'user') {
-    return this.#require(key).session.cancel(cause);
+  /** Stage the images, then hand the input to the backend unless the session closed or a cancel fences it. */
+  async #deliver(live, input, images, placement) {
+    const refuse = async (reason, staged) => {
+      await staged?.release();
+      return { accepted: false, dropped: true, reason };
+    };
+    let staged;
+    try {
+      if (images.length > 0) staged = await live.staged.stage(images);
+    } catch (error) {
+      return refuse(String(error?.message ?? error));
+    }
+    if (this.#live.get(live.key) !== live) return refuse('this session is no longer running on the host', staged);
+    if (live.cancellation) return refuse('a cancellation is still unsettled for this session', staged);
+    if (staged) live.inputImages.set(input.clientMessageId, staged.refs);
+    const result = await live.session.submit({ text: input.text, clientMessageId: input.clientMessageId,
+      ...(staged ? { images: staged.refs } : {}) }, placement);
+    // Only a definite refusal frees the files now: a queued input may read them
+    // later, and an exception does not prove the backend never took them.
+    if (staged && result.accepted === false) {
+      live.inputImages.delete(input.clientMessageId);
+      await staged.release();
+    }
+    return result;
+  }
+
+  /** Structured facts from the retained log for another backend (docs/design/bridge-contract.md). */
+  handoff(key) {
+    const live = this.#require(key);
+    return createHandoff(live.log, { key, backendId: live.backendId, sessionId: live.session.ref.sessionId });
+  }
+
+  submission(key, clientMessageId) {
+    return this.#require(key).submissions.get(clientMessageId)?.receipt ?? null;
+  }
+
+  cancel(key, cause = 'user', target) {
+    const live = this.#require(key);
+    if (!target && (live.activeTurn || ['running', 'requires-action'].includes(live.session.status))) {
+      throw new AgentError('cancel-target-required', 'cancel needs the instanceId and turnToken of the turn it stops');
+    }
+    const current = this.#targets(live, target);
+    if (current && live.cancellation) {
+      const previous = live.cancellation;
+      if (previous.target.turnToken !== target.turnToken) throw new AgentError('cancel-pending', 'a previous cancellation is still unsettled');
+      if (previous.cause !== cause) throw new AgentError('cancel-conflict', 'this turn is already being cancelled with another cause');
+      return previous.promise;
+    }
+    const record = {
+      cancelId: randomUUID(), target: target ?? null, cause, ended: false,
+      turn: current ? live.activeTurn.turn : undefined,
+      turnState: current ? live.openTurns.get(live.activeTurn.turn) : undefined,
+    };
+    const request = { type: 'turn.cancel.request', cancelId: record.cancelId, target: record.target, cause, turn: record.turn, time: Date.now() };
+    if (!current) {
+      this.#publish(live, [request]);
+      return Promise.resolve(this.#finishCancel(live, record, { outcome: 'skipped', reason: 'target-no-longer-active' }));
+    }
+    // Fence before notifying anyone; the turn may still end before the backend call.
+    record.promise = Promise.resolve().then(async () => {
+      if (!this.#targets(live, record.target)) return this.#finishCancel(live, record, { outcome: 'skipped', reason: 'target-no-longer-active' });
+      const receipt = await live.session.cancel(cause).catch(() => (
+        { outcome: 'unknown', error: { code: 'cancel-result-unknown', message: 'the backend did not return a cancellation receipt' } }));
+      return this.#finishCancel(live, record, receipt);
+    });
+    live.cancellation = record;
+    this.#publish(live, [request]);
+    return record.promise;
   }
 
   respondPermission(key, requestId, decision) {
@@ -270,19 +429,35 @@ export class AgentHub {
     return commandsOf(this.#require(key).session.capabilities);
   }
 
+  /** Sign-in state, or start the backend's own login flow (its prompts arrive as questions). */
+  async auth(key, action) {
+    const auth = this.#capability(key, 'auth', 'reports no sign-in state');
+    const login = typeof auth.login === 'function';
+    // Claude signs in through a browser callback on the host itself.
+    const onHost = !login && this.#require(key).backendId === 'claude';
+    if (action === 'status') return { ...await auth.status(), login, ...(onHost ? { command: 'claude login' } : {}) };
+    if (onHost) throw new AgentError('login-required', 'run claude login on the host, then close and resume this session');
+    if (!login) throw new AgentError('unsupported', 'this session has no login flow');
+    await auth.login();
+    return {};
+  }
+
   async close(key) {
     const live = this.#live.get(key);
     if (live === undefined) return;
     this.#live.delete(key);
     live.unsubscribe?.();
+    const closing = this.#retire(live, true);
     for (const client of live.clients) client({ op: 'closed', key, reason: 'closed' });
-    await live.session.dispose().catch(() => {});
+    await closing;
   }
 
   async dispose() {
     this.#disposed = true;
     clearInterval(this.#reaper);
-    await Promise.all([...this.#live.keys()].map(key => this.close(key)));
+    this.#stopInstall.abort();
+    await Promise.all([this.#opening, this.#installing?.catch(() => {}), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
   }
@@ -294,6 +469,8 @@ export class AgentHub {
     return {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
+      instanceId: live.instanceId,
+      activeTurn: live.activeTurn,
       cwd: live.session.cwd,
       status: live.session.status,
       model: ready?.model ?? null,
@@ -302,6 +479,30 @@ export class AgentHub {
   }
 
   #receive(live, batch) {
+    if (this.#live.get(live.key) !== live) return;
+    this.#updateTurns(live, batch);
+    this.#publish(live, batch);
+    if (live.session.status === 'disposed') {
+      this.#live.delete(live.key);
+      void this.#retire(live, false);
+      live.unsubscribe?.();
+      for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
+    }
+  }
+
+  /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
+  #retire(live, disposeBackend) {
+    const closing = (async () => {
+      if (disposeBackend) await live.session.dispose().catch(() => {});
+      await live.staged.dispose().catch(error => this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? error})`));
+    })().finally(() => this.#closing.delete(closing));
+    this.#closing.add(closing);
+    return closing;
+  }
+
+  /** Log events and push them, with the session's current turn, to its clients. */
+  #publish(live, batch) {
+    if (this.#live.get(live.key) !== live) return;
     live.lastActive = Date.now();
     const events = batch.map(event => this.#relay(live, event));
     for (const event of events) {
@@ -313,20 +514,57 @@ export class AgentHub {
       live.log.push(event);
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
-    for (const client of live.clients) client({ op: 'events', key: live.key, events });
-    if (live.session.status === 'disposed') {
-      this.#live.delete(live.key);
-      live.unsubscribe?.();
-      for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
+    const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, events };
+    for (const client of live.clients) client(message);
+  }
+
+  #updateTurns(live, batch) {
+    for (const event of batch) {
+      if (event.type === 'turn.start') {
+        const previous = live.openTurns.get(event.turn);
+        if (previous) previous.ambiguous = true;
+        live.activeTurn = { turn: event.turn, turnToken: ++live.turnToken };
+        live.openTurns.set(event.turn, { turnToken: live.turnToken, ambiguous: previous !== undefined });
+      } else if (event.type === 'turn.end') {
+        const ended = live.openTurns.get(event.turn);
+        // An ambiguous number stays open: no later end can say which start it closes.
+        if (!ended || ended.ambiguous) continue;
+        live.openTurns.delete(event.turn);
+        if (live.activeTurn?.turnToken === ended.turnToken) live.activeTurn = null;
+        const cancellation = live.cancellation;
+        if (cancellation?.target.turnToken === ended.turnToken && !cancellation.turnState?.ambiguous) {
+          cancellation.ended = true;
+          if (cancellation.receipt?.outcome === 'confirmed') live.cancellation = undefined;
+        }
+      }
     }
+  }
+
+  #targets(live, target) {
+    return this.#live.get(live.key) === live && target?.instanceId === live.instanceId && target.turnToken === live.activeTurn?.turnToken;
+  }
+
+  #finishCancel(live, record, receipt) {
+    const result = { ...receipt, cancelId: record.cancelId, target: record.target };
+    record.receipt = result;
+    const settled = result.outcome === 'skipped' || (result.outcome === 'confirmed' && record.ended && !record.turnState?.ambiguous);
+    if (live.cancellation === record && settled) live.cancellation = undefined;
+    this.#publish(live, [{ ...result, type: 'turn.cancel.receipt', time: Date.now() }]);
+    return result;
   }
 
   /** The event as JSON can carry it: image refs become descriptors, the refs are remembered. */
   #relay(live, event) {
-    if (!IMAGE_EVENTS.has(event.type) || !event.images?.length) return event;
+    let images = event.images;
+    if (event.type === 'user.message' && live.inputImages.has(event.id)) {
+      // An echo without images (ACP) still shows the ones its input carried.
+      images ??= live.inputImages.get(event.id);
+      live.inputImages.delete(event.id);
+    }
+    if (!IMAGE_EVENTS.has(event.type) || !images?.length) return event;
     return {
       ...event,
-      images: event.images.map(ref => {
+      images: images.map(ref => {
         live.images.delete(ref.id);
         live.images.set(ref.id, ref);
         if (live.images.size > MAX_IMAGES) live.images.delete(live.images.keys().next().value);
@@ -349,14 +587,6 @@ export class AgentHub {
 
   #idle(live) {
     return live.clients.size === 0 && (live.session.status === 'idle' || live.session.status === 'disposed');
-  }
-
-  /** Make room for one more process: close the longest-idle unattached session. */
-  #makeRoom() {
-    if (this.#live.size < this.#maxLive) return;
-    const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
-    if (victim === undefined) throw new AgentError('too-many-sessions', `at most ${this.#maxLive} agent sessions can run on this host at once`);
-    void this.close(victim.key);
   }
 
   #reap() {
