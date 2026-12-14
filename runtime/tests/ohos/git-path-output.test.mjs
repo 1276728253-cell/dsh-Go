@@ -715,3 +715,59 @@ test('Git ls-tree preserves default depth and explicit nested lookup', async t =
   assert.deepEqual(Buffer.from(target.result.stdout, 'utf8'), queries[0].expected,
     'default listing contains only direct entries in Git tree order');
 });
+
+// Patch text uses a byte carrier: distinct non-UTF8 lines must not collapse.
+const bytePatchCases = [
+  { name: 'invalid stdout', invalid: true },
+  { name: 'invalid pipeline and redirection', invalid: true, redirect: true },
+  { name: 'valid UTF8', invalid: false },
+  { name: 'numstat', invalid: true, numstat: true },
+];
+for (const sample of bytePatchCases) {
+  test('Git patch bytes: ' + sample.name, { timeout: 10000 }, async t => {
+    const { VirtualSubprocessRuntime } = await import('../../ohos/process/runtime.mjs');
+    let runtime;
+    t.after(async () => { await runtime?.dispose(); });
+    const f = await fixture(t);
+    const name = sample.invalid ? '坏.txt' : '文.txt';
+    const old = sample.invalid ? Buffer.from('ff0a', 'hex') : Buffer.from('甲\n');
+    const next = sample.invalid ? Buffer.from('fe0a', 'hex') : Buffer.from('乙\n');
+    await f.run(['init']);
+    await writeFile(join(f.dir, name), old);
+    await f.run(['add', '--all']);
+    await f.run(['commit', '-m', 'base']);
+    await f.run(['config', 'core.quotePath', 'false']);
+    await writeFile(join(f.dir, name), next);
+    const index = await readFile(join(f.dir, '.git/index'));
+    const expected = sample.numstat ? Buffer.from('1\t1\t' + name + '\0') : Buffer.concat([
+      Buffer.from('diff --git a/' + name + ' b/' + name + '\n--- a/' + name +
+        '\t\n+++ b/' + name + '\t\n@@ -1,1 +1,1 @@\n-'),
+      old, Buffer.from('+'), next,
+    ]);
+    let command = 'git diff ' + (sample.numstat ? '--numstat -z ' : '') + '-- ' + name;
+    if (sample.redirect) command += ' | cat > result.patch';
+    runtime = new VirtualSubprocessRuntime({ workspaceRoots: [f.dir], temporaryRoot: f.scratch });
+    const handle = runtime.spawn({
+      argv: ['bash', '-c', command], cwd: f.dir, signal: t.signal, graceMs: 100,
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 65536 }, stderr: { maxBytes: 65536 } },
+    });
+    const result = await handle.done;
+    assert.equal(await handle.waitForExit(), true);
+    assert.equal(result.exitCode, 0);
+    assert.equal(result.signal, null);
+    const stdout = handle.collected.stdout.snapshot(), stderr = handle.collected.stderr.snapshot();
+    assert.equal(stdout.bytes.length, stdout.totalBytes);
+    assert.equal(stderr.bytes.length, stderr.totalBytes);
+    assert.deepEqual(stderr.bytes, Buffer.alloc(0));
+    assert.equal(runtime.live.size, 0);
+    assert.equal(runtime.prepared.size, 0);
+    assert.deepEqual(await readFile(join(f.dir, name)), next);
+    assert.deepEqual(await readFile(join(f.dir, '.git/index')), index);
+    assert.deepEqual(await f.records(), []);
+    if (sample.redirect) assert.deepEqual(stdout.bytes, Buffer.alloc(0));
+    const actual = sample.redirect ? await readFile(join(f.dir, 'result.patch')) : stdout.bytes;
+    t.diagnostic(JSON.stringify({ command, stdoutHex: stdout.bytes.toString('hex'),
+      actualHex: actual.toString('hex'), expectedHex: expected.toString('hex') }));
+    assert.deepEqual(actual, expected);
+  });
+}
