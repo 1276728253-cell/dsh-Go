@@ -631,6 +631,12 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
 
+    # A finite list has no repeating interval after its last tab stop.
+    # Each later TAB occupies one space; single-width lists still repeat.
+    change('chunks/chunk-PPDMRIJ7.js',
+           'if(i.length>=2){let t=i[i.length-1]-i[i.length-2],a=i[i.length-1],l=Math.floor((s-a)/t)+1;return a+l*t-s}return 1',
+           'return 1')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
