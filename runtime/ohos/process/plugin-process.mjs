@@ -37,6 +37,7 @@ export class ChildProcess extends EventEmitter {
 
 export function createChildProcessFacade(spawnJob) {
   function spawn(file, args = [], options = {}) {
+    args ??= [];
     if (!Array.isArray(args)) { options = args ?? {}; args = []; }
     validText(file, 'file');
     if (!file) throw new TypeError('file must not be empty');
