@@ -569,6 +569,11 @@ function ohosCompareLargeDecimal(left, right, negative) {
            'let p=new Map;for(let i=0;i<h.length;i++){let O=i<e.length?e[i]:e[e.length-1];p.set(h[i],O)}',
            'let p=new Map,ohosSet2=e[Symbol.iterator](),ohosLast;for(let i of h){let O=ohosSet2.next();if(!O.done)ohosLast=O.value;p.set(i,ohosLast)}')
 
+    # Deletion joins runs; only surviving SET2 characters are squeezed.
+    change('chunks/chunk-7M672HB6.js',
+           'if(g)for(let r of y)C(r)||x(r);',
+           'if(g){let ohosPrev="";for(let r of y){if(C(r)||t&&I.has(r)&&r===ohosPrev)continue;x(r);ohosPrev=r}}')
+
     # MountableFs routes the link location and target in the same virtual
     # namespace. ReadWriteFs confines a link to one root; another mounted
     # filesystem is not a path alias into that root.
