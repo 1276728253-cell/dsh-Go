@@ -22,7 +22,8 @@ if (command === 'login' && flag === 'status') {
     if (fs.existsSync(signedIn)) { console.log('Logged in using ChatGPT'); process.exit(0); }
     console.log('Not logged in'); process.exit(1);
   };
-  if (fs.existsSync(path.join(root, 'hold-status'))) {
+  if (fs.existsSync(path.join(root, 'hold-status')) ||
+      (fs.existsSync(path.join(root, 'hold-first-status')) && !fs.existsSync(path.join(root, 'status-ready')))) {
     const release = () => { if (fs.existsSync(path.join(root, 'release-status'))) answer(); };
     fs.watch(root, release);
     fs.writeFileSync(path.join(root, 'status-ready'), String(process.pid));
@@ -66,9 +67,10 @@ if (command === 'login' && flag === '--device-auth') {
 }
 `;
 
-function fixture(t, { url, holdStatus = false, withHub = false } = {}) {
+function fixture(t, { url, holdStatus = false, holdFirstStatus = false, withHub = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-login-'));
   if (holdStatus) writeFileSync(join(root, 'hold-status'), '');
+  if (holdFirstStatus) writeFileSync(join(root, 'hold-first-status'), '');
   const bin = join(root, 'bin');
   mkdirSync(bin);
   if (process.platform === 'win32') {
@@ -219,6 +221,48 @@ test('status without a login id recovers the device code and lets a reopened pan
   assert.equal((await auth({ backend: 'codex', action: 'status' })).loginId, undefined);
   const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(calls.filter(([command, flag]) => command === 'login' && flag === '--device-auth').length, 1);
+});
+
+test('a recovered login can cancel its still-blocked preflight and wait for that child', async t => {
+  const { root, login, auth } = fixture(t, { withHub: true, holdStatus: true });
+  const starting = auth({ backend: 'codex', action: 'login' });
+  starting.catch(() => {});
+  await appeared(root, 'status-ready');
+  const pid = Number(readFileSync(join(root, 'status-ready'), 'utf8'));
+  const status = auth({ backend: 'codex', action: 'status' });
+  let timer;
+  try {
+    const recovered = await Promise.race([status, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('recovering a login waited for its held CLI check')), 5000);
+    })]);
+    assert.equal(recovered.state, 'starting');
+    assert.equal((await auth({ backend: 'codex', action: 'cancel', loginId: recovered.loginId })).state, 'cancelled');
+    assert.equal((await starting).state, 'cancelled');
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+    assert.equal(existsSync(join(root, 'device-started')), false);
+  } finally {
+    clearTimeout(timer);
+    writeFileSync(join(root, 'release-status'), '');
+    await Promise.allSettled([starting, status]);
+    await login.dispose();
+  }
+});
+
+test('a status probe already in flight still returns the current unfinished login', async t => {
+  const { root, auth } = fixture(t, { withHub: true, holdFirstStatus: true });
+  const status = auth({ backend: 'codex', action: 'status' });
+  try {
+    await appeared(root, 'status-ready');
+    const started = await auth({ backend: 'codex', action: 'login' });
+    await until(() => auth({ backend: 'codex', action: 'status', loginId: started.loginId }), value => value.state === 'waiting');
+    writeFileSync(join(root, 'release-status'), '');
+    const recovered = await status;
+    assert.deepEqual([recovered.loginId, recovered.state, recovered.code], [started.loginId, 'waiting', 'ABCD-1234']);
+    assert.equal((await auth({ backend: 'codex', action: 'cancel', loginId: recovered.loginId })).state, 'cancelled');
+  } finally {
+    writeFileSync(join(root, 'release-status'), '');
+    await status;
+  }
 });
 
 test('only force true switches accounts through an available Codex command', async t => {
