@@ -201,6 +201,11 @@ export function serve(connection, hub) {
     async cancel(message) {
       return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user');
     },
+    submission(message) {
+      const clientMessageId = str(message.clientMessageId, 256);
+      if (!clientMessageId) throw bad('clientMessageId is required');
+      return hub.submission(str(message.key, 1024) ?? '', clientMessageId);
+    },
     permission(message) {
       hub.respondPermission(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', decisionOf(message.decision));
       return {};

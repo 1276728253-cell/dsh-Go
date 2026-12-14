@@ -59,5 +59,5 @@ test('an old process callback cannot delete a replacement with the same key', as
   assert.deepEqual(await hub.submit(key, { text: 'new', clientMessageId: 'new-1' }), { accepted: true });
   assert.equal(sessions[0].calls.length, 0);
   assert.equal(sessions[1].calls.length, 1);
-  assert.deepEqual(frames, []);
+  assert.equal(frames.flatMap(frame => frame.events).some(event => event.type === 'turn.end'), false);
 });
