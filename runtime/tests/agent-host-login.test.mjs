@@ -1,9 +1,9 @@
 // Host login runs against a fake Codex CLI: no network and no real credentials.
 import assert from 'node:assert/strict';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, watch, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AgentLogin } from '../agent-host/lib/agents/login.js';
@@ -350,5 +350,22 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     assert.deepEqual([failed.state, failed.error, failed.tail],
       ['failed', 'auth-command-failed', ['api_key=[redacted]', 'logout storage is unavailable']]);
     assert.equal(existsSync(join(root, 'device-started')), false);
+  });
+
+  test(`${name}: a directory in PATH does not hide a later Codex command`, async t => {
+    const { root, auth } = fixture(t, { impl });
+    const first = join(root, 'first');
+    mkdirSync(join(first, process.platform === 'win32' ? 'codex.exe' : 'codex'), { recursive: true });
+    process.env.PATH = `${first}${delimiter}${process.env.PATH}`;
+    assert.equal((await auth({ backend: 'codex', action: 'status' })).auth, 'missing');
+  });
+
+  test(`${name}: a JavaScript symlink still runs through Node`, { skip: process.platform === 'win32' }, async t => {
+    const { root, auth } = fixture(t, { impl });
+    const entry = join(root, 'codex.cjs'), command = join(root, 'bin', 'codex');
+    writeFileSync(entry, FAKE, { mode: 0o755 });
+    rmSync(command);
+    symlinkSync(entry, command);
+    assert.equal((await auth({ backend: 'codex', action: 'status' })).auth, 'missing');
   });
 }
