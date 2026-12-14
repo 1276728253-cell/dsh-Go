@@ -276,6 +276,8 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 - [`packages/dsh_client/README.md`](../packages/dsh_client/README.md) · [`packages/dsh_remote/README.md`](../packages/dsh_remote/README.md) · [`packages/dsh_tavern/README.md`](../packages/dsh_tavern/README.md) · [`runtime/media/dsh-media/README.md`](../runtime/media/dsh-media/README.md) — 核心包与捆绑插件入口
 
 ### 5.3 设计与协议规范登记表（`docs/design/` 全量登记）
+
+  - [`docs/design/multi-backend-agents.md`](design/multi-backend-agents.md) — 外部 Agent 主机生命周期、通道顺序、输入/取消回执、Relay 与能力边界
 - **桥接与原生插件**：
   - [`docs/design/bridge-contract.md`](design/bridge-contract.md) — Bridge `/dsh-go/v1/*` HTTP/WS 协议契约
   - [`docs/design/native-plugins-protocol.md`](design/native-plugins-protocol.md) — 原生插件协议 v1（清单/调用/流/媒体/文件）

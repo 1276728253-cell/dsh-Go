@@ -1,0 +1,133 @@
+# 多后端 Agent：主机、通道与会话
+
+本文维护外部 Agent 的主机侧协议与生命周期。DSH 自有聊天继续使用原链路；Claude、Codex 和 ACP 会话由 `runtime/bridge/dsh-go-bridge/lib/agents/` 托管，客户端使用 `packages/dsh_client/lib/src/agent_backends_api.dart`。图片和交接包的逐字段约束见[桥契约](bridge-contract.md)。
+
+适配器公开合同来自 dsh-TUI 的 `src/agent/`；无界面入口为 `src/agent-backends.ts`。本仓使用 `lib/vendor/agent-backends/manifest.json` 固定的构建，更新通过 `runtime/lib/vendor-agent-backends.mjs` 生成，不在桥中读取适配器私有状态或手改打包文件。
+
+## 1. 谁拥有会话
+
+会话属于主机中枢，不属于 WebSocket、Relay 流或页面。一个主机上的 HTTP/WS 与正式 Gateway 共用同一个 hub；路由借用它，插件生命周期负责最终释放。观察者断开只撤销自己的订阅，进程继续运行。显式 `close`、后端结束、空闲回收或中枢退出才结束 live 会话。
+
+| 身份 | 含义 | 不能替代什么 |
+|---|---|---|
+| `backendId` | `claude`、`codex`、`acp:<key>` | 不能把一个后端的 sessionId 交给另一个恢复 |
+| `key` | `<backendId>/<sessionId>`，当前主机内定位会话 | 不能证明进程还是上次那个实例 |
+| `instanceId` | 每次真实建立 live 对象的新身份 | 不能跨进程重建沿用 |
+| `clientMessageId` | 当前 live 实例内一次输入的幂等身份 | 不等于单次网络请求 `id` |
+| `turnToken` | 当前 live 实例中观察到的回合意图身份 | 不等于后端自己的 `turn` 编号 |
+| 请求 `id` | 把这次请求与回执、安装进度关联 | 不给业务写操作增加自动重试资格 |
+
+`open` 的 `target` 为 `{kind:'create',cwd}` 或 `{kind:'resume',sessionId,cwd?}`。create 没给目录时使用主机用户目录；`~`、`~/...` 在主机展开。resume 若命中仍在运行的同 key，会复用该 live 实例；否则按该后端的公开恢复能力打开新实例。跨后端只能生成交接包、经用户确认后新建会话，主机不自动发送包。
+
+启动按顺序执行容量检查、关闭被选中的空闲会话、打开后端和接入事件。正在关闭但尚未完成 dispose 的进程仍占容量。电脑默认最多4个 live 进程、空闲30分钟；原生手机启动链用宿主写入的 DSH_GO_RUNTIME_ROOT 或 DSH_GO_OHOS_NATIVE_LIBRARY_DIR 标记选择2个进程、空闲10分钟，显式内部参数仍优先。10分钟是资源策略值，不是性能测量结论。只有没有观察者且状态为 idle/disposed 的会话可回收，扫描周期1分钟，严格超过阈值后的下一次可执行扫描才回收。运行中、等待权限或仍被观察的会话不作为空闲受害者。
+
+## 2. 承载与准入
+
+所有入口沿用主机的 owner 准入。HTTP/WS 由桥的 `requestAdmission` / `rejectionOf` 边界决定；Gateway 方法从可信 `ctx.invocation.peer` 读取身份，不接受请求 JSON 自称的 owner。服务通过公开 Registry、Cordis 上下文和 `typertRemote` 注册。
+
+| 承载 | 入口 | 行为 |
+|---|---|---|
+| HTTP | GET/HEAD `/dsh-go/v1/agent-backends` | 后端检测结果与 live 列表；`lang=en\|zh`，`refresh=1` |
+| HTTP | GET/HEAD `/dsh-go/v1/agent-backends/sessions` | 指定 backend 的离线目录，可选 cwd |
+| HTTP | GET/HEAD `/dsh-go/v1/agent-backends/image` | 指定 key/id 的已登记图片 |
+| WebSocket | `/dsh-go/v1/agent-backends/channel` | 命令回执、观察事件、安装进度 |
+| Relay unary | `agentBackends/call` | `{request:{op,...}}`，一次命令派发 |
+| Relay stream | `agentBackends/watch` | `{request:{key}}`，只订阅已存在会话 |
+| Relay read | `agentBackends/image` | 只读图片，与混合读写命令分开分类 |
+
+旧 Remote Host 的固定 allowlist 不会因为客户端认识这些名字就自动放行。Host 必须把 call/image 加到 unary 集合、watch 加到 stream 集合，并安装重载对应构建；`canReachAgentBackends` 只代表客户端载体能路由。Host 返回 METHOD_NOT_ALLOWED 或 gateway/invocation-unavailable 时，客户端读作 agent-backends/unsupported。
+
+call 含有 open/submit/install/cancel 等写操作，整体不属于可重读集合。超时、失联、响应超限都不允许再派一次。只有独立只读 image 在 Host 明确报告响应超限且已协商 transfer 时可以重读。不能换成另一个端点、协议、后端或主机来解释一次未知结果。
+
+## 3. 帧与快照顺序
+
+WebSocket 建立后收到 `{op:'ready',v:1}`。客户端帧携带 `{id,op,...}`，对应回执为 `{id,ok:true,result}` 或 `{id,ok:false,error:{code,message}}`。只有 op 可分派，未知 op 返回 `unknown-op`。WebSocket 入站帧限制为4MiB；Relay watch 的待发 JSON 队列上限为4MiB，超限只结束该观察者并报告 watch-overflow，不关闭后端。这些预算不等于后端日志或整图读取的峰值内存上限。
+
+open/attach 成功的 result 包含 key、backendId、sessionId、instanceId、activeTurn、cwd、status、model、title、events、submissions、capabilities，以及可空的会话 cost。`activeTurn` 是 `{turn,turnToken}` 或 null；取消目标由同一信封的 instanceId 与 turnToken 组成。
+
+增量信封是 `{op:'events',key,instanceId,activeTurn,events,cost}`。终止通知是 `{op:'closed',key,reason}`。观察者要按自己当前的主机、channel、key 和实例接纳消息，不能把旧订阅的迟到消息接到新主机视图。
+
+主机先订阅后端事件并暂存，再等待 history。设历史中最大 seq 为 H：先接纳 history，丢弃暂存中 seq≤H 的事件，其余按到达顺序接纳；无 seq 的事件按原合同保留，不冒充已经有统一去重身份。此后切入 live 接收，不在 history 与 subscribe 之间留下丢事件的空窗。
+
+每次 attach 建立自己的快照/增量边界：先排好快照，再释放期间暂存的增量。WebSocket open/attach 先发送成功回执，后发送该订阅的 push；Relay watch 第一项为 `{op:'attached',...snapshot}`，之后才是 events/closed。同 key 后来的 attach、detach、close 会撤销尚未完成的旧 attach；清理期间的新 attach 也必须先让旧 Down 通知到达。
+
+Relay open 的 unary 返回到 watch 首帧之间可能发生事件，所以 watch 首快照是该时刻的完整保留视图。客户端用它替换旧视图，不把两份快照简单串接。open 已成功、后续 watch 失败时，主机上的 live 不会被自动关闭。客户端需通过 live 列表核对并显式 attach，不能把这次 open 当作从未执行。
+
+## 4. 输入只派发一次的边界
+
+提交为 `{id,op:'submit',key,input:{text,clientMessageId,images?},placement?}`，placement 为 turn/steer/followup/now。非法图片在领取 clientMessageId 前拒绝；通过校验后，中枢先登记身份，再准备文件、调用适配器。
+
+同一 live 实例内，相同 clientMessageId 与相同输入指纹（placement、text、images 的 JSON 结构）共享原 promise，不再次调用后端；指纹改变则报 `input-id-conflict`。该登记独立于可裁剪的事件日志。输入回声使用 clientMessageId 归属；接纳回执本身不生成虚假的 user.message。
+
+| `input.delivery.state` | 主机已知事实 | 客户端处理 |
+|---|---|---|
+| `received` | 已登记输入，派发尚未结算 | 保留待核对状态，不创建第二次输入 |
+| `accepted` | 适配器返回接纳 | 不代表生成完成或副作用成功 |
+| `refused` | 返回了明确拒绝结果 | 展示具体结果，由用户决定新的操作 |
+| `unknown` | 派发结果未获得确定回执 | 停在待核对；不自动重发或换路 |
+
+`submission` 使用 `{key,clientMessageId}` 查询保存的回执；attach 的 submissions 带出本实例已知登记。查询返回 null、网络错误或主机重启后找不到 live，都不能反推“输入肯定没执行”。这是一份 live 实例内的派发约束，不是跨主机崩溃的持久化事务，也不是对 provider 内部重试或工具副作用次数的证明。
+
+重连只恢复观察。App 应保存主机身份、backendId、key、instanceId 和未决输入身份；进程重建时要明确新实例与旧实例的区别，不自动把旧未决输入注入新进程。
+
+## 5. 取消针对所见回合
+
+取消为 `{id,op:'cancel',key,cause:'user'|'interrupt',target:{instanceId,turnToken}}`。调用方保存用户点击停止时看到的 target，后续 UI 更新不能把该意图改成下一轮。忙碌状态缺少 target 报 `cancel-target-required`；过期目标记 skipped，不调用后端 cancel。
+
+取消有三类独立事实：`turn.cancel.request`、`turn.cancel.receipt` 和目标本身的 `turn.end`。receipt 包含 cancelId、target 和 outcome；outcome 可为 confirmed、skipped、unknown、failed。stillQueued 缺失表示未知，不能等价为空队列。confirmed 不伪造 turn.end；unknown/failed 也不被客户端包装成成功。
+
+目标仍有效时，主机在广播请求前设围栏。后端确认且该目标的 turn.end 已到达后，才解除围栏并接纳新输入；两者先后顺序不影响条件。同一目标、同一 cause 复用当前取消结果，冲突意图返回稳定错误。若后端在旧同号回合未结束时又开始相同 turn，单靠后来的 end 不能识别是哪次，歧义会保留至会话关闭。
+
+Dart 使用 `AgentTurnTarget` record、`.turn` 与 `cancel(turn:)`。Host 回执为 unknown/failed 时，cancel 抛出 DshRemoteException，details 携带原回执；confirmed/skipped 正常结束。客户端不自动读取新 target 后再取消一次。
+
+## 6. 能力与操作
+
+capabilities 描述当前会话实际提供的公开能力。布尔为 false、结构化能力为 null 或列表为空时，不能据后端名字制造开关。models、modes、effort 的选择值来自该会话自己的声明。
+
+| op | 关键字段 / 结果 | 对应能力 |
+|---|---|---|
+| `list`、`sessions` | 后端检测/live；指定 backend 的离线目录 | catalog 存在才声明 resumable |
+| `open`、`attach`、`detach`、`close` | target 或 key；快照或空回执 | 主机生命周期 |
+| `capabilities` | key → 当前能力快照 | 会话公开 capabilities |
+| `install` | backend；返回安装最终结果 | 当前为 Claude SDK 安装 |
+| `auth` | key、action=status/login | auth.status/login |
+| `permission` | requestId、decision | permissions |
+| `question` | requestId、answers 或 null | questions |
+| `model`、`mode`、`effort` | 选择值；effort 可 null | models/modes/effort |
+| `compact`、`init` | key | compact/init |
+| `context` | 当前占用概况 | context |
+| `task-stop`、`task-output` | taskId | tasks |
+| `account`、`commands` | key | account/commands |
+| `handoff` | key → 当前保留日志的事实包 | 主机确定性投影 |
+
+离线目录为空不等于后端没有会话；不支持 catalog 的后端返回空目录且不声明 resumable。恢复依赖各自后端的原生 resume 或 ACP session/load，不通过另一个后端猜测 sessionId。
+
+Claude CLI 与 Claude Agent SDK 是两个安装事实。桥将 SDK 安装到自己的 agents 数据目录，优先 Node 旁的包管理器 JS 入口，再查 PATH；npm 缺失时用 pnpm。只有公共默认 registry 的明确下载失败允许一次镜像下载尝试，鉴权失败、私有源或生命周期脚本失败不切源。这是软件包下载重试，不是 Agent 输入重试。
+
+WebSocket 安装进度使用 `{op:'install-progress',requestId,backend,stage,...}`，与最终回执分开。Remote 的 unary install 目前只返回最终结果，没有安装进度流；不能借纯 attach watch 发起安装。Claude 没有可在此会话完成的登录流程时返回主机登录要求。ACP 的登录问题可由 `question.request` 的 purpose=auth 表达，仍由用户回答，不能自动替用户批准。
+
+## 7. 日志、图片与费用的不同生命周期
+
+保留日志删除已结算 attempt 的临时 assistant.delta；tool.result 只清理同 callId、同 parentCallId lane 的临时 tool.output。日志最多保留20,000项，所以 attach 得到的是保留窗口，不是无限历史。输入身份登记与费用报告不随此数组裁剪丢失。
+
+事件图片只暴露元数据；实际字节按当前 key/id 读取，最多记住本会话最近200个图片引用。输入遵守后端声明与桥的传输上限，临时文件保留到明确拒绝或会话清理；未知结果不能当作已经不再读取图片。精确媒体类型、尺寸和字节限制见[桥契约](bridge-contract.md)。
+
+cost 是后端最近报告的 `{amount,currency,source}`，没有报告时为 null。它已经是会话金额，逐份替换，不累加；0、有限负值、非 USD 单位和 estimate 来源都原样保留。重复终态按 live 实例中的公开 turn 身份处理，不能用金额大小或时间猜修订。观察者接入只读快照，不重新记账。
+
+cost 信封供客户端替换自己的会话摘要，不生成新的 usage 事件。当前客户端是否展示该字段，要看 DTO/界面实际消费；不能仅凭桥发送就宣称界面已支持。逐调用 usage、turn.end.usage 和 context.usage 的统计范围不同，当前不把它们混成一个“真实总 token”或按猜测价格换算账单。
+
+后端 debug/warn/stderr 和安装诊断在写日志入口清理已识别的凭据格式及 URL 路径/查询；诊断清理不修改会话事件正文。它不是任意自由文本都不含秘密的保证。
+
+## 8. 自定义 ACP 与授权边界
+
+owner 可通过 `custom-agents`、`custom-agent-add`、`custom-agent-remove` 查询和维护本机配置；字段与错误见[桥契约](bridge-contract.md)。配置只有 label、command、args，后端 ID 由主机分配并持久保存。添加不立即执行命令；常规检测和 open 才使用公开 ACP 工厂。
+
+删除注册不会关闭已经运行的会话；仍可 attach 或 resume 到同一个 live 实例，新建进程则拒绝。配置读写串行，写失败保留上一份内存注册，损坏文件不会被自动清空。这三项操作进入共享 commands 表；不同载体仍须通过各自 owner 准入，Remote Host 的部署支持是独立条件。
+
+桥不把伙伴私人记忆附加到外部 Agent 输入，也不默认注入手机能力 MCP。自定义命令注册不构成手机能力授权；未来的手机能力授权须由独立明确协议表达并保留原生审批门，不能从 backend 名称、Linux/ARM 环境或同一 sessionId 推断授权。
+
+## 9. 验证边界
+
+`runtime/tests/bridge-agent-*.test.mjs` 以公开 AgentBackend/AgentSession 合同覆盖会话、订阅、输入和取消的行为；部分用真实 vendor 驱动本地假 ACP 子进程。`bridge-agent-remote-engine.test.mjs` 在提供 DSH_PREFIX 后使用实际 Registry/Cordis/Gateway；未提供时跳过，不算通过。
+
+Dart 的 carrier/AgentChannel 测试验证客户端协议接线。真实 Windows `.cmd`、真实 Agent 登录/恢复、手机资源与实际 Noise/Relay 断线必须分别验证。假后端、正式 Gateway 本地门和真实网络三者不能相互代替；检查没有自动重发时应同时记录请求次数、输入身份、回执与后端事件，而不只检查最终文字是否出现。
