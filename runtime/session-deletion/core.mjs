@@ -289,10 +289,7 @@ export function createDeletionSeam(storage, { acquire, parseGeneration, notFound
         });
         // Workspace cleanup may wait for a stop provider using the mutation lease.
         // All logs are fenced durably before callbacks run; a failure retries cleanup.
-        for (const { id } of [...held].reverse()) {
-          await hooks.cleanup?.(id);
-          storage.ctx.emit('dsh-go/session-deleted', id);
-        }
+        for (const { id } of [...held].reverse()) await hooks.cleanup?.(id);
         if (children.length) {
           await rm(cascadeFile(id));
           await syncDir(slot(id));
@@ -305,6 +302,14 @@ export function createDeletionSeam(storage, { acquire, parseGeneration, notFound
         finally {
           try { await operation?.release(); }
           finally { for (const node of nodes) { draining.delete(node); pending.delete(node); } }
+        }
+      }
+      // Completion observers run only after deletion and release succeed.
+      // Their failures cannot roll back the committed deletion.
+      for (const { id } of [...held].reverse()) {
+        try { storage.ctx.emit('dsh-go/session-deleted', id); }
+        catch (error) {
+          try { storage.ctx.logger?.warn?.('session deletion observer failed', error); } catch {}
         }
       }
     },
