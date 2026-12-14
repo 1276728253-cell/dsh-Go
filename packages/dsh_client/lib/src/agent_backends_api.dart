@@ -262,24 +262,29 @@ class AgentSessionCapabilities {
 
   bool get canSwitchModel => models.isNotEmpty;
 
-  AgentSessionCapabilities copyWith({String? model, String? mode, String? effort, List<AgentCommand>? commands}) =>
-      AgentSessionCapabilities(
-        permissions: permissions,
-        questions: questions,
-        images: images,
-        model: model ?? this.model,
-        models: models,
-        mode: mode ?? this.mode,
-        modes: modes,
-        effort: effort ?? this.effort,
-        efforts: efforts,
-        commands: commands ?? this.commands,
-        compact: compact,
-        init: init,
-        context: context,
-        tasks: tasks,
-        account: account,
-      );
+  /// [effort] null clears it (the backend's default); omitted keeps it.
+  AgentSessionCapabilities copyWith({
+    String? model,
+    String? mode,
+    Object? effort = _keep,
+    List<AgentCommand>? commands,
+  }) => AgentSessionCapabilities(
+    permissions: permissions,
+    questions: questions,
+    images: images,
+    model: model ?? this.model,
+    models: models,
+    mode: mode ?? this.mode,
+    modes: modes,
+    effort: identical(effort, _keep) ? this.effort : effort as String?,
+    efforts: efforts,
+    commands: commands ?? this.commands,
+    compact: compact,
+    init: init,
+    context: context,
+    tasks: tasks,
+    account: account,
+  );
 }
 
 /// How full the context is, by category when the backend can tell.
@@ -630,3 +635,5 @@ Object? _agentJson(String path, DshHttpResponse response) {
     asString(error['message']) ?? '$path answered ${response.statusCode}',
   );
 }
+
+const _keep = Object();

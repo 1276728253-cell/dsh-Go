@@ -1220,3 +1220,42 @@ class _Turn {
     endReason: reason,
   );
 }
+
+/// One of an agent's own answers to a permission request.
+typedef AgentPermissionOption = ({String id, String kind, String name});
+
+/// What an agent's permission request and question carry beyond DSH's own.
+extension AgentApprovalRequest on ApprovalRequest {
+  /// The backend's answers (`allow-once`, `allow-always`, `reject`…).
+  List<AgentPermissionOption> get agentOptions => [
+    for (final option in asListOrEmpty(raw['options']).map(asMapOrEmpty))
+      (id: asString(option['id']) ?? '', kind: asString(option['kind']) ?? '', name: asString(option['name']) ?? ''),
+  ];
+
+  bool get offersAllowAlways => agentOptions.any((o) => o.kind == 'allow-always');
+}
+
+/// How an agent's question is answered: a plan to approve, a sign-in step,
+/// or an ordinary question.
+extension AgentQuestionRequest on UserQuestionRequest {
+  JsonMap get _first => asMapOrEmpty(asListOrEmpty(raw['questions']).firstOrNull);
+
+  bool get isPlanReview => questions.firstOrNull?.intent?['kind'] == 'plan-review';
+
+  /// The plan's 「go ahead」 label, the other ways to go ahead, and 「keep planning」.
+  ({String approve, List<String> also, String? decline}) get planChoices {
+    final intent = questions.firstOrNull?.intent ?? const {};
+    return (
+      approve: asString(intent['approve']) ?? questions.firstOrNull?.options.firstOrNull?.label ?? '',
+      also: asStringList(intent['approveAlso']),
+      decline: asString(intent['decline']),
+    );
+  }
+
+  bool get isSignIn => _first['purpose'] == 'auth' || _first['secret'] == true || _first['link'] is String;
+
+  /// A key or code that is never shown again.
+  bool get isSecret => _first['secret'] == true;
+  String? get link => asString(_first['link']);
+  bool get allowsFreeText => _first['hideCustomInput'] != true;
+}

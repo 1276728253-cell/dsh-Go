@@ -4,26 +4,39 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/chat_state.dart' show SendMode;
+import '../../state/commands_state.dart';
 import '../../state/connection_state.dart';
+import '../../state/run_activity.dart';
 import '../common/app_sheet.dart';
+import '../common/brief_notice.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/status_dot.dart';
 import '../features/feature_format.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'agent/agent_docks.dart';
+import 'agent/agent_lane_page.dart';
+import 'agent/agent_session_sheet.dart';
+import 'agent_chat_list.dart';
 import 'chat_header.dart';
 import 'composer.dart';
-import 'widgets/assistant_message.dart';
-import 'widgets/notice_row.dart';
-import 'widgets/tool_row.dart';
-import 'widgets/user_bubble.dart';
+import 'usage_sheet.dart' show ContextRing;
+import 'run_info.dart' show narrationOf, toolVerb;
+import 'slash_palette.dart';
+import 'tool_view.dart';
+import 'widgets/activity_strip.dart';
+import 'widgets/notice_row.dart' show ErrorBanner;
 
 /// The chat when the Host's agent engine is an external one (Claude Code,
-/// Codex, an ACP agent): the same rows and composer as a DSH conversation,
-/// fed by [agentChatProvider].
+/// Codex, an ACP agent): DSH's own rows, cards and composer, fed by
+/// [agentChatProvider], plus what those agents have that DSH does not
+/// (plan review, sign-in steps, subagent lanes, background tasks, goals,
+/// permission modes, reasoning effort, rate limits).
 class AgentChatScreen extends ConsumerStatefulWidget {
   const AgentChatScreen({super.key, this.onOpenDrawer});
 
@@ -36,19 +49,141 @@ class AgentChatScreen extends ConsumerStatefulWidget {
 class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
   final _input = TextEditingController();
   final _focus = FocusNode();
+  StreamSubscription<String>? _toasts;
+  String? _dismissedSlash;
+
+  @override
+  void initState() {
+    super.initState();
+    _toasts = ref.read(agentChatProvider.notifier).toasts.listen((text) {
+      if (mounted) showBriefNotice(context, text);
+    });
+    _input.addListener(_onInput);
+  }
 
   @override
   void dispose() {
+    unawaited(_toasts?.cancel());
     _input.dispose();
     _focus.dispose();
     super.dispose();
   }
 
-  void _send() {
+  void _onInput() {
+    if (_dismissedSlash != null && _dismissedSlash != _input.text) _dismissedSlash = null;
+    setState(() {});
+  }
+
+  AgentChatController get _controller => ref.read(agentChatProvider.notifier);
+
+  void _send([SendMode mode = SendMode.queue]) {
     final text = _input.text;
     if (text.trim().isEmpty) return;
+    final palette = _palette(_commandsOf(ref.read(agentChatProvider)));
+    if (palette case PaletteMatches(:final commands, typed: true) when commands.isNotEmpty) {
+      return _pick(commands.first);
+    }
     _input.clear();
-    unawaited(ref.read(agentChatProvider.notifier).send(text));
+    unawaited(switch (mode) {
+      SendMode.interrupt => _controller.interruptAndSend(text),
+      SendMode.steer => _controller.send(text, steer: true),
+      _ => _controller.send(text),
+    });
+  }
+
+  Future<void> _sendOptions() async {
+    final view = ref.read(agentChatProvider);
+    if (!view.running || !view.acceptsWhileRunning) return _send();
+    final mode = await showAppSheet<SendMode>(
+      context,
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SheetTitleBar(context.l10n.chatSendMode),
+            SheetGroup(
+              margin: const EdgeInsets.symmetric(horizontal: SheetTitleBar.inset),
+              children: [
+                for (final (mode, icon, title, subtitle) in [
+                  (SendMode.steer, AppIcons.steer, context.l10n.chatSteer, context.l10n.chatSteerHint),
+                  (
+                    SendMode.interrupt,
+                    AppIcons.interrupt,
+                    context.l10n.chatInterruptAndSend,
+                    context.l10n.chatInterruptHint,
+                  ),
+                  (SendMode.queue, AppIcons.queued, context.l10n.chatQueue, context.l10n.chatQueueHint),
+                ])
+                  SettingsTile(
+                    tinted: false,
+                    chevron: false,
+                    icon: icon,
+                    title: title,
+                    subtitle: subtitle,
+                    onTap: () => Navigator.pop(sheet, mode),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+          ],
+        ),
+      ),
+    );
+    if (mode != null && mounted) _send(mode);
+  }
+
+  /// The backend's own commands (they run as messages) and 「新对话」.
+  List<SlashCommand> _commandsOf(AgentChatView view) => [
+    SlashCommand(
+      name: 'new',
+      label: context.l10n.commonNewChat,
+      description: context.l10n.agentSlashNewHint,
+      kind: SlashCommandKind.app,
+    ),
+    for (final command in view.capabilities.commands)
+      if (command.name != 'new')
+        SlashCommand(
+          name: command.name,
+          label: command.name,
+          description: command.description ?? '',
+          hint: command.argumentHint?.trim().isEmpty ?? true ? null : command.argumentHint,
+        ),
+  ];
+
+  PaletteContent? _palette(List<SlashCommand> commands) => _dismissedSlash != null
+      ? null
+      : PaletteContent.of(
+          commands,
+          _input.text,
+          caret: _input.selection.isCollapsed ? _input.selection.extentOffset : -1,
+        );
+
+  void _pick(SlashCommand command) {
+    Feel.tick();
+    if (command.kind == SlashCommandKind.app) {
+      _input.clear();
+      unawaited(_controller.newChat());
+      return;
+    }
+    if (command.takesInput) {
+      final text = '/${command.name} ';
+      _input.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+      _focus.requestFocus();
+      return;
+    }
+    _input.clear();
+    unawaited(_controller.send('/${command.name}'));
+  }
+
+  bool _openLane(String callId) {
+    if (ref.read(agentChatProvider).transcript.lanes[callId] == null) return false;
+    unawaited(Navigator.of(context).push(AgentLanePage.route(callId)));
+    return true;
   }
 
   @override
@@ -61,7 +196,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
         (s) => s.value?.backends.where((b) => b.id == view.backendId).firstOrNull?.label ?? view.backendId,
       ),
     );
-    final controller = ref.read(agentChatProvider.notifier);
+    final controller = _controller;
     final status = !view.connected
         ? HeaderStatus(StatusTone.warn, l10n.agentBackendOffline)
         : view.opening
@@ -70,10 +205,12 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
         ? HeaderStatus(StatusTone.busy, l10n.agentBackendRunning)
         : HeaderStatus(StatusTone.ok, connection == null ? label : '${connection.label} · $label');
     final headerHeight = ChatHeader.heightOf(context);
-    final rows = [
-      for (final item in view.items) item,
-      if (view.pending != null) view.pending!,
-    ].reversed.toList(growable: false);
+    final empty = view.items.isEmpty && view.pending == null;
+    final commands = _commandsOf(view);
+    final palette = _palette(commands);
+    final activity = _activityOf(view);
+    final waiting = view.approvals.isNotEmpty || view.questions.isNotEmpty;
+    final fraction = view.contextFraction;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -84,7 +221,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
             child: Column(
               children: [
                 Expanded(
-                  child: rows.isEmpty
+                  child: empty
                       ? Padding(
                           padding: EdgeInsets.only(top: headerHeight),
                           child: _EmptyState(
@@ -93,12 +230,21 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                             onHistory: () => _showHistory(context, label),
                           ),
                         )
-                      : ListView.builder(
-                          reverse: true,
-                          padding: EdgeInsets.fromLTRB(16, 12, 16, headerHeight + 8),
-                          itemCount: rows.length,
-                          itemBuilder: (context, index) =>
-                              Padding(padding: const EdgeInsets.symmetric(vertical: 4), child: _row(rows[index], l10n)),
+                      : AgentChatList(
+                          items: view.items,
+                          turns: view.turns,
+                          running: view.running,
+                          transcript: view.transcript,
+                          approvals: view.approvals,
+                          questions: view.questions,
+                          pending: view.pending,
+                          onRespond: controller.respond,
+                          onAllowAlways: controller.allowAlways,
+                          onAnswer: controller.answer,
+                          onDismissQuestion: controller.dismissQuestion,
+                          onOpenSubagent: _openLane,
+                          topPadding: 12,
+                          bottomPadding: headerHeight + 8,
                         ),
                 ),
                 SafeArea(
@@ -118,27 +264,65 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                                 padding: const EdgeInsets.only(bottom: 8),
                                 child: ErrorBanner(message: view.error!),
                               ),
-                            for (final ask in view.permissions)
+                            AgentDocks(view: view),
+                            if (activity != null)
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
-                                child: _PermissionCard(ask: ask, onPick: controller.respond),
-                              ),
-                            for (final ask in view.questions)
+                                child: ActivityStrip(activity: activity),
+                              )
+                            else if (_showsMode(view))
                               Padding(
                                 padding: const EdgeInsets.only(bottom: 8),
-                                child: _QuestionCard(ask: ask, onAnswer: controller.answer),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: AgentModeCapsule(view: view),
+                                ),
                               ),
+                            AnimatedSwitcher(
+                              duration: AppMotion.of(context, AppMotion.quick),
+                              switchInCurve: AppMotion.enter,
+                              switchOutCurve: AppMotion.exit,
+                              transitionBuilder: (child, animation) => FadeTransition(
+                                opacity: animation,
+                                child: ScaleTransition(
+                                  alignment: Alignment.bottomCenter,
+                                  scale: Tween(begin: 0.96, end: 1.0).animate(animation),
+                                  child: child,
+                                ),
+                              ),
+                              child: palette == null
+                                  ? const SizedBox(key: ValueKey('none'), width: double.infinity)
+                                  : Padding(
+                                      key: ValueKey(palette is PaletteHint),
+                                      padding: const EdgeInsets.only(bottom: 6),
+                                      child: TapRegion(
+                                        onTapOutside: (_) => setState(() => _dismissedSlash = _input.text),
+                                        child: SlashPalette(content: palette, onPick: _pick),
+                                      ),
+                                    ),
+                            ),
                             Composer(
                               controller: _input,
                               focusNode: _focus,
                               connected: view.connected && connection != null,
                               running: view.running,
+                              stopping: view.stopping,
                               busy: view.opening || view.pending != null,
-                              waiting: view.permissions.isNotEmpty || view.questions.isNotEmpty,
+                              waiting: waiting,
+                              waitHint: waiting ? l10n.commonWaitingAnswer : null,
                               placeholder: l10n.agentBackendPlaceholder(label),
                               maxLines: Composer.linesFor(context),
                               onSend: _send,
+                              onSendOptions: view.acceptsWhileRunning ? _sendOptions : null,
                               onStop: () => unawaited(controller.stop()),
+                              keyboardInset: MediaQuery.viewInsetsOf(context).bottom,
+                              accessory: fraction == null
+                                  ? null
+                                  : ContextRing(
+                                      fraction: fraction,
+                                      onTap: () =>
+                                          unawaited(showAgentSessionSheet(context, focus: AgentSheetFocus.context)),
+                                    ),
                             ),
                           ],
                         ),
@@ -159,13 +343,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
               onOpenDrawer: widget.onOpenDrawer,
               onNewChat: view.started || view.items.isNotEmpty ? () => unawaited(controller.newChat()) : null,
               onTitleTap: () => _showHistory(context, label),
-              trailing: view.capabilities.canSwitchModel
-                  ? _ModelPill(
-                      model: view.model,
-                      options: view.capabilities.models,
-                      onPick: (model) => unawaited(controller.setModel(model)),
-                    )
-                  : null,
+              trailing: AgentSessionPill(view: view),
             ),
           ),
         ],
@@ -173,20 +351,13 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
     );
   }
 
-  Widget _row(Object row, L10n l10n) => switch (row) {
-    String pending => Align(
-      alignment: Alignment.centerRight,
-      child: UserBubble(text: pending, pendingLabel: l10n.chatSending),
-    ),
-    UserChatItem item => Align(
-      alignment: Alignment.centerRight,
-      child: UserBubble(text: item.text),
-    ),
-    AssistantChatItem item => AssistantMessage(item: item),
-    ToolChatItem item => ToolRow(item: item, onRespond: (_, _) async {}),
-    NoticeChatItem item => NoticeRow(item: item),
-    _ => const SizedBox.shrink(),
-  };
+  /// The mode capsule shows only off the default (plan, auto-accept, full
+  /// access). Codex's default is `auto`; Claude's `auto` is not.
+  static bool _showsMode(AgentChatView view) {
+    final mode = view.mode;
+    if (view.capabilities.modes.isEmpty || mode == null || mode == 'default') return false;
+    return mode != 'auto' || view.backendId == 'claude';
+  }
 
   void _showHistory(BuildContext context, String label) {
     final connection = ref.read(activeConnectionProvider).value;
@@ -207,6 +378,86 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
       ),
     );
   }
+}
+
+/// What the agent is doing right now, for DSH's activity strip: waiting on
+/// you > a running tool > the reply or reasoning streaming > compacting >
+/// waiting for the first word.
+RunActivity? _activityOf(AgentChatView view) {
+  if (!view.running && view.transcript.compacting == null) return null;
+  final trace = view.turns.where((t) => t.end == null).lastOrNull;
+  final spans = trace?.spans ?? const <TraceSpan>[];
+  final todos = view.transcript.todos;
+  RunActivity make(
+    ActivityKind kind,
+    String title, {
+    String detail = '',
+    bool code = false,
+    String? tool,
+    DateTime? since,
+  }) => RunActivity(
+    kind: kind,
+    title: title,
+    detail: detail,
+    detailIsCode: code,
+    toolName: tool,
+    since: since ?? trace?.start,
+    todoDone: todos.where((t) => t.status == 'completed').length,
+    todoTotal: todos.length,
+    turnStart: trace?.start,
+    narration: kind == ActivityKind.writing ? narrationOf(view.items) : null,
+    firstStep: spans.where((s) => s.kind == TraceKind.model).length <= 1,
+    toolsDone: spans.where((s) => s.kind == TraceKind.tool && !s.open).length,
+  );
+  if (view.stopping) return make(ActivityKind.stopping, appL10n.commonStopping);
+  if (view.transcript.compacting != null) return make(ActivityKind.compaction, appL10n.activityCompacting);
+  if (view.questions.isNotEmpty) {
+    final question = view.questions.first.questions.firstOrNull?.question ?? '';
+    return make(
+      ActivityKind.question,
+      appL10n.commonWaitingAnswer,
+      detail: question.trim().replaceAll(RegExp(r'\s+'), ' '),
+    );
+  }
+  if (view.approvals.isNotEmpty) {
+    final request = view.approvals.first;
+    final tool = view.items.whereType<ToolChatItem>().where((t) => t.callId == request.callId).lastOrNull;
+    final detail = tool == null
+        ? request.toolName
+        : '${toolVerb(tool, ToolView.of(tool))} ${ToolView.of(tool).summary}';
+    return make(ActivityKind.approval, appL10n.commonWaitingApproval, detail: detail.trim(), tool: request.toolName);
+  }
+  for (final item in view.items.reversed) {
+    switch (item) {
+      case ToolChatItem(:final status) when status == ToolStatus.running || status == ToolStatus.streaming:
+        final tool = ToolView.of(item);
+        final since = spans.where((s) => s.callId == item.callId).lastOrNull?.start;
+        return make(
+          ActivityKind.tool,
+          toolVerb(item, tool),
+          detail: tool.summary,
+          code: tool.summaryIsCode,
+          tool: item.name,
+          since: since,
+        );
+      case AssistantChatItem(:final streaming, :final text, :final reasoning) when streaming:
+        final writing = text.trimLeft().isNotEmpty;
+        return make(
+          writing
+              ? ActivityKind.writing
+              : reasoning.trimLeft().isNotEmpty
+              ? ActivityKind.thinking
+              : ActivityKind.waiting,
+          writing ? appL10n.activityWriting : appL10n.activityThinkingNow,
+        );
+      case UserChatItem():
+        break;
+      default:
+        continue;
+    }
+    break;
+  }
+  return make(ActivityKind.waiting, appL10n.activityThinkingNow);
 }
 
 class _EmptyState extends StatelessWidget {
@@ -245,203 +496,6 @@ class _EmptyState extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// The backend's own choices for one permission, as buttons.
-class _PermissionCard extends StatelessWidget {
-  const _PermissionCard({required this.ask, required this.onPick});
-
-  final AgentPermissionAsk ask;
-  final Future<void> Function(AgentPermissionAsk ask, String kind, {String? optionId}) onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final options = ask.options.isNotEmpty
-        ? ask.options
-        : [(id: 'allow-once', kind: 'allow-once', label: null), (id: 'reject', kind: 'reject', label: null)];
-    return GlassSurface(
-      tier: GlassTier.card,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(ask.title ?? l10n.agentBackendPermissionTitle(ask.toolName), style: theme.textTheme.titleSmall),
-          if (ask.command != null) ...[
-            const SizedBox(height: 6),
-            Text(ask.command!, maxLines: 4, overflow: TextOverflow.ellipsis, style: AppType.monoSmall()),
-          ],
-          if (ask.description != null) ...[
-            const SizedBox(height: 6),
-            Text(ask.description!, style: theme.textTheme.bodySmall),
-          ],
-          const SizedBox(height: 10),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final option in options)
-                option.kind == 'reject'
-                    ? OutlinedButton(
-                        onPressed: () => unawaited(onPick(ask, 'reject', optionId: option.id)),
-                        child: Text(option.label ?? l10n.agentBackendReject),
-                      )
-                    : FilledButton(
-                        onPressed: () => unawaited(onPick(ask, option.kind, optionId: option.id)),
-                        child: Text(
-                          option.label ??
-                              (option.kind == 'allow-always' ? l10n.agentBackendAllowAlways : l10n.agentBackendAllow),
-                        ),
-                      ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// A structured question: tap an option (or several, then confirm).
-class _QuestionCard extends StatefulWidget {
-  const _QuestionCard({required this.ask, required this.onAnswer});
-
-  final AgentQuestionAsk ask;
-  final Future<void> Function(AgentQuestionAsk ask, List<List<String>>? answers) onAnswer;
-
-  @override
-  State<_QuestionCard> createState() => _QuestionCardState();
-}
-
-class _QuestionCardState extends State<_QuestionCard> {
-  late final List<Set<String>> _picked = [for (final _ in widget.ask.questions) <String>{}];
-
-  bool get _complete => _picked.every((p) => p.isNotEmpty);
-
-  void _toggle(int index, String option, bool multi) {
-    setState(() {
-      final picked = _picked[index];
-      if (!multi) picked.clear();
-      if (!picked.remove(option)) picked.add(option);
-    });
-    if (!multi && widget.ask.questions.length == 1) _submit();
-  }
-
-  void _submit() => unawaited(widget.onAnswer(widget.ask, [for (final p in _picked) p.toList()]));
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final theme = Theme.of(context);
-    final questions = widget.ask.questions;
-    final needsConfirm = questions.length > 1 || questions.any((q) => q.multiSelect);
-    return GlassSurface(
-      tier: GlassTier.card,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final (index, question) in questions.indexed) ...[
-            if (index > 0) const SizedBox(height: 12),
-            Text(question.text, style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final option in question.options)
-                  ChoiceChip(
-                    label: Text(option),
-                    selected: _picked[index].contains(option),
-                    onSelected: (_) => _toggle(index, option, question.multiSelect),
-                  ),
-              ],
-            ),
-          ],
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton(onPressed: () => unawaited(widget.onAnswer(widget.ask, null)), child: Text(l10n.commonCancel)),
-              if (needsConfirm) ...[
-                const SizedBox(width: 8),
-                FilledButton(onPressed: _complete ? _submit : null, child: Text(l10n.agentBackendAnswer)),
-              ],
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ModelPill extends StatelessWidget {
-  const _ModelPill({required this.model, required this.options, required this.onPick});
-
-  final String? model;
-  final List<AgentOption> options;
-  final ValueChanged<String> onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final current = options.where((o) => o.id == model).firstOrNull?.label ?? model ?? '';
-    return GlassSurface(
-      tier: GlassTier.pill,
-      stadium: true,
-      grouped: true,
-      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-      onTap: () => unawaited(
-        showAppSheet<void>(
-          context,
-          isScrollControlled: true,
-          builder: (sheet) => SafeArea(
-            top: false,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(sheet).height * 0.7),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    SheetTitleBar(sheet.l10n.agentBackendModel),
-                    SheetGroup(
-                      margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                      children: [
-                        for (final option in options)
-                          SettingsTile(
-                            title: option.label,
-                            subtitle: option.description,
-                            trailing: option.id == model
-                                ? Icon(AppIcons.selected, size: 20, color: Theme.of(sheet).colorScheme.primary)
-                                : const SizedBox(width: 20),
-                            onTap: () {
-                              Navigator.of(sheet).pop();
-                              if (option.id != model) onPick(option.id);
-                            },
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 140),
-            child: Text(current, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelLarge),
-          ),
-          Icon(AppIcons.dropdown, size: 16, color: DshColors.of(context).textTertiary),
-        ],
       ),
     );
   }
