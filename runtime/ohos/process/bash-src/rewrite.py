@@ -472,6 +472,10 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
            'return{stdout:ohosTacRecords(await e.fs.readFile(i))')
     change(tac, 'let n=e.stdin.split(`\n`);n[n.length-1]===""&&n.pop();let o=n.reverse();return{stdout:o.length>0?`${o.join(`\n`)}\n`:""',
            'return{stdout:ohosTacRecords(e.stdin)')
+    # Serial stdin is exhausted by its first operand; parallel mode distributes rows.
+    change('chunks/chunk-UK2K3DHN.js',
+           'let i=[];for(let s=w;s<o.length;s+=A)i.push(o[s]);L(i)',
+           'let i=h&&w===0?o:[];if(!h)for(let s=w;s<o.length;s+=A)i.push(o[s]);L(i)')
     # A true OR result must not leave valid following terms unparsed.
     change('chunks/chunk-TUQG2YRH.js', 'if(e!=="0"&&e!=="")return e;e=r',
            'if(e==="0"||e==="")e=r')
