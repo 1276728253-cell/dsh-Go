@@ -845,19 +845,27 @@ class DshClient {
   }) async =>
       (await setModelResult(sessionId, provider: provider, model: model, reasoningEffort: reasoningEffort)).selected;
 
-  /// `session/selectModel`; unavailable routes fail the request. A failure to
-  /// save the next-session default does not undo an accepted session selection.
-  /// Older hosts omit [ModelSelectionResult.defaultSave]. An accepted selection
-  /// drops the session's cached auxiliary capability, which names the old model.
+  /// Selects through `session/selectModel` or, for a routed child,
+  /// `subagents/selectModelByUser`. Child selection does not change the default
+  /// for new ordinary sessions. Unavailable routes fail without a retry.
+  /// A failure to save the next-session default does not undo an accepted
+  /// ordinary selection; older hosts omit [ModelSelectionResult.defaultSave].
+  /// An accepted selection drops the cached auxiliary capability for the target.
   Future<ModelSelectionResult> setModelResult(
     String sessionId, {
     required String provider,
     required String model,
     String? reasoningEffort,
   }) async {
+    final child = subagentRoute(sessionId);
     final value = asMapOrEmpty(
-      await rpc.call('session/selectModel', {
-        'request': {'sessionId': sessionId, 'provider': provider, 'model': model, 'reasoningEffort': ?reasoningEffort},
+      await rpc.call(child == null ? 'session/selectModel' : 'subagents/selectModelByUser', {
+        'request': {
+          if (child == null) 'sessionId': sessionId else 'childSessionId': child.childSessionId,
+          'provider': provider,
+          'model': model,
+          'reasoningEffort': ?reasoningEffort,
+        },
       }),
     );
     invalidateCompanionAuxiliaryCapability(sessionId);
