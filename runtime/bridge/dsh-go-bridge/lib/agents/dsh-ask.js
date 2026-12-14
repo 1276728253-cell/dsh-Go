@@ -3,7 +3,8 @@
 // server forwards each call to a loopback endpoint here, which runs one turn
 // of an ordinary DSH session in-process and answers with DSH's reply. The
 // session is a normal one: it shows in DSH Go's list, and anything it needs
-// approved is approved there.
+// approved is approved there, under the host's default preset and policy.
+// An agent session keeps talking to the same DSH session unless it names one.
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -13,24 +14,30 @@ const MCP_SCRIPT = fileURLToPath(new URL('./dsh-ask-mcp.js', import.meta.url));
 const WAIT_SLICE_MS = 30_000;
 const MAX_BODY = 256 * 1024;
 
+const failure = (code, message) => Object.assign(new Error(message), { code });
+
 /**
  * Runs one DSH turn and returns its final reply; with no prompt it only waits on `sessionId`.
  * `reason` is the wait's (`idle`, `input-required`), or `failed` when the turn ended in an error.
  */
 export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
   const id = sessionId ?? (await controller.create({ cwd })).sessionId;
-  const { cursor } = await controller.state({ sessionId: id }, signal);
-  if (prompt) {
-    await controller.prompt({ requestId: randomUUID(), sessionId: id, mode: 'queue', content: [{ type: 'text', text: prompt }] }, signal);
+  const state = await controller.state({ sessionId: id }, signal);
+  // A reply is only ours if nothing else is running or waiting in the session.
+  if (prompt && (state.running || state.queue?.length || state.pendingInput?.length)) {
+    throw failure('dsh-session-busy', 'DSH is still busy in this session; call again with an empty prompt to wait for it.');
   }
+  const { cursor } = state;
+  const requestId = prompt ? randomUUID() : undefined;
   try {
+    if (prompt) await controller.prompt({ requestId, sessionId: id, mode: 'queue', content: [{ type: 'text', text: prompt }] }, signal);
     for (;;) {
-      const { reason, output } = await controller.wait({ sessionId: id, afterSeq: cursor, timeoutMs: WAIT_SLICE_MS }, signal);
+      const { reason, state: cut, output } = await controller.wait({ sessionId: id, afterSeq: cursor, timeoutMs: WAIT_SLICE_MS }, signal);
       if (reason === 'timeout') continue;
       const message = output.records[0]?.event.data.message;
       const text = (message?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('');
-      if (reason === 'idle' && prompt && !text) {
-        const ended = await turnEnd(controller, id, cursor, signal);
+      if (reason === 'idle' && prompt) {
+        const ended = await turnEnd(controller, id, cursor, cut.cursor, signal);
         // The queued prompt has not started a turn yet.
         if (ended === undefined) {
           await delay(250, undefined, { signal });
@@ -41,15 +48,22 @@ export async function askDsh(controller, { prompt, sessionId, cwd }, signal) {
       return { sessionId: id, reason, text };
     }
   } catch (error) {
-    // The asking agent gave up: stop the work it asked for.
-    if (signal.aborted && prompt) await Promise.resolve().then(() => controller.cancel({ sessionId: id })).catch(() => {});
+    // The asking agent gave up: withdraw its prompt while still queued, else stop its turn.
+    if (signal.aborted && requestId) await withdraw(controller, id, requestId).catch(() => {});
     throw error;
   }
 }
 
-/** The reason of the last turn that ended after `cursor`. */
-async function turnEnd(controller, sessionId, cursor, signal) {
-  const page = await controller.events({ address: { kind: 'session', sessionId } }, signal);
+async function withdraw(controller, sessionId, requestId) {
+  const { queue } = await controller.state({ sessionId }, AbortSignal.timeout(5000));
+  const item = queue?.find(row => row.rpcId === requestId);
+  if (item) await controller.updateQueue({ sessionId, itemId: item.id, action: { kind: 'remove' } });
+  else await controller.cancel({ sessionId });
+}
+
+/** The reason of the last turn that ended after `cursor`, up to the wait's cut. */
+async function turnEnd(controller, sessionId, cursor, throughSeq, signal) {
+  const page = await controller.events({ address: { kind: 'session', sessionId }, throughSeq }, signal);
   return page.records.map(record => record.event).findLast(event => event.type === 'turn/end' && event.seq > cursor)?.data.reason;
 }
 
@@ -57,7 +71,18 @@ async function turnEnd(controller, sessionId, cursor, signal) {
 export function createDshAsk(getController) {
   const token = randomBytes(24).toString('hex');
   const server = createServer((req, res) => void handle(req, res));
+  const contexts = new Map(); // MCP context id -> { cwd, context } for each agent process
+  const sessions = new Map(); // hub key -> the DSH session it talks to
+  const queues = new Map(); // hub key -> its calls, one after another
   let listening;
+
+  function serial(key, run) {
+    const pending = (queues.get(key) ?? Promise.resolve()).then(run, run);
+    const settled = pending.catch(() => {});
+    queues.set(key, settled);
+    void settled.then(() => { if (queues.get(key) === settled) queues.delete(key); });
+    return pending;
+  }
 
   async function handle(req, res) {
     const reply = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
@@ -74,29 +99,45 @@ export function createDshAsk(getController) {
         body += chunk;
         if (body.length > MAX_BODY) return reply(413, { error: { code: 'too-large' } });
       }
-      const { prompt, sessionId, cwd } = JSON.parse(body);
-      if (typeof prompt !== 'string' || (!prompt.trim() && typeof sessionId !== 'string')) {
-        return reply(400, { error: { code: 'bad-request', message: 'prompt is required' } });
+      const { prompt, sessionId, contextId } = JSON.parse(body);
+      const entry = contexts.get(contextId);
+      if (entry === undefined) return reply(410, { error: { code: 'agent-session-ended' } });
+      if (typeof prompt !== 'string' || (sessionId !== undefined && typeof sessionId !== 'string')) {
+        return reply(400, { error: { code: 'bad-request', message: 'prompt and session_id must be strings' } });
       }
       const controller = getController();
       if (controller === undefined) return reply(503, { error: { code: 'unavailable', message: 'DSH sessions are not available' } });
-      reply(200, await askDsh(controller, { prompt: prompt.trim(), sessionId, cwd }, abort.signal));
+      // Before the agent session finishes opening it has no hub key; its own process stands in.
+      const key = entry.context.key ?? contextId;
+      reply(200, await serial(key, async () => {
+        const target = sessionId || sessions.get(key);
+        if (!target && !prompt.trim()) throw failure('bad-request', 'prompt is required');
+        const result = await askDsh(controller, { prompt: prompt.trim(), sessionId: target, cwd: entry.cwd }, abort.signal);
+        sessions.set(key, result.sessionId);
+        return result;
+      }));
     } catch (error) {
-      if (!abort.signal.aborted) reply(500, { error: { code: error?.code ?? 'failed', message: String(error?.message ?? error) } });
+      if (!abort.signal.aborted) {
+        const status = { 'bad-request': 400, 'dsh-session-busy': 409 }[error?.code] ?? 500;
+        reply(status, { error: { code: error?.code ?? 'failed', message: String(error?.message ?? error) } });
+      }
     }
   }
 
   return {
-    /** The stdio MCP server a session opened in `cwd` gets. */
-    async server(cwd) {
+    /** The stdio MCP server an agent session opened in `cwd` gets; it stops working when `context.signal` ends. */
+    async server(cwd, context) {
       listening ??= new Promise((resolve, reject) => {
         server.once('error', reject).listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}/ask`));
       });
+      const contextId = randomUUID();
+      contexts.set(contextId, { cwd, context });
+      context.signal.addEventListener('abort', () => contexts.delete(contextId), { once: true });
       return {
         name: 'dsh',
         command: process.execPath,
         args: [MCP_SCRIPT],
-        env: { DSH_ASK_URL: await listening, DSH_ASK_TOKEN: token, DSH_ASK_CWD: cwd },
+        env: { DSH_ASK_URL: await listening, DSH_ASK_TOKEN: token, DSH_ASK_CONTEXT: contextId },
       };
     },
     close() {
