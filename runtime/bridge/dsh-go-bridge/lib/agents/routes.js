@@ -6,7 +6,8 @@
 //   WS   /dsh-go/v1/agent-backends/channel   open/attach sessions, their events, input and decisions
 //
 // Channel frames are JSON. Client requests carry an `id` and get one reply
-// `{id, ok, result | error}`; the host pushes `{op: 'events' | 'closed', key, ...}`.
+// `{id, ok, result | error}`; the host pushes `{op: 'events' | 'closed', key, ...}`,
+// and `{op: 'install-progress', requestId, stage, ...}` while an install it asked for runs.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acceptUpgrade } from '../native/ws.js';
@@ -170,7 +171,12 @@ export function serve(connection, hub) {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true }), live: hub.liveSessions() };
     },
     async install(message) {
-      return hub.install(str(message.backend, 128) ?? '');
+      const backend = str(message.backend, 128) ?? '';
+      return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));
+    },
+    async auth(message) {
+      if (message.action !== 'status' && message.action !== 'login') throw bad('action must be status or login');
+      return hub.auth(str(message.key, 1024) ?? '', message.action);
     },
     async open(message) {
       const backendId = str(message.backend, 128);

@@ -65,6 +65,9 @@ export class AgentHub {
   #opening = Promise.resolve();
   #closing = new Set();
   #installing;
+  #installListeners = new Set();
+  #installProgress;
+  #stopInstall = new AbortController();
   #reaper;
   #load;
   #disposed = false;
@@ -124,6 +127,8 @@ export class AgentHub {
         label: backend.descriptor.label,
         kind: kindOf(backend.id),
         ...detection,
+        // Claude's login needs a browser callback on the host, which the App cannot give.
+        ...(backend.id === 'claude' ? { loginInSession: false } : {}),
         ...(backend.id === 'claude' && !detection.installed ? { install: { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION } } : {}),
         resumable: backend.catalog !== undefined,
       };
@@ -131,13 +136,32 @@ export class AgentHub {
     return rows;
   }
 
-  /** Install a backend's missing host component (only the Claude SDK today). */
-  async install(backendId) {
+  /** Install a backend's missing host component (only the Claude SDK today); every caller sees its progress. */
+  async install(backendId, onProgress) {
     if (backendId !== 'claude') throw new AgentError('unsupported', `${backendId} has nothing to install`);
     const { module } = await this.#backends();
-    this.#installing ??= installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION).finally(() => { this.#installing = undefined; });
-    const result = await this.#installing;
-    if (result.ok) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    if (onProgress) {
+      this.#installListeners.add(onProgress);
+      if (this.#installProgress) onProgress(this.#installProgress);
+    }
+    this.#installing ??= this.#installClaude(module).finally(() => { this.#installing = undefined; this.#installProgress = undefined; });
+    try {
+      return await this.#installing;
+    } finally {
+      this.#installListeners.delete(onProgress);
+    }
+  }
+
+  async #installClaude(module) {
+    const result = await installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION, {
+      signal: this.#stopInstall.signal,
+      onProgress: progress => {
+        this.#installProgress = progress;
+        for (const listener of this.#installListeners) listener(progress);
+      },
+    });
+    if (result.ok && !this.#disposed) {
       useInstalledClaudeSdk(module, this.#dataRoot);
       this.#detected.delete('claude');
     }
@@ -235,6 +259,7 @@ export class AgentHub {
       modes: capabilities.modes === undefined ? null : { current: capabilities.modes.current(), options: capabilities.modes.list() },
       effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, levels: capabilities.effort.levels().map(levelOf) },
       commands: await commandsOf(capabilities),
+      auth: capabilities.auth === undefined ? null : { login: typeof capabilities.auth.login === 'function' },
     };
   }
 
@@ -372,6 +397,19 @@ export class AgentHub {
     return commandsOf(this.#require(key).session.capabilities);
   }
 
+  /** Sign-in state, or start the backend's own login flow (its prompts arrive as questions). */
+  async auth(key, action) {
+    const auth = this.#capability(key, 'auth', 'reports no sign-in state');
+    const login = typeof auth.login === 'function';
+    // Claude signs in through a browser callback on the host itself.
+    const onHost = !login && this.#require(key).backendId === 'claude';
+    if (action === 'status') return { ...await auth.status(), login, ...(onHost ? { command: 'claude login' } : {}) };
+    if (onHost) throw new AgentError('login-required', 'run claude login on the host, then close and resume this session');
+    if (!login) throw new AgentError('unsupported', 'this session has no login flow');
+    await auth.login();
+    return {};
+  }
+
   async close(key) {
     const live = this.#live.get(key);
     if (live === undefined) return;
@@ -386,7 +424,8 @@ export class AgentHub {
   async dispose() {
     this.#disposed = true;
     clearInterval(this.#reaper);
-    await Promise.all([this.#opening, ...[...this.#live.keys()].map(key => this.close(key))]);
+    this.#stopInstall.abort();
+    await Promise.all([this.#opening, this.#installing?.catch(() => {}), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
