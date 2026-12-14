@@ -71,13 +71,13 @@ final mediaMarketEntryProvider = Provider<MarketEntry?>(
 /// (under a name of the host's choosing).
 final mediaPluginProvider = Provider.autoDispose<MediaPluginState>((ref) {
   final listed = mediaPluginStateOf(
-    ref.watch(installedPluginsProvider.select((s) => s.value)),
+    ref.watch(installedPluginsProvider.select((s) => s.asData?.value)),
     // A host that takes no market installs isn't offered one.
     offered: ref.watch(mediaMarketEntryProvider) != null && !(ref.watch(pluginHostProvider)?.installRefused ?? false),
   );
   if (listed == MediaPluginState.ready) return listed;
   final serves = ref.watch(
-    engineSettingsProvider.select((s) => s.value == null ? false : mediaNamespacesOf(s.value!.namespaces).isNotEmpty),
+    engineSettingsProvider.select((s) => mediaNamespacesOf(s.asData?.value?.namespaces ?? const {}).isNotEmpty),
   );
   return serves ? MediaPluginState.ready : listed;
 });
@@ -88,7 +88,7 @@ final mediaPluginProvider = Provider.autoDispose<MediaPluginState>((ref) {
 /// configured there and the keys the host says are set.
 final mediaCatalogProvider = Provider.autoDispose<MediaCatalog>((ref) {
   final settings = ref.watch(engineSettingsProvider);
-  final value = settings.value;
+  final value = settings.asData?.value;
   if (value == null) return settings.isLoading ? MediaCatalog.loading : MediaCatalog.missing;
   return mediaCatalogFrom(value.namespaces, credentials: value.credentials);
 });
