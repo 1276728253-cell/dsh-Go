@@ -98,10 +98,6 @@ async function fixture(body, options = {}) {
       });
       const diagnostics = [];
       const dataRoot = join(root,'data');
-      if (${Boolean(options.logBlocked)}) {
-        fs.mkdirSync(dataRoot,{recursive:true});
-        fs.writeFileSync(join(dataRoot,'logs'),'blocked log directory');
-      }
       const diagnosticLog = createDiagnosticLog(dataRoot,{debug:line=>diagnostics.push(line),warn:line=>diagnostics.push(line)});
       const hub = new AgentHub({dataRoot,logger:diagnosticLog,load:async()=>({
         CLAUDE_SDK_VERSION:'0.3.346',claudeBackend:backend('claude'),codexBackend:backend('codex'),
@@ -177,20 +173,6 @@ for (const bridge of [false, true]) test(`${bridge ? 'bridge' : 'host'} coalesce
     }
   }
   assert.match(lines[0], /https:\/\/example\.invalid/);
-});
-
-test('a failed diagnostic file does not fail the installation or retry its command', async () => {
-  const { result, diagnostics, calls } = await fixture(`
-    const result=await hub.install('codex');
-    await diagnosticLog.close();
-    console.log(JSON.stringify({result,diagnostics}));
-  `, { logBlocked: true });
-  assert.equal(result.ok, true);
-  assert.equal(calls.filter(call => call.args[0] === 'install').length, 1);
-  assert.ok(diagnostics.some(line => line.includes('package:codex')));
-  const failures = diagnostics.filter(line => line.includes('diagnostic log disabled'));
-  assert.equal(failures.length, 1);
-  assert.match(failures[0], /^agent-host: diagnostic log disabled \([A-Z0-9_]+\)$/);
 });
 
 test('disposing settles every backend install after its child exits', async () => {

@@ -2,22 +2,17 @@
 // UTF-8 records, including the one being written, share the same byte budget.
 import { mkdir, open, rename } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cleanAgentDiagnostic } from './agents/diagnostics.js';
 
 const LIMIT_BYTES = 2 * 1024 * 1024;
 
-/** Host diagnostics keep their stderr sink; disk writes are ordered and best effort. */
+/** Host diagnostics keep their stderr sink; disk writes are ordered and best effort.
+ *  The hub cleans every line before it gets here (diagnostics.js). */
 export function createDiagnosticLog(dataRoot, stderr) {
   const directory = join(dataRoot, 'logs'), file = join(directory, 'agent-host.log');
   let queue = [], queuedBytes = 0, dropped = 0, running, output, size = 0;
   let closed = false, failed = false, closing;
 
-  function mirror(level, line) {
-    try {
-      if (stderr?.[level]) stderr[level](line);
-      else console.error(line);
-    } catch { /* A diagnostic sink must not fail a backend callback. */ }
-  }
+  const mirror = (level, line) => stderr?.[level]?.(line);
 
   async function disable(error) {
     failed = true;
@@ -68,21 +63,19 @@ export function createDiagnosticLog(dataRoot, stderr) {
   }
 
   function schedule() {
-    // Claim the writer before a stderr callback inside drain can reenter.
-    running ??= Promise.resolve().then(drain).catch(disable).finally(() => {
+    running ??= drain().catch(disable).finally(() => {
       running = undefined;
       if (!failed && (queue.length || dropped)) schedule();
     });
   }
 
-  function write(level, message) {
-    const line = cleanAgentDiagnostic(String(message));
+  function write(level, line) {
     mirror(level, line);
     if (closed || failed) return;
     const text = record(level, line), length = Buffer.byteLength(text);
     // Drop whole records, never a credential or UTF-8 fragment. Keep callbacks
     // synchronous without letting a slow filesystem grow an unbounded queue.
-    if (length > LIMIT_BYTES || queuedBytes + length > LIMIT_BYTES) dropped += 1;
+    if (queuedBytes + length > LIMIT_BYTES) dropped += 1;
     else {
       queue.push(Buffer.from(text));
       queuedBytes += length;
