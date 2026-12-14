@@ -217,9 +217,10 @@ Future<String> detectAndroidTimeZone({Duration? fallbackOffset}) async {
 }
 
 String _zoneForOffset(Duration offset) {
+  final at = DateTime.now();
   final preferred = _byOffset[offset.inMinutes];
-  if (preferred != null) return preferred;
-  for (final zone in allZones()) {
+  if (preferred != null && zoneOffset(preferred, at: at) == offset) return preferred;
+  for (final zone in allZones(at: at)) {
     if (zone.offset == offset) return zone.name;
   }
   return 'UTC';
