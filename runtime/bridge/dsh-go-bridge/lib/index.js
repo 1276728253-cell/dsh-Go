@@ -39,6 +39,7 @@ import { EXEC_HOST_CHANNEL_PATH } from './exec-hosts/channel.js';
 import { createExecHostRoutes } from './exec-hosts/routes.js';
 import { AGENTS_CHANNEL_PATH, AGENTS_ROOT, createAgentRoutes } from './agents/routes.js';
 import { mountAgentHost } from './agents/remote.js';
+import { createDshAsk } from './agents/dsh-ask.js';
 
 export const name = "dsh-go-bridge";
 
@@ -341,7 +342,13 @@ export function apply(ctx, config) {
   };
 
   // External agent sessions: one hub for the bridge's lifetime, served over HTTP/WS and Remote.
-  const agentHost = mountAgentHost(ctx);
+  // Its sessions get ask_dsh straight from this bridge; agent hosts elsewhere find it in ask.json.
+  const ask = createDshAsk(() => ctx.get('sessionController'));
+  ctx.effect(() => () => ask.close(), 'dsh-go-bridge: ask_dsh');
+  const agentHost = mountAgentHost(ctx, { mcpServers: async (cwd, key) => [await ask.server(cwd, key)] });
+  ctx.inject(['sessionController'], () => {
+    void ask.publish().catch(error => ctx.logger?.warn?.(`ask_dsh discovery unavailable (${error?.code ?? 'failed'})`));
+  });
   // Native plugin protocol: the service exists whenever the bridge runs (no cost without plugins).
   const native = new NativeCore(ctx, effectiveLimits(options.native), VERSION);
   ctx.effect(() => () => native.dispose(), "dsh-go-bridge: native core");
