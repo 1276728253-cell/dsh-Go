@@ -68,7 +68,7 @@ async function fixture(body, options = {}) {
           if (${JSON.stringify(name)}==='curl') {
             if(process.env.FAIL_DOWNLOAD) process.exit(22);
             fs.writeFileSync(args[args.indexOf('-o')+1],'#!/bin/bash\\n');
-          } else {fs.writeFileSync(path.join(root,'bin','agy'),'',{mode:0o755});}
+          } else if(process.env.SKIP_COMMAND!=='agy') {fs.writeFileSync(path.join(root,'bin','agy'),'',{mode:0o755});}
         `;
         writeFileSync(join(bin, name), source, { mode: 0o755 });
       }
@@ -211,24 +211,49 @@ for (const bridge of [false, true]) {
   });
 }
 
-test('agy download failure never runs its script or switches download sources', { skip: WINDOWS }, async () => {
-  const { result, calls } = await fixture(`console.log(JSON.stringify({result:await hub.install('acp:agy')}));`, { failDownload: true });
-  assert.equal(result.ok, false);
-  assert.equal(calls.filter(call => call.name === 'curl').length, 1);
-  assert.equal(calls.filter(call => call.name === 'bash').length, 0);
-});
+for (const bridge of [false, true]) {
+  test(`${bridge ? 'bridge' : 'host'} agy download failure never runs its script or switches download sources`, { skip: process.platform !== 'linux' }, async () => {
+    const { result, stages, directoryExists, calls } = await fixture(`
+      const stages=[];
+      const result=await hub.install('acp:agy',event=>stages.push(event.stage));
+      const calls=fs.readFileSync(join(root,'calls'),'utf8').trim().split('\\n').map(JSON.parse);
+      const args=calls.find(call=>call.name==='curl').args;
+      console.log(JSON.stringify({result,stages,directoryExists:fs.existsSync(join(args[args.indexOf('-o')+1],'..'))}));
+    `, { failDownload: true, bridge });
+    assert.equal(result.ok, false);
+    assert.equal(stages.at(-1), 'failed');
+    assert.equal(directoryExists, false);
+    assert.deepEqual(calls.map(call => call.name), ['curl']);
+  });
 
-test('agy runs the official downloaded file with the fixed install directory and removes it', { skip: WINDOWS }, async () => {
-  const { result, scriptExists, calls } = await fixture(`
-    const result=await hub.install('acp:agy');
-    const calls=fs.readFileSync(join(root,'calls'),'utf8').trim().split('\\n').map(JSON.parse);
-    const args=calls.find(call=>call.name==='curl').args;
-    console.log(JSON.stringify({result,scriptExists:fs.existsSync(args[args.indexOf('-o')+1])}));
-  `);
-  assert.equal(result.ok, true);
-  assert.equal(scriptExists, false);
-  const curl = calls.find(call => call.name === 'curl');
-  const bash = calls.find(call => call.name === 'bash');
-  assert.ok(curl.args.includes('https://antigravity.google/cli/install.sh'));
-  assert.deepEqual(bash.args.slice(-2), ['-d', '/usr/local/bin']);
-});
+  test(`${bridge ? 'bridge' : 'host'} agy runs the official downloaded file with the fixed install directory and removes it`, { skip: process.platform !== 'linux' }, async () => {
+    const { result, stages, directoryExists, calls } = await fixture(`
+      const stages=[];
+      const result=await hub.install('acp:agy',event=>stages.push(event.stage));
+      const calls=fs.readFileSync(join(root,'calls'),'utf8').trim().split('\\n').map(JSON.parse);
+      const args=calls.find(call=>call.name==='curl').args;
+      console.log(JSON.stringify({result,stages,directoryExists:fs.existsSync(join(args[args.indexOf('-o')+1],'..'))}));
+    `, { bridge });
+    assert.equal(result.ok, true);
+    assert.equal(stages.at(-1), 'complete');
+    assert.equal(directoryExists, false);
+    assert.deepEqual(calls.map(call => call.name), ['curl', 'bash']);
+    const curl = calls.find(call => call.name === 'curl');
+    const bash = calls.find(call => call.name === 'bash');
+    assert.ok(curl.args.includes('https://antigravity.google/cli/install.sh'));
+    assert.equal(bash.args[0], curl.args[curl.args.indexOf('-o') + 1]);
+    assert.deepEqual(bash.args.slice(-2), ['-d', '/usr/local/bin']);
+  });
+
+  test(`${bridge ? 'bridge' : 'host'} agy script success still fails when detection cannot find the command`, { skip: process.platform !== 'linux' }, async () => {
+    const { result, stages, calls } = await fixture(`
+      const stages=[];
+      const result=await hub.install('acp:agy',event=>stages.push(event.stage));
+      console.log(JSON.stringify({result,stages}));
+    `, { skipCommand: 'agy', bridge });
+    assert.equal(result.ok, false);
+    assert.equal(stages.at(-1), 'failed');
+    assert.match(result.tail.join('\n'), /not found/i);
+    assert.deepEqual(calls.map(call => call.name), ['curl', 'bash']);
+  });
+}
