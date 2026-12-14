@@ -57,7 +57,7 @@ function dayMetric(day, index, lang) {
   const rain = day.rain === null ? null : Math.round(day.rain)
   const caption = rain === null
     ? cond[lang]
-    : lang === 'zh' ? `${cond.zh} · 降水 ${rain}%` : `${cond.en} · ${rain}% rain`
+    : lang === 'zh' ? `${cond.zh} · 降水 ${rain}%` : `${cond.en} · ${rain}% precipitation`
   const metric = { type: 'metric', label: dayLabel(day.date, index, lang), value: `${deg(day.high)} / ${deg(day.low)}`, caption }
   if (cond.alert || (rain !== null && rain >= 70)) metric.tone = 'warn'
   return metric
@@ -115,7 +115,7 @@ export function forecastText(forecast) {
   const lines = forecast.days.map((day) => {
     const cond = condition(day.code).en
     const temps = `high ${day.high === null ? '?' : Math.round(day.high)}°C, low ${day.low === null ? '?' : Math.round(day.low)}°C`
-    const rain = day.rain === null ? '' : `, ${Math.round(day.rain)}% chance of rain`
+    const rain = day.rain === null ? '' : `, ${Math.round(day.rain)}% chance of precipitation`
     return `${day.date}: ${cond}, ${temps}${rain}`
   })
   return [`Forecast for ${place} (source: Open-Meteo):`, ...lines].join('\n')

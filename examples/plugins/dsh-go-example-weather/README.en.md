@@ -6,7 +6,7 @@ A DSH plugin example: it registers a `weather_forecast` tool. The model reads pl
 
 | Days | Card |
 |---|---|
-| 1–3 | One number block per day: high / low, conditions, chance of rain; thunderstorms, heavy rain and rain ≥ 70 % use the warning tone |
+| 1–3 | One number block per day: high / low, conditions, chance of precipitation; thunderstorms, heavy rain and precipitation probability ≥ 70 % use the warning tone |
 | 4–7 | Today and tomorrow as number blocks, plus a temperature line |
 
 The card travels in `presentationMeta`: no bridge, no manifest. It shows on on-device, SSH and relay hosts alike and stays in the conversation history. The DSH web UI keeps showing its generic tool card.
