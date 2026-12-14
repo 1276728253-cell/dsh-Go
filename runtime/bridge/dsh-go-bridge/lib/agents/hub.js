@@ -24,7 +24,8 @@
 // and a cancellation of it stays fenced until the session is closed.
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { useInstalledClaudeSdk } from './claude-sdk.js';
+import { installationOf, installAgent } from './agent-install.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
@@ -66,9 +67,7 @@ export class AgentHub {
   #live = new Map();
   #opening = Promise.resolve();
   #closing = new Set();
-  #installing;
-  #installListeners = new Set();
-  #installProgress;
+  #installing = new Map();
   #stopInstall = new AbortController();
   #reaper;
   #load;
@@ -125,13 +124,10 @@ export class AgentHub {
       let detection = !refresh && cached?.cwd === cwd && cached.locale === host.locale()
         && Date.now() - cached.at < DETECT_TTL_MS ? cached.detection : undefined;
       if (detection === undefined) {
-        detection = await withTimeout(
-          backend.detect(host).catch(() => ({ installed: false })),
-          DETECT_TIMEOUT_MS,
-          { installed: false, hint: 'detection timed out' },
-        );
+        detection = await this.#detect(backend, host);
         this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
       }
+      const install = !detection.installed && installationOf(backend.id, module);
       return {
         id: backend.id,
         label: backend.descriptor.label,
@@ -139,42 +135,55 @@ export class AgentHub {
         ...detection,
         // Claude's login needs a browser callback on the host, which the App cannot give.
         ...(backend.id === 'claude' ? { loginInSession: false } : {}),
-        ...(backend.id === 'claude' && !detection.installed ? { install: { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION } } : {}),
+        ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
         resumable: backend.catalog !== undefined,
       };
     }));
     return rows;
   }
 
-  /** Install a backend's missing host component (only the Claude SDK today); every caller sees its progress. */
-  async install(backendId, onProgress) {
-    if (backendId !== 'claude') throw new AgentError('unsupported', `${backendId} has nothing to install`);
-    const { module } = await this.#backends();
-    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    if (onProgress) {
-      this.#installListeners.add(onProgress);
-      if (this.#installProgress) onProgress(this.#installProgress);
-    }
-    this.#installing ??= this.#installClaude(module).finally(() => { this.#installing = undefined; this.#installProgress = undefined; });
-    try {
-      return await this.#installing;
-    } finally {
-      this.#installListeners.delete(onProgress);
-    }
+  async #detect(backend, host) {
+    const detection = await withTimeout(
+      backend.detect(host).catch(() => ({ installed: false })),
+      DETECT_TIMEOUT_MS,
+      { installed: false, hint: 'detection timed out' },
+    );
+    return detection;
   }
 
-  async #installClaude(module) {
-    const result = await installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION, {
+  /** Each backend owns one install job; joining callers share only that job's progress. */
+  async install(backendId, onProgress) {
+    const { module, backends } = await this.#backends();
+    const backend = backends.get(backendId);
+    if (!backend || !installationOf(backendId, module)) throw new AgentError('unsupported', `${backendId} has nothing to install`);
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    let job = this.#installing.get(backendId);
+    if (!job) {
+      job = { listeners: new Set(), progress: undefined };
+      this.#installing.set(backendId, job);
+      job.promise = this.#installBackend(backend, module, job).finally(() => {
+        this.#detected.delete(backendId);
+        this.#installing.delete(backendId);
+      });
+    }
+    if (onProgress) {
+      job.listeners.add(onProgress);
+      if (job.progress) onProgress(job.progress);
+    }
+    try { return await job.promise; }
+    finally { job.listeners.delete(onProgress); }
+  }
+
+  async #installBackend(backend, module, job) {
+    const result = await installAgent(backend.id, module, this.#dataRoot, {
       signal: this.#stopInstall.signal,
+      verify: () => this.#detect(backend, this.#host(backend.id, process.cwd())),
       onProgress: progress => {
-        this.#installProgress = progress;
-        for (const listener of this.#installListeners) listener(progress);
+        job.progress = progress;
+        for (const listener of job.listeners) listener(progress);
       },
     });
-    if (result.ok && !this.#disposed) {
-      useInstalledClaudeSdk(module, this.#dataRoot);
-      this.#detected.delete('claude');
-    }
+    if (result.ok && !this.#disposed && backend.id === 'claude') useInstalledClaudeSdk(module, this.#dataRoot);
     return result;
   }
 
@@ -478,7 +487,7 @@ export class AgentHub {
     this.#disposed = true;
     clearInterval(this.#reaper);
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, this.#installing?.catch(() => {}), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();
