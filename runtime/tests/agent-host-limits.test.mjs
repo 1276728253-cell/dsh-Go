@@ -50,6 +50,25 @@ test('a phone runs two busy sessions and refuses a third', async t => {
   assert.equal(sessions.length, 2);
 });
 
+test('each phone launch marker keeps the standalone hub at two sessions and ten idle minutes', async t => {
+  for (const marker of ['DSH_GO_RUNTIME_ROOT', 'DSH_GO_OHOS_NATIVE_LIBRARY_DIR']) {
+    await t.test(marker, async t => {
+      const { hub, sessions } = fixture(t, { marker, status: 'running' });
+      await hub.start(create);
+      await hub.start(create);
+      await assert.rejects(hub.start(create), { code: 'too-many-sessions' });
+      assert.equal(sessions.length, 2);
+      for (const session of sessions) session.status = 'idle';
+      t.mock.timers.tick(9 * MINUTE);
+      await settle();
+      assert.deepEqual(sessions.map(session => session.status), ['idle', 'idle']);
+      t.mock.timers.tick(2 * MINUTE);
+      await settle();
+      assert.deepEqual(sessions.map(session => session.status), ['disposed', 'disposed']);
+    });
+  }
+});
+
 test('a phone retires an unobserved idle session after ten minutes, a computer after thirty', async t => {
   for (const [phone, minutes] of [[true, 10], [false, 30]]) {
     await t.test(phone ? 'phone' : 'computer', async t => {
