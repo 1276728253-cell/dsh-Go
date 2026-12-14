@@ -18,6 +18,8 @@ const cases = [
     'abc def\n', '-w 3', 'abc\n de\nf\n'],
   ['preserves a normally tracked blank',
     'ab cde\n', '-s -w 4', 'ab \ncde\n'],
+  ['preserves a carried tab in column mode',
+    'abc\tdef\n', '-s -w 3', 'abc\n\t\ndef\n'],
 ];
 
 for (const [name, input, options, expected] of cases) {
