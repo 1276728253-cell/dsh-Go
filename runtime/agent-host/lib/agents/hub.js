@@ -249,6 +249,7 @@ export class AgentHub {
       signal: this.#stopInstall.signal,
       verify: () => this.#detect(backend, this.#host(backend.id, process.cwd())),
       onProgress: progress => {
+        if (progress.stage === 'output') this.#logger?.debug?.(`agents[${backend.id}] install: ${progress.text}`);
         job.progress = progress;
         for (const listener of job.listeners) listener(progress);
       },
@@ -549,9 +550,9 @@ export class AgentHub {
   }
 
   /** Signs a backend's CLI in on this host, before any session (login.js). */
-  authBackend(backend, action, loginId) {
+  authBackend(backend, action, loginId, force = false) {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    return this.#login.auth(backend, action, loginId);
+    return this.#login.auth(backend, action, loginId, force);
   }
 
   async close(key) {
@@ -571,7 +572,7 @@ export class AgentHub {
     await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
-    loaded?.module.closeAllCodexHubs?.();
+    await loaded?.module.closeAllCodexHubs?.();
   }
 
   #describe(live) {
