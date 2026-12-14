@@ -28,6 +28,9 @@ class AgentBackendSection extends ConsumerStatefulWidget {
 
 class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
   String? _installing;
+
+  /// The installer's latest output line, shown under the row while it runs.
+  String? _progress;
   bool _showMore = false;
 
   @override
@@ -100,7 +103,9 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
         : backend.signInMissing
         ? (StatusTone.warn, l10n.agentBackendNeedsLogin)
         : (StatusTone.ok, l10n.agentBackendReady);
-    final subtitle = [if (backend.version != null) backend.version!, if (backend.acp) l10n.agentBackendAcp].join(' · ');
+    final subtitle = installing && _progress != null
+        ? _progress!
+        : [if (backend.version != null) backend.version!, if (backend.acp) l10n.agentBackendAcp].join(' · ');
     return _row(
       context,
       leading: _Monogram(backend),
@@ -176,19 +181,31 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
   Future<void> _install(AgentBackendInfo backend) async {
     final connection = ref.read(activeConnectionProvider).value;
     if (connection == null) return;
-    setState(() => _installing = backend.id);
+    setState(() {
+      _installing = backend.id;
+      _progress = null;
+    });
     final channel = connection.client.openAgentChannel();
+    final progress = channel.installProgress.listen((update) {
+      final line = update.text?.trim();
+      if (update.backend != backend.id || line == null || line.isEmpty || !mounted) return;
+      setState(() => _progress = line.length > 64 ? '${line.substring(0, 63)}…' : line);
+    });
     String? failure;
     try {
-      final tail = await channel.install(backend.id);
-      if (tail != null) failure = tail.isEmpty ? '' : tail.last;
+      final result = await channel.installBackend(backend.id);
+      if (!result.ok) failure = result.tail.isEmpty ? '' : result.tail.last;
     } catch (error) {
       failure = error is DshException ? error.message : '$error';
     } finally {
+      unawaited(progress.cancel());
       unawaited(channel.dispose());
     }
     if (!mounted) return;
-    setState(() => _installing = null);
+    setState(() {
+      _installing = null;
+      _progress = null;
+    });
     ref.read(agentBackendsRefreshProvider.notifier).refresh();
     final l10n = context.l10n;
     if (failure == null) Feel.finished();

@@ -586,6 +586,7 @@
   "agentLaneTools": "{count} tool uses",
   "agentLaneTokens": "{count} tokens",
   "agentSlashNewHint": "Start a new conversation; the current one stays on the Host",
+  "agentSlashLoginHint": "Sign this agent in to its account",
   "agentControlModel": "Model",
   "agentControlMode": "Permissions",
   "agentControlModeSemantics": "Permissions: {mode}",

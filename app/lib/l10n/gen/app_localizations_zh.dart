@@ -1914,6 +1914,9 @@ class L10nZh extends L10n {
   String get agentSlashNewHint => '开一段新对话，原来的留在主机上';
 
   @override
+  String get agentSlashLoginHint => '登录这个 Agent 的账号';
+
+  @override
   String get agentControlModel => '模型';
 
   @override

@@ -3608,6 +3608,12 @@ abstract class L10n {
   /// **'开一段新对话，原来的留在主机上'**
   String get agentSlashNewHint;
 
+  /// No description provided for @agentSlashLoginHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录这个 Agent 的账号'**
+  String get agentSlashLoginHint;
+
   /// No description provided for @agentControlModel.
   ///
   /// In zh, this message translates to:

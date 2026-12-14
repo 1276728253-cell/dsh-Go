@@ -1,28 +1,20 @@
 // Minimal RFC 6455 WebSocket server side (text messages, ping/pong, close; no extensions), so the
-// host stays dependency-free. Also exports a client-side frame encoder for the tests.
-import { createHash, randomBytes } from 'node:crypto';
+// host stays dependency-free.
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 
 const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
-/** Encodes one frame. Server frames are unmasked; pass `mask: true` for client frames. */
-export function encodeFrame(opcode, payload, { mask = false, fin = true } = {}) {
-  const body = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : (payload ?? Buffer.alloc(0));
+/** Encodes one unmasked, final server frame. */
+function encodeFrame(opcode, payload) {
+  const body = typeof payload === 'string' ? Buffer.from(payload, 'utf8') : payload;
   const len = body.length;
-  const head = [(fin ? 0x80 : 0) | opcode];
-  const m = mask ? 0x80 : 0;
-  if (len < 126) head.push(m | len);
-  else if (len < 65536) head.push(m | 126, len >> 8, len & 255);
-  else {
-    head.push(m | 127, 0, 0, 0, 0);
-    head.push((len >>> 24) & 255, (len >>> 16) & 255, (len >>> 8) & 255, len & 255);
-  }
-  if (!mask) return Buffer.concat([Buffer.from(head), body]);
-  const key = randomBytes(4);
-  const masked = Buffer.alloc(len);
-  for (let i = 0; i < len; i++) masked[i] = body[i] ^ key[i & 3];
-  return Buffer.concat([Buffer.from(head), key, masked]);
+  const head = [0x80 | opcode];
+  if (len < 126) head.push(len);
+  else if (len < 65536) head.push(126, len >> 8, len & 255);
+  else head.push(127, 0, 0, 0, 0, (len >>> 24) & 255, (len >>> 16) & 255, (len >>> 8) & 255, len & 255);
+  return Buffer.concat([Buffer.from(head), body]);
 }
 
 /**
@@ -76,18 +68,10 @@ export class WsConnection extends EventEmitter {
     if (head && head.length > 0) queueMicrotask(() => this.#onData(head));
   }
 
-  get bufferedAmount() {
-    return this.#socket.writableLength ?? 0;
-  }
-
   send(text) {
     if (this.closed) return false;
     this.#socket.write(encodeFrame(0x1, text));
     return true;
-  }
-
-  ping(payload = '') {
-    if (!this.closed) this.#socket.write(encodeFrame(0x9, payload));
   }
 
   close(code = 1000, reason = '') {
@@ -164,7 +148,6 @@ export class WsConnection extends EventEmitter {
   }
 
   #frame(fin, opcode, payload) {
-    this.emit('activity');
     switch (opcode) {
       case 0x0: case 0x1: {
         if (opcode === 0x1 && this.#fragments.length > 0) return this.close(1002, 'unexpected text frame');
@@ -195,7 +178,7 @@ export class WsConnection extends EventEmitter {
         return;
       }
       case 0x9: this.#socket.write(encodeFrame(0xa, payload)); return;
-      case 0xa: this.emit('pong'); return;
+      case 0xa: return;
       default: return this.close(1002, 'unknown opcode');
     }
   }
