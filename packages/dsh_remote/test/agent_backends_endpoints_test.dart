@@ -208,6 +208,36 @@ void main() {
     });
   }
 
+  test('detach invalidates an attach waiting for the channel loss notification', () async {
+    final f = _Fixture();
+    await f.channel.attach(_key);
+    await f.channel.attach('codex/other');
+    await _turn();
+    final finished = Completer<void>();
+    f.host.afterClose = () => scheduleMicrotask(() {
+      final pending = f.channel.attach(_key);
+      final rejected = expectLater(pending, throwsA(isA<DshClosedException>()));
+      unawaited(() async {
+        try {
+          await f.channel.detach(_key);
+          await rejected;
+          finished.complete();
+        } catch (error, stack) {
+          finished.completeError(error, stack);
+        }
+      }());
+    });
+    final rpc = f.rpcs.single;
+    rpc.failWatch(rpc.watches.entries.singleWhere((entry) => entry.value == _key).key);
+    await finished.future;
+    await _turn();
+    expect(rpc.watches, isEmpty);
+    expect(rpc.requests.where((request) => request.$1 == 'harness.remote.stream.open' &&
+        request.$2['endpoint'] == _watch), hasLength(2));
+    expect(f.host.opens, 0);
+    expect(f.host.submissions, 0);
+  });
+
   test('disposing while open is in flight does not start a late watch or repeat open', () async {
     final f = _Fixture(), hold = _Gate();
     f.host.holdReply = hold;
