@@ -27,6 +27,7 @@ import 'mux.dart';
 import 'session_api.dart';
 
 part 'agent_backends_remote.dart';
+part 'agent_host_ops.dart';
 
 const agentBackendsPath = '/dsh-go/v1/agent-backends';
 const agentBackendsChannelPath = '$agentBackendsPath/channel';
@@ -108,6 +109,24 @@ AgentTurnTarget? _turnOf(JsonMap map) {
   return instanceId == null || token == null ? null : (instanceId: instanceId, turnToken: token);
 }
 
+/// The Host's latest whole session report; replace it rather than adding it.
+class AgentSessionCost {
+  const AgentSessionCost({required this.amount, required this.currency, required this.source});
+
+  static AgentSessionCost? fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    final amount = asNum(map['amount']);
+    final currency = asString(map['currency']);
+    final source = asString(map['source']);
+    if (amount == null || !amount.isFinite || currency == null || source == null) return null;
+    return AgentSessionCost(amount: amount, currency: currency, source: source);
+  }
+
+  final num amount;
+  final String currency;
+  final String source;
+}
+
 class AgentLiveSession {
   const AgentLiveSession({
     required this.key,
@@ -118,6 +137,7 @@ class AgentLiveSession {
     this.model,
     this.title,
     this.turn,
+    this.cost,
   });
 
   factory AgentLiveSession.fromJson(Object? json) {
@@ -131,11 +151,15 @@ class AgentLiveSession {
       model: asString(map['model']),
       title: asString(map['title']),
       turn: _turnOf(map),
+      cost: AgentSessionCost.fromJson(map['cost']),
     );
   }
 
   /// The turn running when this was read.
   final AgentTurnTarget? turn;
+
+  /// Null when the Host has no report, including older Hosts that omit it.
+  final AgentSessionCost? cost;
 
   /// `<backendId>/<sessionId>`: the handle the channel addresses it by.
   final String key;
@@ -376,12 +400,13 @@ sealed class AgentChannelPush {
 
 /// New events of an attached session.
 final class AgentEventsPush extends AgentChannelPush {
-  const AgentEventsPush(this.key, this.events, {this.turn});
+  const AgentEventsPush(this.key, this.events, {this.turn, this.cost});
   final String key;
   final List<JsonMap> events;
 
   /// The turn running after these events (null: none).
   final AgentTurnTarget? turn;
+  final AgentSessionCost? cost;
 }
 
 /// The session ended on the Host (`ended`) or was closed (`closed`).
@@ -405,12 +430,16 @@ class AgentChannel {
   final Future<WebSocket> Function()? _connect;
   final _AgentRemoteChannel? _remote;
   final _pushes = StreamController<AgentChannelPush>.broadcast();
+  final _installProgress = StreamController<AgentInstallProgress>.broadcast();
   final _pending = <int, Completer<Object?>>{};
   Future<WebSocket>? _socket;
   var _nextId = 1;
   var _closed = false;
 
   Stream<AgentChannelPush> get pushes => _remote?.pushes ?? _pushes.stream;
+
+  /// WS installation updates; Remote installs currently return only their final result.
+  Stream<AgentInstallProgress> get installProgress => _installProgress.stream;
 
   Future<AgentBackendsSnapshot> list({String lang = 'zh', bool refresh = false}) async =>
       AgentBackendsSnapshot.fromJson(await request('list', {'lang': lang, 'refresh': refresh}));
@@ -525,11 +554,31 @@ class AgentChannel {
     asMapOrEmpty(await request('commands', {'key': key}))['commands'],
   ).map(AgentCommand.fromJson).toList(growable: false);
 
-  /// Installs a backend's missing Host component (the Claude SDK); returns
-  /// npm's last lines on failure.
+  /// Polls explicitly; the client does not start a login or repeat it on reconnect.
+  Future<AgentBackendAuthView> backendAuthStatus(String backend, {String? loginId}) async => AgentBackendAuthView.fromJson(
+    await request('auth', {'backend': backend, 'action': 'status', 'loginId': ?loginId}));
+
+  Future<AgentBackendAuthView> loginBackend(String backend) async =>
+      AgentBackendAuthView.fromJson(await request('auth', {'backend': backend, 'action': 'login'}));
+
+  Future<AgentBackendAuthView> cancelBackendLogin(String backend, String loginId) async =>
+      AgentBackendAuthView.fromJson(await request('auth', {'backend': backend, 'action': 'cancel', 'loginId': loginId}));
+
+  Future<List<AgentCustomAgent>> customAgents() async => asListOrEmpty(asMapOrEmpty(await request('custom-agents', {}))['agents'])
+      .map(AgentCustomAgent.fromJson).toList(growable: false);
+
+  Future<AgentCustomAgent> addCustomAgent({required String label, required String command, required List<String> args}) async =>
+      AgentCustomAgent.fromJson(await request('custom-agent-add', {'agent': {'label': label, 'command': command, 'args': args}}));
+
+  Future<void> removeCustomAgent(String id) => request('custom-agent-remove', {'backend': id});
+
+  Future<AgentInstallResult> installBackend(String backend) async => AgentInstallResult.fromJson(
+    await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));
+
+  /// Installs a backend's missing Host component; null on success, output tail on failure.
   Future<List<String>?> install(String backend) async {
-    final result = asMapOrEmpty(await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));
-    return result['ok'] == true ? null : asStringList(result['tail']);
+    final result = await installBackend(backend);
+    return result.ok ? null : result.tail;
   }
 
   Future<Object?> request(
@@ -589,10 +638,13 @@ class AgentChannel {
             asString(message['key']) ?? '',
             asListOrEmpty(message['events']).map(asMapOrEmpty).toList(growable: false),
             turn: _turnOf(message),
+            cost: AgentSessionCost.fromJson(message['cost']),
           ),
         );
       case 'closed':
         _pushes.add(AgentClosedPush(asString(message['key']) ?? '', asString(message['reason']) ?? 'closed'));
+      case 'install-progress':
+        _installProgress.add(AgentInstallProgress.fromJson(message));
     }
   }
 
@@ -615,7 +667,7 @@ class AgentChannel {
     } catch (_) {
       // It never connected: nothing to close.
     }
-    await _pushes.close();
+    await Future.wait([_pushes.close(), _installProgress.close()]);
   }
 }
 
