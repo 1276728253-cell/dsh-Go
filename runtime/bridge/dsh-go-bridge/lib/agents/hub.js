@@ -302,6 +302,7 @@ export class AgentHub {
   }
 
   #receive(live, batch) {
+    if (this.#live.get(live.key) !== live) return;
     live.lastActive = Date.now();
     const events = batch.map(event => this.#relay(live, event));
     for (const event of events) {
