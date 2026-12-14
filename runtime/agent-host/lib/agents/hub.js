@@ -72,6 +72,7 @@ export class AgentHub {
   #tokens;
   #custom;
   #detected = new Map();
+  #detecting = new Set();
   #live = new Map();
   #opening = Promise.resolve();
   #closing = new Set();
@@ -171,8 +172,12 @@ export class AgentHub {
   }
 
   #detect(backend, host) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    const detecting = backend.detect(host).catch(() => ({ installed: false }))
+      .finally(() => this.#detecting.delete(detecting));
+    this.#detecting.add(detecting);
     return withTimeout(
-      backend.detect(host).catch(() => ({ installed: false })),
+      detecting,
       this.#phone && kindOf(backend.id) === 'acp' ? PHONE_ACP_DETECT_TIMEOUT_MS : DETECT_TIMEOUT_MS,
       { installed: false, hint: 'detection timed out' },
     );
@@ -580,7 +585,7 @@ export class AgentHub {
     this.#disposed = true;
     clearInterval(this.#reaper);
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, ...this.#detecting, ...[...this.#installing.values()].map(job => job.promise.catch(() => {})), this.#login.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     await loaded?.module.closeAllCodexHubs?.();
