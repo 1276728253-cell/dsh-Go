@@ -117,7 +117,11 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
         : (StatusTone.ok, l10n.agentBackendReady);
     final subtitle = installing && _progress != null
         ? _progress!
-        : [if (backend.version != null) backend.version!, if (backend.acp) l10n.agentBackendAcp].join(' · ');
+        : [
+            if (backend.version != null) backend.version!,
+            if (backend.acp) l10n.agentBackendAcp,
+            if (backend.apiKey case final key?) 'API Key · ${key.name}',
+          ].join(' · ');
     return _row(
       context,
       leading: AgentMark(id: backend.id, label: backend.label),

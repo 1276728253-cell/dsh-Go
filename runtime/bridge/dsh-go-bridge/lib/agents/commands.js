@@ -66,6 +66,23 @@ export function createAgentCommands(hub, {
       await hub.removeCustomAgent(str(message.backend, 128) ?? '');
       return {};
     },
+    async 'api-keys'(message) {
+      return hub.apiKeys(str(message.backend, 128) ?? '');
+    },
+    async 'api-key-save'(message) {
+      const { name, baseUrl, key, model } = message;
+      return hub.saveApiKey(str(message.backend, 128) ?? '', { name, baseUrl, key, model });
+    },
+    // `keyId`, not `id`: `id` is the channel request's own.
+    async 'api-key-use'(message) {
+      // null: back to the account sign-in.
+      const keyId = message.keyId === null ? null : str(message.keyId, 128);
+      if (keyId === undefined) throw bad('keyId must be a key id or null');
+      return hub.useApiKey(str(message.backend, 128) ?? '', keyId);
+    },
+    async 'api-key-remove'(message) {
+      return hub.removeApiKey(str(message.backend, 128) ?? '', str(message.keyId, 128) ?? '');
+    },
     async list(message) {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true }), live: hub.liveSessions() };
     },

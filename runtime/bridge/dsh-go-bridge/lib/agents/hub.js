@@ -28,6 +28,7 @@ import { useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
+import { activeApiKey, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
@@ -67,6 +68,8 @@ export class AgentHub {
   #idleMs;
   #phone;
   #module;
+  #vendor;
+  #tokens;
   #custom;
   #detected = new Map();
   #live = new Map();
@@ -99,6 +102,7 @@ export class AgentHub {
 
   async #backends() {
     this.#module ??= this.#load().then(async module => {
+      this.#vendor = module;
       useInstalledClaudeSdk(module, this.#dataRoot);
       const specs = [...module.ACP_PRESETS, ...await this.#custom.list()];
       const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
@@ -110,17 +114,26 @@ export class AgentHub {
     return this.#module;
   }
 
+  #dataDir(backendId) {
+    return join(this.#dataRoot, 'backends', backendId.replace(/[^A-Za-z0-9._-]/g, '-'));
+  }
+
+  #debug = message => this.#logger?.debug?.(`agents: ${cleanAgentDiagnostic(message)}`);
+
   #host(backendId, cwd, locale, mcpServers) {
     const logger = this.#logger;
+    const hub = this;
     return {
       cwd,
       mcpServers,
       // proot has neither bubblewrap nor Landlock.
       ...(this.#phone ? { sandboxAvailable: false } : {}),
-      dataDir: join(this.#dataRoot, 'backends', backendId.replace(/[^A-Za-z0-9._-]/g, '-')),
+      dataDir: this.#dataDir(backendId),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
-      debug: message => logger?.debug?.(`agents: ${cleanAgentDiagnostic(message)}`),
+      // The DSH credential store, opened when a backend asks: Codex reads an API key's token (api-keys.js) here.
+      get tokenStore() { return hub.#tokens ??= hub.#vendor.fileChannelTokens(undefined, hub.#debug); },
+      debug: this.#debug,
       warn: message => logger?.warn?.(`agents: ${cleanAgentDiagnostic(message)}`),
       stderr: line => logger?.debug?.(`agents[${backendId}]: ${cleanAgentDiagnostic(line)}`),
     };
@@ -139,6 +152,7 @@ export class AgentHub {
         this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
       }
       const install = !detection.installed && installationOf(backend.id, module);
+      const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id)) : undefined;
       return {
         id: backend.id,
         label: backend.descriptor.label,
@@ -148,6 +162,8 @@ export class AgentHub {
         // Claude's login needs a browser callback on the host, which the App cannot give.
         ...(backend.id === 'claude' ? { loginInSession: false } : {}),
         ...(install ? { install: { kind: install.kind, version: install.version } } : {}),
+        // What new sessions run on instead of the account sign-in.
+        ...(apiKey ? { apiKey } : {}),
         resumable: backend.catalog !== undefined,
       };
     }));
@@ -178,6 +194,31 @@ export class AgentHub {
     await this.#custom.remove(id);
     backends.delete(id);
     this.#detected.delete(id);
+  }
+
+  /** The API keys Claude Code or Codex can run on instead of an account (api-keys.js). */
+  async apiKeys(backendId) {
+    return listApiKeys((await this.#backends()).module, backendId, this.#dataDir(backendId), this.#debug);
+  }
+
+  async saveApiKey(backendId, raw) {
+    return this.#changeApiKeys(backendId, (module, dir) => saveApiKey(module, backendId, dir, raw, this.#debug));
+  }
+
+  /** `id` null goes back to the account sign-in. */
+  async useApiKey(backendId, id) {
+    return this.#changeApiKeys(backendId, (module, dir) => useApiKey(module, backendId, dir, id, this.#debug));
+  }
+
+  async removeApiKey(backendId, id) {
+    return this.#changeApiKeys(backendId, (module, dir) => removeApiKey(module, backendId, dir, id, this.#debug));
+  }
+
+  async #changeApiKeys(backendId, change) {
+    const result = change((await this.#backends()).module, this.#dataDir(backendId));
+    // Detection read the route this change replaced.
+    this.#detected.delete(backendId);
+    return result;
   }
 
   /** Each backend owns one install job; joining callers share only that job's progress. */

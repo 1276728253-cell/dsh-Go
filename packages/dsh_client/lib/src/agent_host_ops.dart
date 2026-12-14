@@ -29,6 +29,41 @@ class AgentBackendAuthView {
   final String? error;
 }
 
+/// An API key Claude Code or Codex can run on instead of an account sign-in.
+/// The Host never sends the key back: [keyTail] is its last four characters.
+class AgentApiKey {
+  const AgentApiKey({required this.id, required this.name, this.baseUrl, this.model, this.keyTail});
+
+  factory AgentApiKey.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return AgentApiKey(id: asString(map['id']) ?? '', name: asString(map['name']) ?? '', baseUrl: asString(map['baseUrl']),
+      model: asString(map['model']), keyTail: asString(map['keyTail']));
+  }
+
+  final String id;
+  final String name;
+  final String? baseUrl;
+  final String? model;
+  final String? keyTail;
+}
+
+/// A backend's saved API keys; [active] null: new sessions use the account sign-in.
+class AgentApiKeys {
+  const AgentApiKeys({required this.backend, this.active, this.keys = const []});
+
+  factory AgentApiKeys.fromJson(Object? json) {
+    final map = asMapOrEmpty(json);
+    return AgentApiKeys(backend: asString(map['backend']) ?? '', active: asString(map['active']),
+      keys: asListOrEmpty(map['keys']).map(AgentApiKey.fromJson).toList(growable: false));
+  }
+
+  final String backend;
+  final String? active;
+  final List<AgentApiKey> keys;
+
+  AgentApiKey? get current => keys.where((key) => key.id == active).firstOrNull;
+}
+
 class AgentCustomAgent {
   const AgentCustomAgent({required this.id, required this.label, required this.command, required this.args});
 

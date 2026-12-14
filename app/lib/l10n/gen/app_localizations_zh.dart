@@ -1742,6 +1742,110 @@ class L10nZh extends L10n {
   String get activityTipOhosWidget => '加伙伴小屋桌面卡片，一键进小屋';
 
   @override
+  String get agentApiKeyUseAccount => '用账号登录';
+
+  @override
+  String get agentApiKeyAccountSignedIn => '已登录';
+
+  @override
+  String get agentApiKeyAccountOnHost => '在主机上运行 claude login';
+
+  @override
+  String get agentApiKeyAccountBrowser => '用浏览器登录 ChatGPT 账号';
+
+  @override
+  String get agentApiKeyUse => '用 API Key';
+
+  @override
+  String get agentApiKeyAdd => '再添加一个 API Key';
+
+  @override
+  String get agentApiKeyClaudeHint => 'Anthropic 官方，或 DeepSeek、Kimi、智谱等兼容服务';
+
+  @override
+  String get agentApiKeyCodexHint => 'OpenAI 官方，或兼容 Responses 接口的服务';
+
+  @override
+  String agentApiKeyChoose(String name) {
+    return '$name 还没登录。可以用账号登录，也可以填一个 API Key。';
+  }
+
+  @override
+  String agentApiKeyInUse(String key) {
+    return '正在用 API Key $key';
+  }
+
+  @override
+  String get agentApiKeyAccountInUse => '正在用账号登录';
+
+  @override
+  String get agentApiKeyNewChatsOnly => '换了以后，新开的对话才会用；已经开着的对话不变。';
+
+  @override
+  String agentApiKeySwitched(String name) {
+    return '之后新开的对话会用 $name 的 API Key';
+  }
+
+  @override
+  String agentApiKeySwitchFailed(String reason) {
+    return '没能切换：$reason';
+  }
+
+  @override
+  String agentApiKeyRemoveTitle(String name) {
+    return '删除 $name 的 API Key？';
+  }
+
+  @override
+  String get agentApiKeyRemoveBody => '主机上保存的 Key 会一起删掉，已经开着的对话不受影响。';
+
+  @override
+  String get agentApiKeyProvider => '服务';
+
+  @override
+  String get agentApiKeyOfficial => '官方';
+
+  @override
+  String get agentApiKeyCustom => '自定义';
+
+  @override
+  String get agentApiKeyCustomClaudeHint => '兼容 Anthropic 接口的地址';
+
+  @override
+  String get agentApiKeyCustomCodexHint => '兼容 OpenAI Responses 接口的地址';
+
+  @override
+  String get agentApiKeyUrlInvalid => '地址要以 https:// 开头，不能带账号、查询参数或 Key';
+
+  @override
+  String get agentApiKeyMissing => '填一下 API Key';
+
+  @override
+  String get agentApiKeyInvalid => 'Key 里不能有空格或中文字符';
+
+  @override
+  String get agentApiKeyStaysOnHost => '只保存在主机上，保存后不会再显示';
+
+  @override
+  String agentApiKeyReplaces(String tail) {
+    return '会替换已保存的 Key（$tail）';
+  }
+
+  @override
+  String get agentApiKeyModel => '模型（可选）';
+
+  @override
+  String get agentApiKeyModelHint => '留空用服务的默认模型';
+
+  @override
+  String get agentApiKeySaving => '正在保存…';
+
+  @override
+  String agentApiKeySaveFailed(String reason) {
+    return '没能保存：$reason';
+  }
+
+  @override
   String get agentBackendGroup => 'Agent 引擎';
 
   @override
