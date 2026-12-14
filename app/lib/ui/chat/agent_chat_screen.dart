@@ -18,7 +18,6 @@ import '../common/fluid_bits.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
-import '../features/feature_format.dart';
 import '../pets/pet_perch.dart';
 import '../pets/pet_stage.dart';
 import '../settings/settings_widgets.dart';
@@ -27,6 +26,7 @@ import '../theme/theme.dart';
 import '../share/share_entry.dart' show AgentShareScope;
 import 'agent/agent_docks.dart';
 import 'agent/agent_empty_state.dart';
+import 'agent/agent_history_sheet.dart';
 import 'agent/agent_lane_page.dart';
 import 'agent/agent_session_sheet.dart';
 import 'agent_chat_list.dart';
@@ -337,7 +337,7 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                       backendId: view.backendId,
                       label: label,
                       opening: view.opening,
-                      onHistory: () => _showHistory(context, label),
+                      onHistory: () => unawaited(showAgentHistorySheet(context, label: label)),
                       onSuggestion: _suggest,
                     ),
                   )
@@ -381,8 +381,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
                       unawaited(controller.newChat());
                     }
                   : null,
-              onTitleTap: () => _showHistory(context, label),
+              onTitleTap: () => unawaited(showAgentHistorySheet(context, label: label)),
               trailing: AgentSessionPill(view: view),
+              dshSession: false,
             ),
             palette: PopScope<Object?>(
               canPop: palette == null,
@@ -492,26 +493,6 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
     final mode = view.mode;
     if (view.capabilities.modes.isEmpty || mode == null || mode == 'default') return false;
     return mode != 'auto' || view.backendId == 'claude';
-  }
-
-  void _showHistory(BuildContext context, String label) {
-    final connection = ref.read(activeConnectionProvider).value;
-    final backend = ref.read(agentChatProvider).backendId;
-    if (connection == null || backend.isEmpty) return;
-    unawaited(
-      showAppSheet<void>(
-        context,
-        isScrollControlled: true,
-        builder: (sheet) => _HistorySheet(
-          label: label,
-          load: connection.client.agentBackendSessions(backend),
-          onPick: (summary) {
-            Navigator.of(sheet).pop();
-            unawaited(ref.read(agentChatProvider.notifier).resume(summary));
-          },
-        ),
-      ),
-    );
   }
 }
 
@@ -669,81 +650,6 @@ class _RunStripSlotState extends State<_RunStripSlot> with SingleTickerProviderS
                   valueListenable: occupied,
                   builder: (context, on, _) => ActivityStrip(activity: strip, whale: on != PerchKind.strip),
                 ),
-        ),
-      ),
-    );
-  }
-}
-
-class _HistorySheet extends StatelessWidget {
-  const _HistorySheet({required this.label, required this.load, required this.onPick});
-
-  final String label;
-  final Future<List<AgentSessionSummary>> load;
-  final ValueChanged<AgentSessionSummary> onPick;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = context.l10n;
-    final colors = DshColors.of(context);
-    return SafeArea(
-      top: false,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.8),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetTitleBar(l10n.agentBackendHistoryTitle(label)),
-            Flexible(
-              child: FutureBuilder<List<AgentSessionSummary>>(
-                future: load,
-                builder: (context, snapshot) {
-                  final sessions = snapshot.data;
-                  final message = snapshot.hasError
-                      ? l10n.agentBackendHistoryFailed
-                      : sessions == null
-                      ? null
-                      : sessions.isEmpty
-                      ? l10n.agentBackendHistoryEmpty
-                      : null;
-                  if (sessions == null && message == null) {
-                    return const Padding(
-                      padding: EdgeInsets.all(32),
-                      child: Center(child: CircularProgressIndicator.adaptive()),
-                    );
-                  }
-                  if (message != null) {
-                    return Padding(
-                      padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-                      child: Text(
-                        message,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: colors.textTertiary),
-                      ),
-                    );
-                  }
-                  return SingleChildScrollView(
-                    child: SheetGroup(
-                      margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                      children: [
-                        for (final session in sessions!)
-                          SettingsTile(
-                            title: session.title.isEmpty ? l10n.commonNewChat : session.title,
-                            titleMaxLines: 2,
-                            subtitle: [
-                              if (session.updatedAt != null) formatWhen(session.updatedAt!),
-                              if (session.cwd.isNotEmpty) session.cwd,
-                            ].join(' · '),
-                            onTap: () => onPick(session),
-                          ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          ],
         ),
       ),
     );
