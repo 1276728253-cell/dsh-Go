@@ -49,7 +49,7 @@ open/attach 成功的 result 包含 key、backendId、sessionId、instanceId、a
 
 主机先订阅后端事件并暂存，再等待 history。设历史中最大 seq 为 H：先接纳 history，丢弃暂存中 seq≤H 的事件，其余按到达顺序接纳；无 seq 的事件按原合同保留，不冒充已经有统一去重身份。此后切入 live 接收，不在 history 与 subscribe 之间留下丢事件的空窗。
 
-每次 attach 建立自己的快照/增量边界：先排好快照，再释放期间暂存的增量。WebSocket open/attach 先发送成功回执，后发送该订阅的 push；Relay watch 第一项为 `{op:'attached',...snapshot}`，之后才是 events/closed。同 key 后来的 attach、detach、close 会撤销尚未完成的旧 attach；清理期间的新 attach 也必须先让旧 Down 通知到达。
+每次 attach 建立自己的快照/增量边界：先排好快照，再释放期间暂存的增量。WebSocket open/attach 先发送成功回执，后发送该订阅的 push；Relay watch 第一项为 `{op:'attached',...snapshot}`，之后才是 events/closed。在同一观察者 channel 内，同 key 后来的 attach、detach、close 会撤销尚未完成的旧 attach；清理期间的新 attach 也必须先让旧 Down 通知到达。独立观察者的订阅互不替代。
 
 Relay open 的 unary 返回到 watch 首帧之间可能发生事件，所以 watch 首快照是该时刻的完整保留视图。客户端用它替换旧视图，不把两份快照简单串接。open 已成功、后续 watch 失败时，主机上的 live 不会被自动关闭。客户端需通过 live 列表核对并显式 attach，不能把这次 open 当作从未执行。
 
@@ -108,7 +108,7 @@ WebSocket 安装进度使用 `{op:'install-progress',requestId,backend,stage,...
 
 ## 7. 日志、图片与费用的不同生命周期
 
-保留日志删除已结算 attempt 的临时 assistant.delta；tool.result 只清理同 callId、同 parentCallId lane 的临时 tool.output。日志最多保留20,000项，所以 attach 得到的是保留窗口，不是无限历史。输入身份登记与费用报告不随此数组裁剪丢失。
+保留日志删除已结算 attempt 的临时 assistant.delta；tool.result 只清理同 callId、同 parentCallId lane 的临时 tool.output。live 批次发布时将日志裁到20,000项；初始 history 目前按后端返回完整接纳，不能把这个数当作日志内存或首快照的硬上限。attach 得到的是当时的保留视图，不保证无限历史。输入身份登记与费用报告不随此数组裁剪丢失。
 
 事件图片只暴露元数据；实际字节按当前 key/id 读取，最多记住本会话最近200个图片引用。输入遵守后端声明与桥的传输上限，临时文件保留到明确拒绝或会话清理；未知结果不能当作已经不再读取图片。精确媒体类型、尺寸和字节限制见[桥契约](bridge-contract.md)。
 
@@ -120,7 +120,7 @@ cost 信封供客户端替换自己的会话摘要，不生成新的 usage 事�
 
 ## 8. 自定义 ACP 与授权边界
 
-owner 可通过 `custom-agents`、`custom-agent-add`、`custom-agent-remove` 查询和维护本机配置；字段与错误见[桥契约](bridge-contract.md)。配置只有 label、command、args，后端 ID 由主机分配并持久保存。添加不立即执行命令；常规检测和 open 才使用公开 ACP 工厂。
+owner 可通过 `custom-agents`、`custom-agent-add`、`custom-agent-remove` 查询和维护本机配置；字段与错误见[桥契约](bridge-contract.md)。配置只有 label、command、args，后端 ID 由主机分配并持久保存。添加保存配置并通过公开 ACP 工厂构造后端对象，不执行外部命令；常规检测和 open 才执行命令。
 
 删除注册不会关闭已经运行的会话；仍可 attach 或 resume 到同一个 live 实例，新建进程则拒绝。配置读写串行，写失败保留上一份内存注册，损坏文件不会被自动清空。这三项操作进入共享 commands 表；不同载体仍须通过各自 owner 准入，Remote Host 的部署支持是独立条件。
 
