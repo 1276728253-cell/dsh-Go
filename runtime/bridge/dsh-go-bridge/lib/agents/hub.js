@@ -72,9 +72,11 @@ export class AgentHub {
   #stopInstall = new AbortController();
   #reaper;
   #load;
+  #mcpServers;
   #disposed = false;
 
-  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load } = {}) {
+  /** `mcpServers(cwd)`: the host's MCP servers a session opened in `cwd` gets (dsh-ask.js). */
+  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     const phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
     this.#dataRoot = dataRoot;
@@ -83,6 +85,7 @@ export class AgentHub {
     this.#maxLive = maxLive ?? (phone ? 2 : 4);
     this.#idleMs = idleMs ?? (phone ? 10 : 30) * 60_000;
     this.#load = load ?? (() => import(VENDOR.href));
+    this.#mcpServers = mcpServers;
     this.#reaper = setInterval(() => this.#reap(), 60_000);
     this.#reaper.unref?.();
   }
@@ -99,10 +102,11 @@ export class AgentHub {
     return this.#module;
   }
 
-  #host(backendId, cwd, locale) {
+  #host(backendId, cwd, locale, mcpServers) {
     const logger = this.#logger;
     return {
       cwd,
+      mcpServers,
       dataDir: join(this.#dataRoot, 'backends', backendId.replace(/[^A-Za-z0-9._-]/g, '-')),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
@@ -215,7 +219,8 @@ export class AgentHub {
     }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
-    const session = await backend.open(target, this.#host(backendId, cwd, locale));
+    const mcpServers = await this.#mcpServers?.(cwd);
+    const session = await backend.open(target, this.#host(backendId, cwd, locale, mcpServers));
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
       // The backend resolved the target to a session that is already live.
