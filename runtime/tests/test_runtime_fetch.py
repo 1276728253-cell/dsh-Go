@@ -504,6 +504,27 @@ os.execv(os.environ["LOCK_TEST_MV"], ["mv", *sys.argv[1:]])
             with self.subTest(kind=kind):
                 self.assert_first_lock_retries(kind, "rename")
 
+    def test_default_guest_inputs_include_the_agy_downloader(self):
+        for arch in ("arm64", "amd64"):
+            with self.subTest(arch=arch):
+                lock = json.loads((SCRIPT.parent / "locks" / f"ubuntu-noble-{arch}.json").read_text())
+                provided = {}
+                for package in lock["packages"]:
+                    name = Path(package["filename"]).name
+                    cached = self.cache / "ubuntu" / "debs" / name
+                    cached.parent.mkdir(parents=True, exist_ok=True)
+                    body = f"local payload for {name}\n"
+                    cached.write_text(body)
+                    package["sha256"] = self.digest(body)
+                    provided[str(cached)] = package["package"]
+                (self.locks / f"ubuntu-noble-{arch}.json").write_text(json.dumps(lock))
+                # Exercise default selection, not the fixture's explicit package override.
+                result = self.run_shell(self.deb_inputs_entry(), {"TEST_ARCH": arch, "UBUNTU_EXTRA": ""})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                selected = [provided[path] for path in result.stdout.splitlines()]
+                self.assertIn("curl", selected, "agy installation invokes curl inside the guest")
+                self.assertEqual(self.calls(), [])
+
     def test_existing_locks_use_fixed_basename_for_both_architectures(self):
         for arch, mirror in (("amd64", "https://mirrors.tuna.tsinghua.edu.cn/ubuntu"),
                              ("arm64", "https://mirrors.tuna.tsinghua.edu.cn/ubuntu-ports")):
