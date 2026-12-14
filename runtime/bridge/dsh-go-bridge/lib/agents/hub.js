@@ -170,17 +170,18 @@ export class AgentHub {
     const buffered = [];
     let seeding = true;
     try {
-      // This ordering needs history to cut its seed before subscribe.
-      // The public contract must define that cut before this can be relied on.
-      const history = session.history();
       live.unsubscribe = session.subscribe(batch => {
         if (seeding) buffered.push(batch);
         else this.#receive(live, batch);
       });
-      const seed = await history;
+      const seed = await session.history();
       if (this.#live.get(key) !== live) throw new AgentError('not-live', 'the session closed while its history was loading');
+      const watermark = seed.reduce((max, event) => event.seq === undefined ? max : Math.max(max, event.seq), -Infinity);
       live.log.push(...seed.map(event => this.#relay(live, event)));
-      for (const batch of buffered) this.#receive(live, batch);
+      for (const batch of buffered) {
+        const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
+        if (fresh.length) this.#receive(live, fresh);
+      }
       buffered.length = 0;
       seeding = false;
       if (this.#live.get(key) !== live) throw new AgentError('not-live', 'the session ended while its history was loading');

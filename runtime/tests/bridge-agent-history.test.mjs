@@ -1,4 +1,4 @@
-// Capture history and subscribe without yielding; replay the seed before buffered live events.
+// Subscribe before history; replay the seed before live events above its sequence watermark.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
