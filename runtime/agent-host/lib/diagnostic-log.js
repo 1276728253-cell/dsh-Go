@@ -68,7 +68,8 @@ export function createDiagnosticLog(dataRoot, stderr) {
   }
 
   function schedule() {
-    running ??= drain().catch(disable).finally(() => {
+    // Claim the writer before a stderr callback inside drain can reenter.
+    running ??= Promise.resolve().then(drain).catch(disable).finally(() => {
       running = undefined;
       if (!failed && (queue.length || dropped)) schedule();
     });
