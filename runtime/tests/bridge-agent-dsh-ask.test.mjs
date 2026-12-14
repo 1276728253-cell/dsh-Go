@@ -2,9 +2,14 @@
 // A scripted session controller stands in for DSH.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { EventEmitter, once } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/agents/dsh-ask.js';
+import { AgentHub } from '../bridge/dsh-go-bridge/lib/agents/hub.js';
 
 const reply = text => ({ type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text }] } } } });
 const ended = (seq, kind = 'completed', message) => ({ type: 'turn/end', seq, data: { reason: { kind, ...(message ? { error: { message } } : {}) } } });
@@ -87,6 +92,69 @@ async function localAsk(entry, prompt, sessionId) {
   return { status: response.status, body: await response.json() };
 }
 
+function mcpClient(entry, t) {
+  const child = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => child.kill());
+  const replies = new Map();
+  createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); replies.get(m.id)?.(m); });
+  const call = (id, method, params) => new Promise(resolve => {
+    replies.set(id, resolve);
+    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+  });
+  return { child, call };
+}
+
+function longTask(t) {
+  let elapsed = 0;
+  t.mock.method(performance, 'now', () => elapsed);
+  const dsh = controller([], [ended(9), ended(20, 'error', 'later turn')]);
+  let complete = false;
+  dsh.finish = () => { complete = true; dsh.status = { ...dsh.status, cursor: 10, running: false }; };
+  dsh.wait = async request => {
+    dsh.calls.push(['wait', request.afterSeq]);
+    if (!complete) {
+      elapsed += Math.min(request.timeoutMs, 200 - elapsed);
+      if (elapsed >= 200) dsh.finish();
+    }
+    return complete ? idle(10, request.afterSeq < 8 ? 'finished during the gap' : undefined)
+      : { reason: 'timeout', state: { cursor: 5 }, output: { records: [] } };
+  };
+  const events = dsh.events;
+  dsh.events = async request => { dsh.calls.push(['events', request.throughSeq]); return events(request); };
+  return dsh;
+}
+
+test('empty continuation retains its cursor and cancellation target until a terminal reply', async t => {
+  const dsh = longTask(t), service = createDshAsk(() => dsh, { maxWaitMs: 25 });
+  t.after(() => service.close());
+  const entry = await service.server('/w', { key: 'acp:agy/resume', signal: new AbortController().signal });
+  const first = await localAsk(entry, 'long job');
+  dsh.finish();
+  const next = await localAsk(entry, '', first.body.sessionId);
+  assert.deepEqual(next, { status: 200, body: { sessionId: 's1', reason: 'idle', text: 'finished during the gap' } });
+  assert.equal(first.body.reason, 'still-running');
+  assert.deepEqual(dsh.calls.filter(call => call[0] === 'events'), [['events', 10]]);
+  assert.equal((await localAsk(entry, '', 's1')).body.text, '');
+  assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait').slice(-2), [['wait', 4], ['wait', 10]]);
+  assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+  assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+  // Cancelling during the first state read withdraws only a previously submitted question.
+  for (const continuing of [false, true]) {
+    const stopped = controller([]), abort = new AbortController();
+    stopped.state = async (_request, signal) => {
+      stopped.calls.push(['state']);
+      if (stopped.calls.length === 1) return never(signal);
+      return { queue: [{ id: 'queued', rpcId: 'original-input' }] };
+    };
+    const waiting = askDsh(stopped, { prompt: continuing ? '' : 'new question', sessionId: 's1' }, abort.signal, {
+      pending: continuing ? { sessionId: 's1', cursor: 4, requestId: 'original-input' } : undefined,
+    });
+    queueMicrotask(() => abort.abort());
+    await assert.rejects(waiting, { name: 'AbortError' });
+    assert.deepEqual(stopped.calls, continuing ? [['state'], ['state'], ['remove', 'queued']] : [['state']]);
+  }
+});
+
 test('an agent keeps its DSH session across calls and reopens, until it ends', async t => {
   const dsh = controller(Array.from({ length: 5 }, (_, i) => idle(8 + i * 4, `reply ${i}`)), [8, 12, 16, 20, 24].map(seq => ended(seq)));
   const ask = createDshAsk(() => dsh);
@@ -113,15 +181,7 @@ test('the lent MCP server answers ask_dsh through the loopback endpoint, which w
   assert.equal(entry.name, 'dsh');
   assert.equal((await fetch(entry.env.DSH_ASK_URL, { method: 'POST', body: '{}' })).status, 404);
 
-  const child = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, stdio: ['pipe', 'pipe', 'inherit'] });
-  t.after(() => child.kill());
-  const replies = new Map();
-  createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); replies.get(m.id)?.(m); });
-  const call = (id, method, params) => new Promise(resolve => {
-    replies.set(id, resolve);
-    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
-  });
-
+  const { child, call } = mcpClient(entry, t);
   assert.equal((await call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} })).result.serverInfo.name, 'dsh');
   assert.deepEqual((await call(2, 'tools/list', {})).result.tools.map(tool => tool.name), ['ask_dsh']);
   const result = (await call(3, 'tools/call', { name: 'ask_dsh', arguments: { prompt: 'finish it' }, _meta: { progressToken: 0 } })).result;
@@ -142,4 +202,80 @@ test('the lent MCP server answers ask_dsh through the loopback endpoint, which w
   await exited;
   for (let i = 0; i < 100 && dsh.calls.at(-1)[0] !== 'cancel'; i++) await new Promise(resolve => setTimeout(resolve, 10));
   assert.deepEqual(dsh.calls.at(-1), ['cancel', 's1']);
+});
+
+test('an ACP agent waits twice through the real MCP and returns DSH output to the hub', { timeout: 10_000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'ask-acp-chain-')), agent = join(dir, 'agent.cjs');
+  writeFileSync(agent, String.raw`
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { createInterface } = require('node:readline');
+const send = m => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+let child, closed, stopping, seq = 0, toolCalls = 0;
+const replies = new Map();
+const rpc = (method, params) => new Promise(resolve => {
+  if (method === 'tools/call') toolCalls++;
+  const id = ++seq; replies.set(id, resolve);
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+});
+const stop = () => stopping ??= (async () => {
+  if (!child) return;
+  const kill = setTimeout(() => child.kill('SIGKILL'), 1000);
+  child.stdin.end();
+  try { return await closed; } finally { clearTimeout(kill); }
+})();
+const input = createInterface({ input: process.stdin });
+input.once('close', () => void stop());
+process.once('SIGTERM', () => void stop().finally(() => process.exit()));
+process.once('exit', () => child?.kill());
+input.on('line', async line => {
+  const m = JSON.parse(line);
+  if (m.method === 'initialize') return send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+  if (m.method === 'session/new') {
+    const entry = m.params.mcpServers.find(server => server.name === 'dsh');
+    child = spawn(entry.command, entry.args, { env: { ...process.env, ...Object.fromEntries(entry.env.map(({ name, value }) => [name, value])) }, stdio: ['pipe', 'pipe', 'inherit'] });
+    closed = once(child, 'close');
+    createInterface({ input: child.stdout }).on('line', line => { const m = JSON.parse(line); replies.get(m.id)?.(m.result); });
+    await rpc('initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+    return send({ id: m.id, result: { sessionId: 'chain' } });
+  }
+  if (m.method === 'session/prompt') {
+    const first = await rpc('tools/call', { name: 'ask_dsh', arguments: { prompt: m.params.prompt[0].text } });
+    const session_id = first.content[0].text.match(/session_id (\S+)/)[1];
+    const second = await rpc('tools/call', { name: 'ask_dsh', arguments: { session_id, prompt: '' } });
+    const exit = await stop();
+    send({ method: 'session/update', params: { sessionId: 'chain', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: JSON.stringify({ first, second, exit, toolCalls, pid: process.pid }) } } } });
+    send({ id: m.id, result: { stopReason: 'end_turn' } });
+  }
+});
+`);
+  const real = await import('../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+  const dsh = longTask(t), state = dsh.state.bind(dsh);
+  let reads = 0;
+  // Finish at the second call's state boundary, independent of subprocess notification timing.
+  dsh.state = async () => { if (++reads === 2) dsh.finish(); return state(); };
+  const service = createDshAsk(() => dsh, { maxWaitMs: 25 });
+  const hub = new AgentHub({ dataRoot: dir, mcpServers: async (cwd, context) => [await service.server(cwd, context)],
+    load: async () => ({ ...real, ACP_PRESETS: [{ key: 'chain', label: 'Chain', command: process.execPath, args: [agent] }] }) });
+  try {
+    const key = await hub.start({ backendId: 'acp:chain', target: { kind: 'create', cwd: dir } });
+    const events = [], bus = new EventEmitter(), finished = once(bus, 'end', { signal: t.signal });
+    hub.attach(key, frame => { for (const event of frame.events ?? []) { events.push(event); if (event.type === 'turn.end') bus.emit('end', event); } });
+    assert.deepEqual(await hub.submit(key, { text: 'long job', clientMessageId: 'ask-chain-once' }), { accepted: true });
+    assert.deepEqual((await finished)[0].reason, { kind: 'completed' });
+    const result = JSON.parse(events.find(event => event.type === 'assistant.message').blocks[0].text);
+    assert.notEqual(result.first.isError, true); assert.match(result.first.content[0].text, /still working/);
+    assert.notEqual(result.second.isError, true); assert.match(result.second.content[0].text, /finished during the gap/);
+    assert.deepEqual(result.exit, [0, null]);
+    assert.equal(result.toolCalls, 2);
+    assert.equal(dsh.calls.filter(call => call[0] === 'create').length, 1);
+    assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+    assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait'), [['wait', 4], ['wait', 4]]);
+    assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+    assert.equal(events.filter(event => event.type === 'user.message').length, 1);
+    await hub.close(key);
+    assert.throws(() => process.kill(result.pid, 0), { code: 'ESRCH' });
+  } finally {
+    await hub.dispose(); service.close(); rmSync(dir, { recursive: true, force: true });
+  }
 });

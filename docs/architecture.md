@@ -181,7 +181,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 
 外部 agent 的资源默认值在 hub 构造时按宿主启动标记选择：`DSH_GO_RUNTIME_ROOT`（Android）或 `DSH_GO_OHOS_NATIVE_LIBRARY_DIR`（OHOS/iOS）非空时，最多 2 个会话、空闲阈值 10 分钟；电脑仍为 4 个、30 分钟。显式内部限制优先，不增加设置项。手机 ACP 后端的检测等待上限为 45 秒，其他检测仍为 20 秒；这是主机等待上限，超时不表示已终止后端探测。回收每 60 秒检查，仅处理无观察者且 idle/disposed 的会话；满了再开新会话时先关最久没动的空闲会话，旧实例清理完才复用容量。此策略依据实际承载 hub 的宿主，与观察者 App 的平台无关；回归见 `runtime/tests/bridge-agent-host-limits.test.mjs`、`runtime/tests/bridge-agent-phone-defaults.test.mjs`。
 
-`ask_dsh` 的 MCP 配置跟随一次外部 agent 进程：同一 Hub key 的调用依次执行，默认续用该 key 上次用过的 DSH 会话，显式 `session_id` 会成为之后的默认。DSH 会话有运行中的回合、排队或待审批的输入时，新问题返回 busy，空 prompt 可以继续等。agent 放弃调用时只撤回本次排队的输入，已开始的回合才取消。工具请求带 `_meta.progressToken` 时每 30 秒发一次 MCP progress（只是等待计数）。审批仍由普通 DSH 会话处理，用宿主默认预设和策略。
+`ask_dsh` 的 MCP 配置跟随一次外部 agent 进程：同一 Hub key 的调用依次执行，默认续用该 key 上次用过的 DSH 会话，显式 `session_id` 会成为之后的默认。DSH 会话有运行中的回合、排队或待审批的输入时，新问题返回 busy，空 prompt 可以继续等。单次默认等 150 秒，到点正常返回 `still-running`，DSH 继续执行；同 key、同会话的空 prompt 沿未完成问题的原游标续等，用本次 wait 游标限定终态检查，取得终态后清记录。agent 真正放弃调用时撤回本次排队的输入，找不到该排队项则取消会话。工具请求带 `_meta.progressToken` 时每 30 秒发一次 MCP progress（只是等待计数）。审批仍由普通 DSH 会话处理，用宿主默认预设和策略。
 
 插件配置的准入失败由 WebServer 原生鉴权决定。仅当 `/dsh-go/v1/plugin-config` 或其子路径被原生鉴权拒绝为 503 时，响应提供 `host-unavailable` 业务错误，让客户端与 App 保持“主机暂不可用”的分类；HEAD 保留响应头而不发送正文。`x-dsh-go-guard: reject` 仅兼容现有诊断探针，不参与准入。401/403、其他路径、业务 handler 自己返回的 503 及 upgrade 响应保持各自语义；服务恢复后由下一请求重新执行原生鉴权。
 
@@ -281,6 +281,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 ### 5.3 设计与协议规范登记表（`docs/design/` 全量登记）
 - **桥接与原生插件**：
   - [`docs/design/bridge-contract.md`](design/bridge-contract.md) — Bridge `/dsh-go/v1/*` HTTP/WS 协议契约
+  - [`docs/design/multi-backend-agents.md`](design/multi-backend-agents.md) — 外部 Agent 的主机所有权、事件顺序、输入与取消、ask_dsh
   - [`docs/design/native-plugins-protocol.md`](design/native-plugins-protocol.md) — 原生插件协议 v1（清单/调用/流/媒体/文件）
   - [`docs/design/native-plugins-views.md`](design/native-plugins-views.md) — 声明式插件视图 DSL、组件与预算规格
   - [`docs/design/dsh-ui-live-cards.md`](design/dsh-ui-live-cards.md) — 模型交互卡（dsh-ui v2）：本地重算、公式、函数图、题目、表单、计时器与清单
