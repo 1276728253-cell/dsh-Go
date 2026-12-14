@@ -13,6 +13,7 @@ import { serve } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 
 const run = promisify(execFile);
 const installer = new URL('../bridge/dsh-go-bridge/lib/agents/claude-sdk.js', import.meta.url).href;
+const hubModule = new URL('../bridge/dsh-go-bridge/lib/agents/hub.js', import.meta.url).href;
 const VERSION = '0.3.287';
 
 const managerSource = `
@@ -22,20 +23,23 @@ const args = process.argv.slice(2);
 const name = process.env.FAKE_MANAGER || path.basename(process.argv[1]).split('.')[0];
 fs.appendFileSync(process.env.CALLS, JSON.stringify({name, args}) + '\\n');
 if (args[0] === 'config') {
-  console.log(args.at(-1) === 'registry' ? process.env.REGISTRY || 'https://registry.npmjs.org/' : 'undefined');
+  console.log(args.at(-1) === 'registry' ? process.env.REGISTRY || 'https://registry.npmjs.org/' : process.env.SCOPE_REGISTRY || 'undefined');
   process.exit(0);
 }
 console.log('downloading SDK');
+if (process.env.EXTRA_OUTPUT) console.log(process.env.EXTRA_OUTPUT);
 const failure = process.env.FAILURE;
 if (failure && !args.some(arg => arg.includes('registry.npmmirror.com'))) {
-  console.error('npm error code ' + failure);
+  console.error(args[0] === 'add' ? 'ERR_PNPM_META_FETCH_FAIL' : 'npm error code ' + failure);
+  if (process.env.LIFECYCLE) console.error('npm error command sh -c install.js');
   console.error('request to https://registry.npmjs.org/@anthropic-ai/claude-agent-sdk failed');
   process.exit(1);
 }
 const root = process.cwd();
 const target = path.join(root, 'node_modules/@anthropic-ai/claude-agent-sdk');
 fs.mkdirSync(target, {recursive:true});
-fs.writeFileSync(path.join(target, 'package.json'), JSON.stringify({name:'@anthropic-ai/claude-agent-sdk', version:process.env.INSTALLED_VERSION || '${VERSION}'}));
+fs.writeFileSync(path.join(target, 'package.json'), JSON.stringify({name:'@anthropic-ai/claude-agent-sdk', version:process.env.INSTALLED_VERSION || '${VERSION}', type:'module', exports:'./index.js'}));
+fs.writeFileSync(path.join(target, 'index.js'), 'export const installed = true;');
 `;
 
 async function installFixture(options = {}) {
@@ -51,15 +55,34 @@ async function installFixture(options = {}) {
       writeFileSync(join(cli, 'npm-cli.js'), managerSource);
     }
     if (options.pnpm) writeFileSync(join(bin, 'pnpm'), `#!${process.execPath}\n${managerSource}`, { mode: 0o755 });
+    const body = options.hub ? `
+      const {AgentHub} = await import(${JSON.stringify(hubModule)});
+      let sdkUrl, bindings = 0;
+      const backend = {id:'claude', descriptor:{label:'Claude'}, detect:async () => ({installed:sdkUrl ? (await import(sdkUrl)).installed : false})};
+      const hub = new AgentHub({dataRoot:root, load:async () => ({CLAUDE_SDK_VERSION:version, claudeBackend:backend, codexBackend:{...backend,id:'codex'}, ACP_PRESETS:[], useClaudeSdkModule(url) { sdkUrl = url; bindings += 1; }})});
+      const before = (await hub.list())[0].installed;
+      const progress2 = [];
+      const observer = new AbortController();
+      const first = hub.install('claude', {signal:observer.signal, onProgress:event => {progress.push(event); if (event.stage === 'output') {observer.abort(); if (${options.dispose === true}) void hub.dispose();}}});
+      const second = hub.install('claude', {onProgress:event => progress2.push(event)});
+      const results = await Promise.all([first, second]);
+      const after = (await hub.list())[0].installed;
+      await hub.dispose();
+      console.log(JSON.stringify({result:results[0], progress, progress2, before, after, bindings}));
+    ` : `
+      const controller = new AbortController();
+      const result = await installClaudeSdk(root, version, {signal:controller.signal, onProgress:event => {progress.push(event); if (event.stage === ${JSON.stringify(options.abort)}) controller.abort();}});
+      console.log(JSON.stringify({result, progress}));
+    `;
     const script = `
       process.execPath = ${JSON.stringify(join(bin, 'node'))};
       const {installClaudeSdk} = await import(${JSON.stringify(installer)});
+      const root = ${JSON.stringify(root)}, version = ${JSON.stringify(VERSION)};
       const progress = [];
-      const result = await installClaudeSdk(${JSON.stringify(root)}, ${JSON.stringify(VERSION)}, {onProgress: value => progress.push(value)});
-      console.log(JSON.stringify({result, progress}));
+      ${body}
     `;
     const { stdout } = await run(process.execPath, ['--input-type=module', '-e', script], {
-      env: { ...process.env, PATH: bin, CALLS: join(root, 'calls.jsonl'), REGISTRY: options.registry ?? '', FAILURE: options.failure ?? '', INSTALLED_VERSION: options.version ?? '' },
+      env: { ...process.env, PATH: bin, CALLS: join(root, 'calls.jsonl'), REGISTRY: options.registry ?? '', SCOPE_REGISTRY: options.scope ?? '', FAILURE: options.failure ?? '', LIFECYCLE: options.lifecycle ? '1' : '', INSTALLED_VERSION: options.version ?? '', EXTRA_OUTPUT: options.output ?? '' },
     });
     const calls = readFileSync(join(root, 'calls.jsonl'), 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line));
     return { ...JSON.parse(stdout.trim()), calls: calls.filter(call => call.args[0] !== 'config') };
@@ -85,17 +108,21 @@ test('SDK install uses pnpm only when npm is absent', async () => {
 });
 
 test('a public registry download failure gets one mirror attempt', async () => {
-  const { result, progress, calls } = await installFixture({ failure: 'ETIMEDOUT' });
-  assert.equal(result.ok, true);
-  assert.equal(calls.length, 2);
-  assert.ok(calls[1].args.some(arg => arg.includes('registry.npmmirror.com')));
-  assert.equal(progress.filter(event => event.stage === 'retrying').length, 1);
+  for (const options of [{}, { npm: false, pnpm: true }]) {
+    const { result, progress, calls } = await installFixture({ ...options, failure: 'ETIMEDOUT' });
+    assert.equal(result.ok, true);
+    assert.equal(calls.length, 2);
+    assert.ok(calls[1].args.some(arg => arg.includes('registry.npmmirror.com')));
+    assert.equal(progress.filter(event => event.stage === 'retrying').length, 1);
+  }
 });
 
 test('auth errors, private registries and an existing mirror do not trigger fallback', async () => {
   for (const options of [
     { failure: 'E401', pnpm: true },
+    { failure: 'ETIMEDOUT', lifecycle: true },
     { failure: 'ETIMEDOUT', registry: 'https://packages.example.test/' },
+    { failure: 'ETIMEDOUT', scope: 'https://packages.example.test/' },
     { failure: 'ETIMEDOUT', registry: 'https://registry.npmmirror.com/' },
   ]) {
     const { result, calls } = await installFixture(options);
@@ -107,6 +134,45 @@ test('auth errors, private registries and an existing mirror do not trigger fall
 test('SDK install does not report a different installed version as success', async () => {
   const { result } = await installFixture({ version: '0.0.1' });
   assert.equal(result.ok, false);
+});
+
+test('concurrent installs share one process, detach observers, and load the SDK without restarting', async () => {
+  const result = await installFixture({ hub: true });
+  assert.equal(result.calls.length, 1);
+  assert.equal(result.result.ok, true);
+  assert.equal(result.before, false);
+  assert.equal(result.after, true);
+  assert.equal(result.bindings, 1);
+  assert.equal(result.progress.at(-1).stage, 'output');
+  assert.equal(result.progress2[0].stage, 'starting');
+  assert.equal(result.progress2.at(-1).stage, 'complete');
+});
+
+test('install output is bounded and removes credentials before channel progress', async () => {
+  const output = 'Bearer fake-secret\n"_authToken": "fake-token"\nhttps://user:fake-password@registry.example.test/pkg?token=fake-query\n' + 'x'.repeat(9000);
+  const { progress } = await installFixture({ output });
+  const lines = progress.filter(event => event.stage === 'output').map(event => event.text);
+  assert.ok(lines.every(line => line.length <= 4096));
+  assert.doesNotMatch(lines.join('\n'), /fake-secret|fake-token|fake-password|fake-query/);
+});
+
+test('an aborted installation does not start another command or report success', async () => {
+  for (const abort of ['starting', 'output']) {
+    const { result, progress, calls } = await installFixture({ abort });
+    assert.equal(result.ok, false);
+    assert.match(result.tail.join('\n'), /cancelled/);
+    assert.equal(progress.at(-1).stage, 'failed');
+    assert.equal(calls.length, abort === 'starting' ? 0 : 1);
+  }
+});
+
+test('disposing the hub aborts its installation and does not activate the SDK', async () => {
+  const result = await installFixture({ hub: true, dispose: true });
+  assert.equal(result.calls.length, 1);
+  assert.equal(result.result.ok, false);
+  assert.equal(result.after, false);
+  assert.equal(result.bindings, 0);
+  assert.equal(result.progress2.at(-1).stage, 'failed');
 });
 
 class Socket extends EventEmitter {

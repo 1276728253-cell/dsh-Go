@@ -1,4 +1,4 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/multi-backend-agents.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/architecture.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
@@ -102,7 +102,8 @@ export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
 /** One client's channel: its attachments end with the socket, the sessions do not. */
 export function serve(connection, hub) {
   const attached = new Map();
-  const push = message => { connection.send(JSON.stringify(message)); };
+  const lifetime = new AbortController();
+  const push = message => { if (!lifetime.signal.aborted) connection.send(JSON.stringify(message)); };
   const listener = message => push(message);
   const remember = attachment => {
     attached.get(attachment.key)?.detach();
@@ -116,7 +117,14 @@ export function serve(connection, hub) {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true }), live: hub.liveSessions() };
     },
     async install(message) {
-      return hub.install(str(message.backend, 128) ?? '');
+      const backend = str(message.backend, 128) ?? '';
+      return hub.install(backend, { signal: lifetime.signal,
+        onProgress: progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }),
+      });
+    },
+    async auth(message) {
+      if (message.action !== 'status' && message.action !== 'login') throw bad('auth.action must be status or login');
+      return hub.auth(str(message.key, 1024) ?? '', message.action);
     },
     async open(message) {
       const backendId = str(message.backend, 128);
@@ -201,6 +209,7 @@ export function serve(connection, hub) {
     }
   });
   connection.once('close', () => {
+    lifetime.abort();
     for (const attachment of attached.values()) attachment.detach();
     attached.clear();
   });

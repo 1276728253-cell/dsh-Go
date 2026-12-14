@@ -42,6 +42,9 @@ export class AgentHub {
   #detected = new Map();
   #live = new Map();
   #installing;
+  #installListeners = new Set();
+  #installProgress;
+  #installAbort;
   #reaper;
   #load;
   #disposed = false;
@@ -101,6 +104,8 @@ export class AgentHub {
         label: backend.descriptor.label,
         kind: kindOf(backend.id),
         ...detection,
+        // The headless host has no OAuth UI to provide Claude's login callback.
+        ...(backend.id === 'claude' ? { loginInSession: false } : {}),
         ...(backend.id === 'claude' && !detection.installed ? { install: { kind: 'claude-sdk', version: module.CLAUDE_SDK_VERSION } } : {}),
         resumable: backend.catalog !== undefined || kindOf(backend.id) === 'acp',
       };
@@ -109,16 +114,37 @@ export class AgentHub {
   }
 
   /** Install a backend's missing host component (only the Claude SDK today). */
-  async install(backendId) {
+  async install(backendId, { onProgress, signal } = {}) {
     if (backendId !== 'claude') throw new AgentError('unsupported', `${backendId} has nothing to install`);
     const { module } = await this.#backends();
-    this.#installing ??= installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION).finally(() => { this.#installing = undefined; });
-    const result = await this.#installing;
-    if (result.ok) {
-      useInstalledClaudeSdk(module, this.#dataRoot);
-      this.#detected.delete('claude');
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    const detach = () => this.#installListeners.delete(onProgress);
+    if (onProgress && !signal?.aborted) {
+      this.#installListeners.add(onProgress);
+      signal?.addEventListener('abort', detach, { once: true });
+      if (this.#installProgress) onProgress(this.#installProgress);
     }
-    return result;
+    try {
+      this.#installing ??= (async () => {
+        this.#installAbort = new AbortController();
+        const result = await installClaudeSdk(this.#dataRoot, module.CLAUDE_SDK_VERSION, {
+          signal: this.#installAbort.signal,
+          onProgress: progress => {
+            this.#installProgress = progress;
+            for (const listener of this.#installListeners) listener(progress);
+          },
+        });
+        if (result.ok && !this.#disposed) {
+          useInstalledClaudeSdk(module, this.#dataRoot);
+          this.#detected.delete('claude');
+        }
+        return result;
+      })().finally(() => { this.#installing = undefined; this.#installAbort = undefined; this.#installProgress = undefined; });
+      return await this.#installing;
+    } finally {
+      detach();
+      signal?.removeEventListener('abort', detach);
+    }
   }
 
   /** The backend's own session catalog (resume picker), when it has one. */
@@ -180,6 +206,7 @@ export class AgentHub {
       },
       modes: capabilities.modes === undefined ? null : { current: capabilities.modes.current(), options: capabilities.modes.list() },
       effort: capabilities.effort === undefined ? null : { current: capabilities.effort.current() ?? null, options: capabilities.effort.levels() },
+      auth: capabilities.auth === undefined ? null : { login: typeof capabilities.auth.login === 'function' },
     };
   }
 
@@ -225,6 +252,22 @@ export class AgentHub {
     await modes.set(mode);
   }
 
+  async auth(key, action) {
+    const live = this.#require(key);
+    const auth = live.session.capabilities.auth;
+    const login = typeof auth?.login === 'function';
+    if (action === 'login' && !login && live.backendId === 'claude') {
+      throw new AgentError('login-required', '需要在电脑上运行 claude login，完成后关闭并恢复此会话。');
+    }
+    if (auth === undefined) throw new AgentError('unsupported', 'this session has no auth capability');
+    if (action === 'status') {
+      return { ...await auth.status(), login, ...(!login && live.backendId === 'claude' ? { command: 'claude login' } : {}) };
+    }
+    if (!login) throw new AgentError('unsupported', 'this session has no login flow');
+    await auth.login();
+    return {};
+  }
+
   async close(key) {
     const live = this.#live.get(key);
     if (live === undefined) return;
@@ -236,6 +279,7 @@ export class AgentHub {
 
   async dispose() {
     this.#disposed = true;
+    this.#installAbort?.abort();
     clearInterval(this.#reaper);
     await Promise.all([...this.#live.keys()].map(key => this.close(key)));
     const loaded = await this.#module?.catch(() => undefined);
