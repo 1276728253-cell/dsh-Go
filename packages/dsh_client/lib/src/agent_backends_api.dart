@@ -261,6 +261,7 @@ class AgentSessionCapabilities {
     this.context = false,
     this.tasks = false,
     this.account = false,
+    this.login = false,
   });
 
   factory AgentSessionCapabilities.fromJson(Object? json) {
@@ -284,6 +285,7 @@ class AgentSessionCapabilities {
       context: asBool(map['context']) ?? false,
       tasks: asBool(map['tasks']) ?? false,
       account: asBool(map['account']) ?? false,
+      login: asBool(asMap(map['auth'])?['login']) ?? false,
     );
   }
 
@@ -306,6 +308,9 @@ class AgentSessionCapabilities {
   final bool context;
   final bool tasks;
   final bool account;
+
+  /// The backend runs its own sign-in (`/login`); its prompts arrive as questions.
+  final bool login;
 
   bool get canSwitchModel => models.isNotEmpty;
 
@@ -331,6 +336,7 @@ class AgentSessionCapabilities {
     context: context,
     tasks: tasks,
     account: account,
+    login: login,
   );
 }
 
@@ -540,6 +546,10 @@ class AgentChannel {
 
   Future<void> init(String key) => request('init', {'key': key});
 
+  /// Runs the backend's sign-in; resolves once the user has finished or left it.
+  Future<void> login(String key) =>
+      request('auth', {'key': key, 'action': 'login'}, timeout: const Duration(minutes: 15));
+
   Future<AgentContextUsage> contextUsage(String key) async =>
       AgentContextUsage.fromJson(await request('context', {'key': key}));
 
@@ -574,12 +584,6 @@ class AgentChannel {
 
   Future<AgentInstallResult> installBackend(String backend) async => AgentInstallResult.fromJson(
     await request('install', {'backend': backend}, timeout: const Duration(minutes: 10)));
-
-  /// Installs a backend's missing Host component; null on success, output tail on failure.
-  Future<List<String>?> install(String backend) async {
-    final result = await installBackend(backend);
-    return result.ok ? null : result.tail;
-  }
 
   Future<Object?> request(
     String op,

@@ -43,5 +43,6 @@
       }
     }
   },
-  "agentSlashNewHint": "Start a new conversation; the current one stays on the Host"
+  "agentSlashNewHint": "Start a new conversation; the current one stays on the Host",
+  "agentSlashLoginHint": "Sign this agent in to its account"
 }

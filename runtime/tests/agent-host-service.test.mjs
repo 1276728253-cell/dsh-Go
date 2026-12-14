@@ -131,7 +131,8 @@ for (const signal of ['SIGTERM', 'SIGINT']) test(`serve prints a login URL and c
   const connected = await channel(url, { cookie, origin: url.origin }, t);
   assert.equal(connected.status, 101);
   assert.deepEqual(await connected.ready, { op: 'ready', v: 1 });
-  const disconnected = once(connected.socket, 'close');
+  // Windows kills the child outright, so the socket may reset before it closes.
+  const disconnected = new Promise(resolve => connected.socket.once('close', resolve));
   child.kill(signal);
   const result = await closed;
   if (process.platform !== 'win32') assert.deepEqual(result, [0, null]);

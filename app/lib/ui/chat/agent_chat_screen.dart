@@ -148,6 +148,8 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> {
       description: context.l10n.agentSlashNewHint,
       kind: SlashCommandKind.app,
     ),
+    if (view.capabilities.login && !view.capabilities.commands.any((c) => c.name == 'login'))
+      SlashCommand(name: 'login', label: 'login', description: context.l10n.agentSlashLoginHint),
     for (final command in view.capabilities.commands)
       if (command.name != 'new')
         SlashCommand(
