@@ -175,6 +175,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 | `/sessions/deletion` `/sessions/delete` | `runtime/bridge/dsh-go-bridge/lib/session-deletion.js` | `packages/dsh_client/lib/src/session_deletion_api.dart`、`app/lib/state/session_deletion_state.dart` |
 | `/speech` `/speech/tts` `/speech/asr` | `runtime/bridge/dsh-go-bridge/lib/speech.js` | `packages/dsh_client/lib/src/speech_api.dart`、`app/lib/speech/` |
 | `/exec-hosts` + WS `/exec-hosts/channel`（本机 owner + loopback） | `runtime/bridge/dsh-go-bridge/lib/exec-hosts/routes.js`、`provider.js`、`subprocess.js` | `app/lib/remote/exec_host_bridge.dart`、`app/lib/state/exec_host_bridge_state.dart`；业务操作沿用上游 `execHostOption/*` |
+| `/agent-backends`、`/agent-backends/sessions`、`/agent-backends/image` + WS `/agent-backends/channel`（owner） | `runtime/bridge/dsh-go-bridge/lib/agents/routes.js`、`hub.js` | `packages/dsh_client/lib/src/agent_backends_api.dart`、`app/lib/state/agent_backend_state.dart`；会话跑着时 `cancel` 要带所见回合 `{instanceId,turnToken}`（来自 `attach` 和事件信封），过期目标记 skipped 不调后端；后端确认且该回合 `turn.end` 到达前拒收新输入，同号回合重叠的歧义保持到会话关闭；测试 `runtime/tests/bridge-agent-*.test.mjs` |
 | `/companion`（记忆/召回/signals/tasks/prompt-context/screen-lines/usage/session-tools/auxiliary/lookup） | `runtime/bridge/dsh-go-bridge/lib/companion/routes.js`、`runtime/bridge/dsh-go-bridge/lib/companion/task-routes.js` | `packages/dsh_client/lib/src/companion_api.dart`、`app/lib/companion/` |
 | `/usage/collect`（POST，仅 loopback） | `runtime/bridge/dsh-go-bridge/lib/usage.js` | `app/lib/usage/usage_stats.dart` |
 

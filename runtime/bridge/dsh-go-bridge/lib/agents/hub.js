@@ -13,7 +13,14 @@
 //
 // Nothing here retries: a submission the backend refused is reported as
 // refused, and an input whose delivery is unknown is never sent again.
-import { createHash } from 'node:crypto';
+//
+// A cancel names the turn the client saw ({instanceId, turnToken}); a stale
+// target is skipped without calling the backend. From the cancel until the
+// backend confirms it and the target's own turn.end arrives, new input is
+// refused. Turns are tracked by the backend's turn number, so a number started
+// again while still open is ambiguous: no later end can prove which one ended,
+// and a cancellation of it stays fenced until the session is closed.
+import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
 
@@ -194,8 +201,12 @@ export class AgentHub {
       throw error;
     }
     // Publish only a complete session; map the history and subscribe in one tick.
-    const live = { key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now() };
+    const live = {
+      key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
+      instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
+    };
     this.#live.set(key, live);
+    this.#updateTurns(live, history);
     live.log = history.map(event => this.#relay(live, event));
     live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
     return key;
@@ -253,12 +264,13 @@ export class AgentHub {
     const entry = { fingerprint };
     const record = (state, detail = {}) => {
       entry.receipt = { type: 'input.delivery', clientMessageId: input.clientMessageId, placement, state, time: Date.now(), ...detail };
-      this.#receive(live, [entry.receipt]);
+      this.#publish(live, [entry.receipt]);
     };
     // Reserve the id before invoking the backend, including synchronous callbacks.
     // Keep it for this live session even after the replay log is trimmed.
-    entry.promise = Promise.resolve().then(() =>
-      live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement),
+    entry.promise = Promise.resolve().then(() => (live.cancellation
+      ? { accepted: false, dropped: true, reason: 'a cancellation is still unsettled for this session' }
+      : live.session.submit({ text: input.text, clientMessageId: input.clientMessageId }, placement)),
     ).then(result => {
       record(result.accepted ? 'accepted' : 'refused', { result });
       return result;
@@ -276,8 +288,38 @@ export class AgentHub {
     return this.#require(key).submissions.get(clientMessageId)?.receipt ?? null;
   }
 
-  cancel(key, cause = 'user') {
-    return this.#require(key).session.cancel(cause);
+  cancel(key, cause = 'user', target) {
+    const live = this.#require(key);
+    if (!target && (live.activeTurn || ['running', 'requires-action'].includes(live.session.status))) {
+      throw new AgentError('cancel-target-required', 'cancel needs the instanceId and turnToken of the turn it stops');
+    }
+    const current = this.#targets(live, target);
+    if (current && live.cancellation) {
+      const previous = live.cancellation;
+      if (previous.target.turnToken !== target.turnToken) throw new AgentError('cancel-pending', 'a previous cancellation is still unsettled');
+      if (previous.cause !== cause) throw new AgentError('cancel-conflict', 'this turn is already being cancelled with another cause');
+      return previous.promise;
+    }
+    const record = {
+      cancelId: randomUUID(), target: target ?? null, cause, ended: false,
+      turn: current ? live.activeTurn.turn : undefined,
+      turnState: current ? live.openTurns.get(live.activeTurn.turn) : undefined,
+    };
+    const request = { type: 'turn.cancel.request', cancelId: record.cancelId, target: record.target, cause, turn: record.turn, time: Date.now() };
+    if (!current) {
+      this.#publish(live, [request]);
+      return Promise.resolve(this.#finishCancel(live, record, { outcome: 'skipped', reason: 'target-no-longer-active' }));
+    }
+    // Fence before notifying anyone; the turn may still end before the backend call.
+    record.promise = Promise.resolve().then(async () => {
+      if (!this.#targets(live, record.target)) return this.#finishCancel(live, record, { outcome: 'skipped', reason: 'target-no-longer-active' });
+      const receipt = await live.session.cancel(cause).catch(() => (
+        { outcome: 'unknown', error: { code: 'cancel-result-unknown', message: 'the backend did not return a cancellation receipt' } }));
+      return this.#finishCancel(live, record, receipt);
+    });
+    live.cancellation = record;
+    this.#publish(live, [request]);
+    return record.promise;
   }
 
   respondPermission(key, requestId, decision) {
@@ -357,6 +399,8 @@ export class AgentHub {
     return {
       backendId: live.backendId,
       sessionId: live.session.ref.sessionId,
+      instanceId: live.instanceId,
+      activeTurn: live.activeTurn,
       cwd: live.session.cwd,
       status: live.session.status,
       model: ready?.model ?? null,
@@ -365,6 +409,18 @@ export class AgentHub {
   }
 
   #receive(live, batch) {
+    if (this.#live.get(live.key) !== live) return;
+    this.#updateTurns(live, batch);
+    this.#publish(live, batch);
+    if (live.session.status === 'disposed') {
+      this.#live.delete(live.key);
+      live.unsubscribe?.();
+      for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
+    }
+  }
+
+  /** Log events and push them, with the session's current turn, to its clients. */
+  #publish(live, batch) {
     if (this.#live.get(live.key) !== live) return;
     live.lastActive = Date.now();
     const events = batch.map(event => this.#relay(live, event));
@@ -377,12 +433,43 @@ export class AgentHub {
       live.log.push(event);
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
-    for (const client of live.clients) client({ op: 'events', key: live.key, events });
-    if (live.session.status === 'disposed') {
-      this.#live.delete(live.key);
-      live.unsubscribe?.();
-      for (const client of live.clients) client({ op: 'closed', key: live.key, reason: 'ended' });
+    const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, events };
+    for (const client of live.clients) client(message);
+  }
+
+  #updateTurns(live, batch) {
+    for (const event of batch) {
+      if (event.type === 'turn.start') {
+        const previous = live.openTurns.get(event.turn);
+        if (previous) previous.ambiguous = true;
+        live.activeTurn = { turn: event.turn, turnToken: ++live.turnToken };
+        live.openTurns.set(event.turn, { turnToken: live.turnToken, ambiguous: previous !== undefined });
+      } else if (event.type === 'turn.end') {
+        const ended = live.openTurns.get(event.turn);
+        // An ambiguous number stays open: no later end can say which start it closes.
+        if (!ended || ended.ambiguous) continue;
+        live.openTurns.delete(event.turn);
+        if (live.activeTurn?.turnToken === ended.turnToken) live.activeTurn = null;
+        const cancellation = live.cancellation;
+        if (cancellation?.target.turnToken === ended.turnToken && !cancellation.turnState?.ambiguous) {
+          cancellation.ended = true;
+          if (cancellation.receipt?.outcome === 'confirmed') live.cancellation = undefined;
+        }
+      }
     }
+  }
+
+  #targets(live, target) {
+    return this.#live.get(live.key) === live && target?.instanceId === live.instanceId && target.turnToken === live.activeTurn?.turnToken;
+  }
+
+  #finishCancel(live, record, receipt) {
+    const result = { ...receipt, cancelId: record.cancelId, target: record.target };
+    record.receipt = result;
+    const settled = result.outcome === 'skipped' || (result.outcome === 'confirmed' && record.ended && !record.turnState?.ambiguous);
+    if (live.cancellation === record && settled) live.cancellation = undefined;
+    this.#publish(live, [{ ...result, type: 'turn.cancel.receipt', time: Date.now() }]);
+    return result;
   }
 
   /** The event as JSON can carry it: image refs become descriptors, the refs are remembered. */

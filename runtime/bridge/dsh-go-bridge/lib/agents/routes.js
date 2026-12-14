@@ -1,4 +1,4 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/multi-backend-agents.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/architecture.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
@@ -57,6 +57,13 @@ function taskIdOf(message) {
   const taskId = str(message.taskId, 512);
   if (!taskId) throw bad('taskId is required');
   return taskId;
+}
+
+function cancelTargetOf(raw) {
+  if (raw === undefined || raw === null) return undefined;
+  const instanceId = str(raw.instanceId, 128);
+  if (!instanceId || !Number.isSafeInteger(raw.turnToken) || raw.turnToken < 1) throw bad('target needs instanceId and a positive integer turnToken');
+  return { instanceId, turnToken: raw.turnToken };
 }
 
 export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
@@ -199,7 +206,7 @@ export function serve(connection, hub) {
       return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId }, placement);
     },
     async cancel(message) {
-      return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user');
+      return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user', cancelTargetOf(message.target));
     },
     submission(message) {
       const clientMessageId = str(message.clientMessageId, 256);

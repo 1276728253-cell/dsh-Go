@@ -220,7 +220,11 @@ test('the channel opens a session, relays input and decisions, and detaches on c
 
     const session = fake.opened[0];
     session.emit([{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }]);
-    assert.deepEqual(socket.sent.at(-1), { op: 'events', key, events: [{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }] });
+    const started = socket.sent.at(-1);
+    const cancelTarget = { instanceId: opened.result.instanceId, turnToken: started.activeTurn.turnToken };
+    assert.ok(Number.isSafeInteger(cancelTarget.turnToken) && cancelTarget.turnToken > 0);
+    assert.deepEqual(started, { op: 'events', key, instanceId: cancelTarget.instanceId,
+      activeTurn: { turn: 1, turnToken: cancelTarget.turnToken }, events: [{ type: 'turn.start', turn: 1, origin: 'user', time: 1 }] });
 
     const submitted = await socket.request({ id: 2, op: 'submit', key, input: { text: 'hi', clientMessageId: 'c1' } });
     assert.deepEqual(submitted.result, { accepted: true });
@@ -231,7 +235,7 @@ test('the channel opens a session, relays input and decisions, and detaches on c
     const badDecision = await socket.request({ id: 4, op: 'permission', key, requestId: 'p1', decision: { kind: 'yes' } });
     assert.equal(badDecision.error.code, 'bad-request');
 
-    await socket.request({ id: 5, op: 'cancel', key });
+    await socket.request({ id: 5, op: 'cancel', key, target: cancelTarget });
     assert.equal(session.cancelled, 1);
     const unknown = await socket.request({ id: 6, op: 'exec', command: 'rm -rf /' });
     assert.equal(unknown.error.code, 'unknown-op');
