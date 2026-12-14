@@ -791,6 +791,8 @@ def read_deb(path):
         size = int(hdr[48:58].decode().strip())
         members[name] = blob[pos + 60:pos + 60 + size]
         pos += 60 + size + (size & 1)
+    # Release the archive bytes before expanding the retained member slices.
+    del blob
     ctl = [n for n in members if n.startswith("control.tar")]
     data = [n for n in members if n.startswith("data.tar")]
     if not ctl or not data:
