@@ -11,6 +11,7 @@ import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/draft_store.dart';
 import 'package:dsh_app/state/drawer_view_state.dart';
+import 'package:dsh_app/state/hosts_state.dart' show HostRef, activeHostProvider;
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/ui/chat/composer.dart';
@@ -369,6 +370,15 @@ void main() {
       await pumpFrames(tester);
       expect(find.byType(ErrorBanner), findsNothing);
       expect(find.textContaining('EACCES'), findsNothing);
+
+      // Another host on the same client (an unknown SSH host falls back to this one).
+      await c.typeAndSend(tester, 'again');
+      c.sessions.finish(1, error: const DshRemoteException('gateway/internal', 'EACCES again'));
+      await pumpFrames(tester);
+      expect(find.byType(ErrorBanner), findsOneWidget);
+      c.h.container.read(activeHostProvider.notifier).select(const HostRef.ssh('gone'));
+      await pumpFrames(tester);
+      expect(find.byType(ErrorBanner), findsNothing);
     } finally {
       await c.close(tester);
     }
