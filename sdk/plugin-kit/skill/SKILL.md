@@ -46,6 +46,8 @@ whenToUse: The user wants to add something of their own to the dsh-go phone app 
 
 ## 步骤
 
+以下目录与 CLI 步骤适用于支持本地目录安装的主机，例如 Android 本机引擎。鸿蒙本机按运行时能力通过 App 管理注册表插件包，不使用这些目录安装命令；SSH 主机使用远端目录和实际运行的 profile。
+
 1. **建目录**（放在 `$DSH_HOME/dsh-go/plugins/` 下，引擎重置时会保留；`DSH_HOME` 默认 `~/.dsh`）：
    ```sh
    P="${DSH_HOME:-$HOME/.dsh}/dsh-go/plugins/local-quote"
@@ -60,11 +62,12 @@ whenToUse: The user wants to add something of their own to the dsh-go phone app 
    ```
    `--load` 会在隔离环境里加载你的代码：查处理函数在不在、视图函数画出来的视图 App 能不能画。
    `--json` 给机器读；`--lang zh` 指定语言；`--budget toolCard|panel|strip` 按工具卡、面板或状态条检查视图预算；`--app <版本>` 按目标 App 版本判断 `minApp`（不写时按 999.0.0 判断，`minApp` 不会被拦截，检查目标版本时必须写出）；面板位置等较新字段不按版本检查。
-6. **安装**（装上即生效，不用重启）：
+6. **安装到目标 profile**：
    ```sh
    dsh plugin --profile web add "$P"
    ```
    手机本机引擎用的 profile 是 `web`。装的是指向这个目录的链接：目录不能删。
+   同一 profile 已在运行且启用配置热重载时，安装可热生效；在 App 确认清单与入口已更新，日志提示需要重启时按该主机的流程操作。
 7. **改代码之后**：清单（`package.json`）改了会自动重读；`lib/` 里的代码改了，要用户在 App 的「引擎」页重启引擎才生效。
 8. **告诉用户**改了什么、在哪看：胶囊在输入框上方；菜单项在长按助手消息的菜单里，按插件分组；状态条在输入框上方；面板在对话详情页「插件」页签或「全部功能」。第一次点按要读剪贴板 / 输入框 / 消息的按钮时，App 会问用户一次。
 
