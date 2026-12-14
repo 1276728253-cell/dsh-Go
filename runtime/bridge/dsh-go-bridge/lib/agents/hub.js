@@ -25,6 +25,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
+import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
@@ -102,9 +103,9 @@ export class AgentHub {
       dataDir: join(this.#dataRoot, 'backends', backendId.replace(/[^A-Za-z0-9._-]/g, '-')),
       appVersion: this.#appVersion,
       locale: () => (locale === 'en' ? 'en' : 'zh'),
-      debug: message => logger?.debug?.(`agents: ${message}`),
-      warn: message => logger?.warn?.(`agents: ${message}`),
-      stderr: line => logger?.debug?.(`agents[${backendId}]: ${line}`),
+      debug: message => logger?.debug?.(`agents: ${cleanAgentDiagnostic(message)}`),
+      warn: message => logger?.warn?.(`agents: ${cleanAgentDiagnostic(message)}`),
+      stderr: line => logger?.debug?.(`agents[${backendId}]: ${cleanAgentDiagnostic(line)}`),
     };
   }
 
