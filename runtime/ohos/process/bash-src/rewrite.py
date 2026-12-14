@@ -476,6 +476,16 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
     change('chunks/chunk-TUQG2YRH.js', 'if(e!=="0"&&e!=="")return e;e=r',
            'if(e==="0"||e==="")e=r')
 
+    # An isolated nonleading space stays literal when its blank sequence ends.
+    # A preceding or terminating TAB keeps the existing sequence conversion.
+    unexpand = 'chunks/chunk-2VWG4LDT.js'
+    change(unexpand, 'd=()=>{if(t.length===0)return;',
+           'd=(ohosEndBlanks=!1)=>{if(t.length===0)return;')
+    change(unexpand, 'if(!o&&!u){n+=t,t="";return}',
+           'if(!u&&(!o||ohosEndBlanks&&t===" "&&!n.endsWith("\\t"))){n+=t,t="";return}')
+    change(unexpand, ':(d(),n+=r,a++,u=!1);return d(),n}',
+           ':(d(!0),n+=r,a++,u=!1);return d(!0),n}')
+
     # wc -m and -c are independent columns, including combined options and totals.
     wc = 'chunks/chunk-P5BOIHWV.js'
     change(wc, 'x(r,o,n,c,"",0)', 'x(r,o,n,c,"",0,l,e)')
