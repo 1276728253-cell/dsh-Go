@@ -216,24 +216,34 @@ export class AgentHub {
       await session.dispose().catch(() => {});
       return key;
     }
-    let history;
-    try {
-      history = await session.history();
-      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
-    } catch (error) {
-      await session.dispose().catch(() => {});
-      throw error;
-    }
-    // Publish only a complete session; map the history and subscribe in one tick.
     const live = {
       key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
       staged: new StagedImages(), inputImages: new Map(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
     };
-    this.#live.set(key, live);
+    // Events that arrive while the history loads wait for it; their seq
+    // orders and deduplicates them against the seed.
+    let buffered = [];
+    let history;
+    try {
+      live.unsubscribe = session.subscribe(batch => (buffered ? buffered.push(batch) : this.#receive(live, batch)));
+      history = await session.history();
+      if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    } catch (error) {
+      live.unsubscribe?.();
+      await session.dispose().catch(() => {});
+      throw error;
+    }
+    // Publish only a complete seed, then the buffered events past it.
+    const watermark = history.reduce((max, event) => (event.seq === undefined ? max : Math.max(max, event.seq)), -Infinity);
     this.#updateTurns(live, history);
     live.log = history.map(event => this.#relay(live, event));
-    live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
+    this.#live.set(key, live);
+    for (const batch of buffered) {
+      const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
+      if (fresh.length) this.#receive(live, fresh);
+    }
+    buffered = null;
     return key;
   }
 
