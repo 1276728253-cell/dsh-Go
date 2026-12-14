@@ -631,6 +631,13 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change('chunks/chunk-B5Z5HTFY.js', 'r=i?.joinKey??l?.joinKey??""',
            'r=(i?i.fields[n.field1-1]:l?.fields[n.field2-1])??""')
 
+    # BS preserves its byte but moves the tab column left, never below zero.
+    # Keep leading-mode transitions independent of the resulting column.
+    change('chunks/chunk-PPDMRIJ7.js', 'o+=r,e+=d,n++}return o',
+           r'o+=r,e+=d,n=r==="\b"?Math.max(0,n-1):n+1}return o')
+    change('chunks/chunk-2VWG4LDT.js', 'n+=r,a++,u=!1',
+           r'n+=r,a=r==="\b"?Math.max(0,a-1):a+1,u=!1')
+
     # Avoid one cons-string node per output byte: large valid UTF-8 output
     # otherwise exhausts the fixed Worker heap before reaching its 64 MiB cap.
     # Keep the original length checks before allocating and alter only this
