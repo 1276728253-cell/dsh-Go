@@ -200,6 +200,8 @@ flutter:
     - assets/islands/
     # The official connectors' marks (lib/ui/plugins/official_connectors.dart), from DSH's own catalog.
     - assets/connectors/
+    # External agents' marks (lib/ui/chat/agent/agent_mark.dart), from lobe-icons (MIT).
+    - assets/agents/
     # 声音与触感 (lib/feel/feel.dart), made by tool/make_feel_sounds.py.
     - assets/sounds/
     # 伙伴小屋's page (lib/ui/companion). Its Live2D runtime and models are a

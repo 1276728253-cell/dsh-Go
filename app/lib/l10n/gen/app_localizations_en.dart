@@ -1821,6 +1821,110 @@ class L10nEn extends L10n {
   String get activityTipOhosWidget => 'Pin Companion card to home screen';
 
   @override
+  String get agentApiKeyUseAccount => 'Sign in with an account';
+
+  @override
+  String get agentApiKeyAccountSignedIn => 'Signed in';
+
+  @override
+  String get agentApiKeyAccountOnHost => 'Run claude login on the Host';
+
+  @override
+  String get agentApiKeyAccountBrowser => 'Sign in to ChatGPT in a browser';
+
+  @override
+  String get agentApiKeyUse => 'Use an API key';
+
+  @override
+  String get agentApiKeyAdd => 'Add another API key';
+
+  @override
+  String get agentApiKeyClaudeHint => 'Anthropic, or a compatible provider such as DeepSeek, Kimi or Zhipu';
+
+  @override
+  String get agentApiKeyCodexHint => 'OpenAI, or a service compatible with the Responses API';
+
+  @override
+  String agentApiKeyChoose(String name) {
+    return '$name isn\'t signed in. Sign in with an account, or use an API key.';
+  }
+
+  @override
+  String agentApiKeyInUse(String key) {
+    return 'Using API key $key';
+  }
+
+  @override
+  String get agentApiKeyAccountInUse => 'Using the account sign-in';
+
+  @override
+  String get agentApiKeyNewChatsOnly => 'Changes apply to new chats; chats already open keep theirs.';
+
+  @override
+  String agentApiKeySwitched(String name) {
+    return 'New chats will use the $name API key';
+  }
+
+  @override
+  String agentApiKeySwitchFailed(String reason) {
+    return 'Couldn\'t switch: $reason';
+  }
+
+  @override
+  String agentApiKeyRemoveTitle(String name) {
+    return 'Remove the $name API key?';
+  }
+
+  @override
+  String get agentApiKeyRemoveBody => 'The key saved on the Host is deleted too. Chats already open aren\'t affected.';
+
+  @override
+  String get agentApiKeyProvider => 'Provider';
+
+  @override
+  String get agentApiKeyOfficial => 'Official';
+
+  @override
+  String get agentApiKeyCustom => 'Custom';
+
+  @override
+  String get agentApiKeyCustomClaudeHint => 'An Anthropic-compatible endpoint';
+
+  @override
+  String get agentApiKeyCustomCodexHint => 'An endpoint that speaks the OpenAI Responses API';
+
+  @override
+  String get agentApiKeyUrlInvalid => 'Use an https:// address without credentials, a query or a key in it';
+
+  @override
+  String get agentApiKeyMissing => 'Enter the API key';
+
+  @override
+  String get agentApiKeyInvalid => 'The key can\'t contain spaces or non-ASCII characters';
+
+  @override
+  String get agentApiKeyStaysOnHost => 'Kept on the Host only and not shown again';
+
+  @override
+  String agentApiKeyReplaces(String tail) {
+    return 'Replaces the saved key ($tail)';
+  }
+
+  @override
+  String get agentApiKeyModel => 'Model (optional)';
+
+  @override
+  String get agentApiKeyModelHint => 'Leave empty for the provider\'s default';
+
+  @override
+  String get agentApiKeySaving => 'Saving…';
+
+  @override
+  String agentApiKeySaveFailed(String reason) {
+    return 'Couldn\'t save: $reason';
+  }
+
+  @override
   String get agentBackendGroup => 'Agent engine';
 
   @override
@@ -2356,6 +2460,52 @@ class L10nEn extends L10n {
 
   @override
   String get agentCustomEntryHint => 'Add any command-line agent that speaks ACP';
+
+  @override
+  String get agentWelcomeSubtitle => 'Runs on the host and finishes even if you leave';
+
+  @override
+  String get agentWelcomeStarting => 'Starting…';
+
+  @override
+  String get agentSuggestExplain => 'Explain this project';
+
+  @override
+  String get agentSuggestExplainHint => 'How it\'s built and run';
+
+  @override
+  String get agentSuggestExplainPrompt =>
+      'Read the project in this folder and explain what it does, how the code is organized, where it starts, and how to run it locally.';
+
+  @override
+  String get agentSuggestFix => 'Find and fix a bug';
+
+  @override
+  String get agentSuggestFixHint => 'Reproduce, fix, verify';
+
+  @override
+  String get agentSuggestFixPrompt =>
+      'Find a real bug in this project: show how to reproduce it, fix it, then run the relevant tests or checks to confirm it is fixed.';
+
+  @override
+  String get agentSuggestTests => 'Add tests';
+
+  @override
+  String get agentSuggestTestsHint => 'Where they\'re missing';
+
+  @override
+  String get agentSuggestTestsPrompt =>
+      'Find the most important logic in this project that has the fewest tests, add tests for it, and make them pass.';
+
+  @override
+  String get agentSuggestChanges => 'Review changes';
+
+  @override
+  String get agentSuggestChangesHint => 'Commits and local edits';
+
+  @override
+  String get agentSuggestChangesPrompt =>
+      'Look at this repository\'s recent commits and uncommitted changes, sum up what is being worked on, and point out any obvious problems.';
 
   @override
   String get androidShellTitle => 'Android Shell';
@@ -4763,6 +4913,16 @@ class L10nEn extends L10n {
 
   @override
   String get chatCreateFailed => 'Couldn’t create chat';
+
+  @override
+  String chatPresetFallback(String missing, String used) {
+    return 'Preset “$missing” isn’t loaded, so this chat starts in “$used”';
+  }
+
+  @override
+  String chatPresetFallbackNoDefault(String used) {
+    return 'No default preset is set, so this chat starts in “$used”';
+  }
 
   @override
   String get chatSendMode => 'Send mode';
@@ -10306,7 +10466,11 @@ class L10nEn extends L10n {
   String get engineProvidersStartEngine => 'Start the engine to add providers';
 
   @override
-  String get engineProvidersUnsupported => 'This host doesn’t support custom providers';
+  String get engineProvidersUnsupported => 'Custom providers aren’t available right now';
+
+  @override
+  String get engineProvidersUnavailableBody =>
+      'The host isn’t offering custom provider settings. Usually the model plugin didn’t start, for example because an imported model setting is invalid. It can also mean the host’s DSH is older than 0.2.1. Check the Plugins page for a plugin that failed to load, or restart the engine and try again.';
 
   @override
   String get engineProvidersNotConfiguredHere => 'Not configured on this host';
@@ -21393,7 +21557,7 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get remoteErrNoShell => 'Host has no sh. Only Linux and macOS are supported.';
+  String get remoteErrNoShell => 'Host has no usable sh. A Windows host needs Git for Windows.';
 
   @override
   String get remoteErrFingerprintChanged => 'Host fingerprint changed. Disconnected.';
@@ -26693,6 +26857,17 @@ class L10nEn extends L10n {
 
   @override
   String get stateChatForkUnavailable => 'Can’t branch here';
+
+  @override
+  String get stateChatPresetBroken => 'A plugin in this preset didn’t load';
+
+  @override
+  String get stateChatPresetMissing => 'This preset can’t be found';
+
+  @override
+  String stateChatPresetGone(String preset) {
+    return 'Preset “$preset” isn’t available. The plugin that provides it may have been removed or may not work with this engine version';
+  }
 
   @override
   String get stateChatImagesTooLarge => 'Images are too large. Send fewer at once.';

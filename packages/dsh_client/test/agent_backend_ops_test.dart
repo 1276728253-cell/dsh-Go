@@ -120,6 +120,34 @@ void main() {
     expect(socket.sent[2]['backend'], 'acp:custom-one');
   });
 
+  test('API keys: the key goes up once, only its tail comes back, and null switches to the account', () async {
+    final (socket, channel) = fixture();
+    const key = {'id': 'deepseek', 'name': 'DeepSeek', 'baseUrl': 'https://api.deepseek.com/anthropic', 'model': 'deepseek-flash[1m]', 'keyTail': 'wxyz'};
+    socket.result = {'backend': 'claude', 'active': 'deepseek', 'keys': [key]};
+    final saved = await channel.saveApiKey('claude', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/anthropic', key: 'sk-secret');
+    expect((saved.active, saved.current?.name, saved.current?.model, saved.current?.keyTail), ('deepseek', 'DeepSeek', 'deepseek-flash[1m]', 'wxyz'));
+    socket.result = {'backend': 'claude', 'active': null, 'keys': [key]};
+    final account = await channel.useApiKey('claude', null);
+    expect((account.active, account.current, account.keys.single.id), (null, null, 'deepseek'));
+    await channel.useApiKey('claude', 'deepseek');
+    await channel.removeApiKey('claude', 'deepseek');
+    await channel.apiKeys('codex');
+    expect(socket.sent.map((r) => {...r}..remove('id')), [
+      {'op': 'api-key-save', 'backend': 'claude', 'name': 'DeepSeek', 'baseUrl': 'https://api.deepseek.com/anthropic', 'key': 'sk-secret'},
+      {'op': 'api-key-use', 'backend': 'claude', 'keyId': null},
+      {'op': 'api-key-use', 'backend': 'claude', 'keyId': 'deepseek'},
+      {'op': 'api-key-remove', 'backend': 'claude', 'keyId': 'deepseek'},
+      {'op': 'api-keys', 'backend': 'codex'},
+    ]);
+  });
+
+  test('a backend running on an API key needs no sign-in, whatever its account says', () {
+    final row = {'id': 'claude', 'label': 'Claude Code', 'kind': 'native', 'installed': true, 'auth': 'missing'};
+    expect(AgentBackendInfo.fromJson(row).signInMissing, true);
+    final keyed = AgentBackendInfo.fromJson({...row, 'apiKey': {'id': 'kimi', 'name': 'Kimi'}});
+    expect((keyed.signInMissing, keyed.apiKey?.name, keyed.apiKey?.keyTail), (false, 'Kimi', null));
+  });
+
   test('install broadcasts progress before the result, preserves legacy results and closes its stream', () async {
     final socket = _Socket();
     final channel = AgentChannel(() async => socket);

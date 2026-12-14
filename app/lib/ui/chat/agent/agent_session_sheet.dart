@@ -38,7 +38,7 @@ String agentRateWindowLabel(L10n l10n, String name) => switch (name) {
 
 /// A model id the backend gave no label for, without its vendor path and
 /// release date: `anthropic/claude-sonnet-4-5-20250929` → `claude-sonnet-4-5`.
-String? _shortModel(String? id) => id?.split('/').last.replaceFirst(RegExp(r'-\d{8}$'), '');
+String? agentShortModel(String? id) => id?.split('/').last.replaceFirst(RegExp(r'-\d{8}$'), '');
 
 enum _ModeTone { plain, plan, risky }
 
@@ -66,7 +66,7 @@ String? _modeHint(L10n l10n, String backend, String mode) => switch ((backend, m
 };
 
 /// `$0.42`; under a cent `<$0.01`.
-String _money(({double amount, String currency}) cost) {
+String agentMoney(({double amount, String currency}) cost) {
   final symbol = switch (cost.currency) {
     'USD' => r'$',
     'CNY' => '¥',
@@ -92,7 +92,7 @@ class AgentSessionPill extends ConsumerWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final label =
-        caps.models.where((o) => o.id == model).firstOrNull?.label ?? _shortModel(model) ?? l10n.viewModelSelect;
+        caps.models.where((o) => o.id == model).firstOrNull?.label ?? agentShortModel(model) ?? l10n.viewModelSelect;
     final effort = switch (view.effort) {
       final id? => effortLabel(id, caps.efforts.where((o) => o.id == id).firstOrNull?.label),
       null => null,
@@ -451,7 +451,7 @@ class _SessionSheetState extends ConsumerState<_SessionSheet> {
       if (transcript.cost case final cost?)
         SheetGroup(
           margin: _margin,
-          children: [InfoRow(label: l10n.agentControlCost, value: _money(cost))],
+          children: [InfoRow(label: l10n.agentControlCost, value: agentMoney(cost))],
         ),
       if (_account case final account?) _section(l10n.agentControlAccount, children: [_AccountRows(future: account)]),
       if (caps.init || view.session != null)
