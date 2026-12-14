@@ -49,7 +49,7 @@ def recipe_inputs(runtime, version):
     paths.add("lib/android_recipe.py")
     paths = sorted(paths, key=os.fsencode)
     file_paths = [name for name in paths if name not in ("patches/pins.json", "patches/series")]
-    # Hash together; GNU escapes filename LFs, but not other line separators.
+    # Hash together; split only on GNU's LF record delimiters.
     checksums = iter(subprocess.check_output(["sha256sum", "--", *file_paths],
                                             cwd=runtime).decode().split("\n"))
     for name in paths:
