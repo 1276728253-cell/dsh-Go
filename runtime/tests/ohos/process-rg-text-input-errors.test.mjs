@@ -87,4 +87,3 @@ for (const entry of cases) {
       stderrHex: Buffer.from(entry.stderr).toString('hex'), names: Object.keys(inputs).sort() });
   });
 }
-

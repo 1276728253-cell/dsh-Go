@@ -67,10 +67,16 @@ async function executeRgBody(args, ctx) {
     // just-bash 3.6.0 不接受 --；绝对化以短横开头的字面路径，防止再解析成选项。
     normalized.push(path.startsWith('-') ? ctx.fs.resolvePath(ctx.cwd, path) : path);
   }
+  const inputDiagnostics = [];
   if (!files && !json && !options.includes('--text') && !options.includes('-a')) {
     for (const path of paths) {
       const absolute = ctx.fs.resolvePath(ctx.cwd, path);
-      if ((await ctx.fs.stat(absolute)).isFile && (await ctx.fs.readFileBuffer(absolute)).includes(0)) return unsupported('默认二进制文件搜索；可明确使用 --text');
+      try {
+        if ((await ctx.fs.stat(absolute)).isFile && (await ctx.fs.readFileBuffer(absolute)).includes(0)) return unsupported('默认二进制文件搜索；可明确使用 --text');
+      } catch (error) {
+        if (!isRgFilesystemError(error)) throw error;
+        inputDiagnostics.push(rgDiagnostic(error));
+      }
     }
   }
   const result = files
@@ -80,6 +86,10 @@ async function executeRgBody(args, ctx) {
     : await ctx.origCommand(normalized);
   if (result.stderr.includes('invalid regex:')) result.stderr = result.stderr.replace('invalid regex:', 'regex parse error:');
   if (result.exitCode !== 0 && result.stderr) result.exitCode = 2;
+  if (inputDiagnostics.length) {
+    result.stderr = inputDiagnostics.join('') + result.stderr;
+    result.exitCode = 2;
+  }
   return result;
 }
 // 仅本 OHOS rg 使用的私有源码构建；不改原 npm 包或其他使用者，见 runtime/ohos/process/README.md。
