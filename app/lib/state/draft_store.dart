@@ -20,7 +20,7 @@ class ChatDraft {
 class DraftState {
   const DraftState({this.drafts = const {}, this.loaded = false});
 
-  /// By session id; `new` is the new-chat screen.
+  /// Newest edit first, by session id; `new` is the new-chat screen.
   final Map<String, ChatDraft> drafts;
 
   /// The saved texts are in (they arrive a moment after launch).
@@ -78,14 +78,18 @@ class DraftStore extends Notifier<DraftState> {
     }
     // Anything typed before the load finished wins.
     state = DraftState(
-      drafts: _latest({...restored, ...state.drafts}..removeWhere((key, _) => _forgotten.contains(key))),
+      drafts: _latest({
+        ...state.drafts,
+        for (final entry in restored.entries)
+          if (!state.drafts.containsKey(entry.key)) entry.key: entry.value,
+      }..removeWhere((key, _) => _forgotten.contains(key))),
       loaded: true,
     );
   }
 
   Map<String, ChatDraft> _latest(Map<String, ChatDraft> drafts) {
-    final entries = drafts.entries.toList()..sort((a, b) => b.value.updatedAt.compareTo(a.value.updatedAt));
-    return Map.unmodifiable(Map.fromEntries(entries.take(limit)));
+    // Entries are saved in edit order; a wall-clock correction must not evict a new draft.
+    return Map.unmodifiable(Map.fromEntries(drafts.entries.take(limit)));
   }
 
   /// Empty text and no attachments drops the slot.
@@ -96,12 +100,12 @@ class DraftStore extends Notifier<DraftState> {
       return;
     }
     _editedBeforeRestore?.add(key);
-    final next = {...state.drafts};
-    if (text.isEmpty && attachments.isEmpty) {
-      next.remove(key);
-    } else {
-      next[key] = ChatDraft(text: text, attachments: List.unmodifiable(attachments), updatedAt: DateTime.now());
-    }
+    final next = <String, ChatDraft>{
+      if (text.isNotEmpty || attachments.isNotEmpty)
+        key: ChatDraft(text: text, attachments: List.unmodifiable(attachments), updatedAt: DateTime.now()),
+      for (final entry in state.drafts.entries)
+        if (entry.key != key) entry.key: entry.value,
+    };
     state = DraftState(drafts: _latest(next), loaded: state.loaded);
     _write?.cancel();
     _write = Timer(const Duration(milliseconds: 400), () => unawaited(flush()));
