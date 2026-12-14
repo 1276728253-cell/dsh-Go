@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { askDsh, createDshAsk } from '../bridge/dsh-go-bridge/lib/agents/dsh-ask.js';
 import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { dshMcpServers as mcpServers } from '../agent-host/lib/agents/dsh-ask.js';
 
 const reply = text => ({ type: 'event', event: { type: 'assistant/message', data: { message: { content: [{ type: 'thinking', text: 'hmm' }, { type: 'text', text }] } } } });
 const ended = (seq, kind = 'completed', message) => ({ type: 'turn/end', seq, data: { reason: { kind, ...(message ? { error: { message } } : {}) } } });
@@ -108,11 +109,6 @@ function dshHome(t) {
     await service.listen();
     return service;
   } };
-}
-
-async function mcpServers(cwd, context) {
-  const { dshMcpServers } = await import('../agent-host/lib/agents/dsh-ask.js');
-  return dshMcpServers(cwd, context);
 }
 
 const mcpEntry = async (cwd, key) => (await mcpServers(cwd, { key }))[0];

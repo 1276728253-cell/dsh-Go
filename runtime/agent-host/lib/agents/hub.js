@@ -80,7 +80,7 @@ export class AgentHub {
   #mcpServers;
   #disposed = false;
 
-  /** `mcpServers(cwd, context)`: MCP servers a session opened in `cwd` gets (dsh-ask.js); `context.key` is set once it opens, `context.signal` ends with it. */
+  /** `mcpServers(cwd, context)`: `context.key` isolates this process's MCP calls before open; `context.signal` ends with it. */
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
@@ -258,7 +258,7 @@ export class AgentHub {
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const mcpScope = new AbortController();
-    const context = { key: undefined, signal: mcpScope.signal };
+    const context = { key: randomUUID(), signal: mcpScope.signal };
     let session;
     try {
       session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, context)));
@@ -298,7 +298,6 @@ export class AgentHub {
     live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     this.#live.set(key, live);
-    context.key = key;
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
       if (fresh.length) this.#receive(live, fresh);

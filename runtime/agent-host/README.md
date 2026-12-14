@@ -36,6 +36,22 @@ DSH Go 的外部 agent 协议。输入不会自动重发。
 agent-host 可以在没有安装或启动 DSH 的主机上独立使用。DSH 是可选对端，
 不负责 agent-host 的启动、鉴权或数据目录。
 
+## 可选的 DSH 对端
+
+每次打开新的 agent 进程时，host 读取 `$DSH_HOME/dsh-go/ask.json`；未设置
+`DSH_HOME` 时使用 `~/.dsh/dsh-go/ask.json`。描述文件由 DSH 的桥发布，只有
+`url` 和 `token`。读取不到可用描述时，会话仍正常打开。
+
+读到描述的新会话获得 stdio MCP 服务 `dsh`，工具为 `ask_dsh`。DSH 可以晚于
+agent-host 启动；之后新开的会话会发现它，已经运行的会话保持原来的工具配置。
+每个 agent 进程有独立调用范围，同一范围内依次执行并续用 DSH 会话；重开
+agent 进程后，可用显式 `session_id` 继续原 DSH 会话。
+
+每次调用默认等待 150 秒；仍在执行时返回 `still-running`，使用返回的
+`session_id` 和空 prompt 继续等待。真正取消工具或关闭 MCP 输入才撤回工作。
+发现文件对应一个 DSH 主机；同一 `DSH_HOME` 中多个 DSH 进程的并发更替
+没有协调协议。
+
 ## 后端来源
 
 `lib/vendor/agent-backends` 来自

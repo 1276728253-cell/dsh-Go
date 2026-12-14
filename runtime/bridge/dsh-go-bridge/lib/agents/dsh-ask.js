@@ -1,16 +1,12 @@
-// Lets an agent the hub runs ask DSH on this host. The hub lends every session
-// it opens a stdio MCP server (dsh-ask-mcp.js) with one tool, ask_dsh; the
-// server forwards each call to a loopback endpoint here, which runs one turn
-// of an ordinary DSH session in-process and answers with DSH's reply. The
-// session is a normal one: it shows in DSH Go's list, and anything it needs
-// approved is approved there, under the host's default preset and policy.
-// An agent session keeps talking to the same DSH session unless it names one.
+// The optional DSH side of ask_dsh. An agent-host MCP process discovers this
+// loopback endpoint through ask.json; approvals remain ordinary DSH approvals.
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 
-const MCP_SCRIPT = fileURLToPath(new URL('./dsh-ask-mcp.js', import.meta.url));
 const WAIT_SLICE_MS = 30_000;
 const ASK_TIMEOUT_MS = 150_000;
 const MAX_BODY = 256 * 1024;
@@ -75,15 +71,14 @@ async function turnEnd(controller, sessionId, cursor, throughSeq, signal) {
   return page.records.map(record => record.event).findLast(event => event.type === 'turn/end' && event.seq > cursor)?.data.reason;
 }
 
-/** The loopback endpoint, started on first use, and the MCP server entry that reaches it. */
+/** The loopback endpoint and its discovery file, owned by this DSH lifetime. */
 export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {}) {
   const token = randomBytes(24).toString('hex');
   const server = createServer((req, res) => void handle(req, res));
-  const contexts = new Map(); // MCP context id -> { cwd, context } for each agent process
-  const sessions = new Map(); // hub key -> the DSH session it talks to
-  const pending = new Map(); // hub key -> unfinished { sessionId, cursor, requestId }
-  const queues = new Map(); // hub key -> its calls, one after another
-  let listening;
+  const sessions = new Map(); // MCP scope key -> the DSH session it talks to
+  const pending = new Map(); // MCP scope key -> unfinished { sessionId, cursor, requestId }
+  const queues = new Map(); // MCP scope key -> its calls, one after another
+  let listening, closing, published;
 
   function serial(key, run) {
     const pending = (queues.get(key) ?? Promise.resolve()).then(run, run);
@@ -108,21 +103,18 @@ export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {})
         body += chunk;
         if (body.length > MAX_BODY) return reply(413, { error: { code: 'too-large' } });
       }
-      const { prompt, sessionId, contextId } = JSON.parse(body);
-      const entry = contexts.get(contextId);
-      if (entry === undefined) return reply(410, { error: { code: 'agent-session-ended' } });
-      if (typeof prompt !== 'string' || (sessionId !== undefined && typeof sessionId !== 'string')) {
-        return reply(400, { error: { code: 'bad-request', message: 'prompt and session_id must be strings' } });
+      const { prompt, sessionId, key, cwd } = JSON.parse(body);
+      if (typeof prompt !== 'string' || typeof key !== 'string' || !key || typeof cwd !== 'string'
+        || (sessionId !== undefined && typeof sessionId !== 'string')) {
+        return reply(400, { error: { code: 'bad-request', message: 'prompt, key, cwd and session_id must be strings' } });
       }
       const controller = getController();
       if (controller === undefined) return reply(503, { error: { code: 'unavailable', message: 'DSH sessions are not available' } });
-      // Before the agent session finishes opening it has no hub key; its own process stands in.
-      const key = entry.context.key ?? contextId;
       reply(200, await serial(key, async () => {
         const target = sessionId || sessions.get(key);
         const text = prompt.trim(), previous = pending.get(key);
         if (!target && !text) throw failure('bad-request', 'prompt is required');
-        const result = await askDsh(controller, { prompt: text, sessionId: target, cwd: entry.cwd }, abort.signal, {
+        const result = await askDsh(controller, { prompt: text, sessionId: target, cwd }, abort.signal, {
           maxWaitMs,
           pending: !text && previous?.sessionId === target ? previous : undefined,
           onPending: question => pending.set(key, question),
@@ -140,24 +132,43 @@ export function createDshAsk(getController, { maxWaitMs = ASK_TIMEOUT_MS } = {})
   }
 
   return {
-    /** The stdio MCP server an agent session opened in `cwd` gets; it stops working when `context.signal` ends. */
-    async server(cwd, context) {
-      listening ??= new Promise((resolve, reject) => {
-        server.once('error', reject).listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}/ask`));
-      });
-      const contextId = randomUUID();
-      contexts.set(contextId, { cwd, context });
-      context.signal.addEventListener('abort', () => contexts.delete(contextId), { once: true });
-      return {
-        name: 'dsh',
-        command: process.execPath,
-        args: [MCP_SCRIPT],
-        env: { DSH_ASK_URL: await listening, DSH_ASK_TOKEN: token, DSH_ASK_CONTEXT: contextId },
-      };
+    listen() {
+      return listening ??= (async () => {
+        const url = await new Promise((resolve, reject) => {
+          server.once('error', reject).listen(0, '127.0.0.1', () => {
+            server.removeListener('error', reject);
+            resolve(`http://127.0.0.1:${server.address().port}/ask`);
+          });
+        });
+        const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
+        const file = join(home, 'dsh-go', 'ask.json'), temporary = `${file}.${randomUUID()}.tmp`;
+        const body = `${JSON.stringify({ url, token })}\n`;
+        try {
+          await mkdir(dirname(file), { recursive: true });
+          await writeFile(temporary, body, { flag: 'wx', mode: 0o600 });
+          await rename(temporary, file);
+          published = { file, body };
+        } catch (error) {
+          server.close();
+          server.closeAllConnections();
+          throw error;
+        } finally {
+          await unlink(temporary).catch(() => {});
+        }
+      })();
     },
     close() {
-      server.close();
-      server.closeAllConnections?.();
+      return closing ??= (async () => {
+        await listening?.catch(() => {});
+        await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
+        if (!published) return;
+        try {
+          // Another DSH process may have replaced the discovery file meanwhile.
+          if (await readFile(published.file, 'utf8') === published.body) await unlink(published.file);
+        } catch (error) {
+          if (error.code !== 'ENOENT') throw error;
+        }
+      })();
     },
   };
 }
