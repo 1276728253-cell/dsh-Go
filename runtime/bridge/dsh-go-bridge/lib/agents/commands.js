@@ -45,14 +45,15 @@ function cancelTargetOf(raw) {
 }
 
 /** Default unary snapshot: briefly borrow an attachment and retain no listener. */
-export function agentSnapshot(hub, key, capabilities) {
-  const { detach, ...view } = hub.attach(key, () => {});
+export async function agentSnapshot(hub, key) {
+  const attach = await hub.prepareAttachment(key);
+  const { detach, ...view } = attach(() => {});
   detach();
-  return { ...view, capabilities };
+  return view;
 }
 
 export function createAgentCommands(hub, {
-  attach = async key => agentSnapshot(hub, key, await hub.capabilities(key)),
+  attach = key => agentSnapshot(hub, key),
   push = () => {},
 } = {}) {
   return {

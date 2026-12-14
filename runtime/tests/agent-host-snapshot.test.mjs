@@ -26,6 +26,10 @@ function fixture(afterAttach) {
   const callbacks = [];
   const hub = {
     capabilities: async () => ({}),
+    async prepareAttachment(key) {
+      const capabilities = await hub.capabilities(key);
+      return listener => ({ ...hub.attach(key, listener), capabilities });
+    },
     attach(key, listener) {
       callbacks.push(listener);
       afterAttach?.(listener, socket);

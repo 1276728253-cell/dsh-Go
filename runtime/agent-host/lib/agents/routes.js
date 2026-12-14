@@ -101,7 +101,7 @@ export function serve(connection, hub) {
     const pending = {};
     attaching.set(key, pending);
     try {
-      const capabilities = await hub.capabilities(key);
+      const prepared = await hub.prepareAttachment(key);
       if (closed || attaching.get(key) !== pending) throw cancelled();
       // This attachment's own listener holds events until the reply carrying
       // the log so far has gone out (see the message handler).
@@ -109,7 +109,7 @@ export function serve(connection, hub) {
       let attachment;
       const current = () => !closed && attached.get(key) === attachment;
       attached.get(key)?.detach();
-      attachment = hub.attach(key, message => {
+      attachment = prepared(message => {
         if (!current()) return;
         if (held === null) push(message);
         else held.push(message);
@@ -118,7 +118,7 @@ export function serve(connection, hub) {
       const { detach, ...view } = attachment;
       // Iterating the array itself: an event held during the flush is flushed too.
       const release = () => { for (const message of held) push(message); held = null; };
-      return { ...view, capabilities, [SNAPSHOT]: { current, release } };
+      return { ...view, [SNAPSHOT]: { current, release } };
     } finally {
       if (attaching.get(key) === pending) attaching.delete(key);
     }
