@@ -182,7 +182,7 @@ DeepSeek 对话导入由 `packages/dsh_client/lib/src/deepseek_import_api.dart` 
 
 ## 3. 按功能找文件 & 改法速查矩阵
 
-外部 Agent 通道的 `attach` 与事件信封携带 `instanceId` 和 `activeTurn`（`turn`、`turnToken`）。`cancel` 必须指明观察到的 `{instanceId,turnToken}`；过期目标记为 skipped，不调用后端。取消请求与回执独立入日志，confirmed 回执加上会话事件流中目标的 `turn.end` 才解除新输入围栏；不明结果保持围栏。实现见 `runtime/bridge/dsh-go-bridge/lib/agents/hub.js`、`routes.js`，聚焦验证为 `node --test runtime/tests/bridge-agent-cancel.test.mjs`。
+外部 Agent 通道的 `attach` 与事件信封携带 `instanceId` 和 `activeTurn`（`turn`、`turnToken`）。`cancel` 必须指明观察到的 `{instanceId,turnToken}`；过期目标记为 skipped，不调用后端。取消请求与回执独立入日志，confirmed 回执加上会话事件流中目标的 `turn.end` 才解除新输入围栏；不明结果保持围栏。同一数字的未闭合回合重叠时，歧义独立保存至实例关闭，预约取消继承该状态；转到其他数字或继续收到同号 end 都不能证明目标已结束。实现见 `runtime/bridge/dsh-go-bridge/lib/agents/hub.js`、`routes.js`，聚焦验证为 `node --test runtime/tests/bridge-agent-cancel.test.mjs`。
 
 | 功能垂线 | UI 入口 | State / 核心逻辑 | Client / Bridge / 原生 / 云端 | 关键契约 / 生成脚本 | 最小验证命令 |
 |---|---|---|---|---|---|

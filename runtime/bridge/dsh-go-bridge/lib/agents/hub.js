@@ -153,7 +153,7 @@ export class AgentHub {
       await session.dispose().catch(() => {});
       return key;
     }
-    const live = { key, backendId, session, instanceId: randomUUID(), turnToken: 0, activeTurn: null,
+    const live = { key, backendId, session, instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(),
       cancellation: undefined, log: [], clients: new Set(), lastActive: Date.now() };
     this.#live.set(key, live);
     // Read history and subscribe in one tick: nothing falls between them.
@@ -217,7 +217,8 @@ export class AgentHub {
       return previous.promise;
     }
     const record = { cancelId: randomUUID(), target: target ? { ...target } : null, cause,
-      turn: current ? live.activeTurn.turn : undefined, ended: false, receipt: undefined };
+      turn: current ? live.activeTurn.turn : undefined,
+      turnState: current ? live.openTurns.get(live.activeTurn.turn) : undefined, ended: false, receipt: undefined };
     const request = { type: 'turn.cancel.request', cancelId: record.cancelId, target: record.target, cause, turn: record.turn, time: Date.now() };
     if (!current) {
       this.#publish(live, [request]);
@@ -250,7 +251,8 @@ export class AgentHub {
   #finishCancel(live, record, receipt) {
     const result = { ...receipt, cancelId: record.cancelId, target: record.target };
     record.receipt = result;
-    if (live.cancellation === record && (result.outcome === 'skipped' || (result.outcome === 'confirmed' && record.ended))) {
+    if (live.cancellation === record && (result.outcome === 'skipped'
+      || (result.outcome === 'confirmed' && record.ended && !record.turnState?.ambiguous))) {
       live.cancellation = undefined;
     }
     this.#publish(live, [{ ...result, type: 'turn.cancel.receipt', time: Date.now() }]);
@@ -318,14 +320,21 @@ export class AgentHub {
   #updateTurns(live, batch) {
     for (const event of batch) {
       if (event.type === 'turn.start') {
+        const previous = live.openTurns.get(event.turn);
+        // An unclosed number may now name multiple generations. Keep that
+        // ambiguity independently of activeTurn, including in a reserved cancel.
+        if (previous) previous.ambiguous = true;
         live.activeTurn = { turn: event.turn, turnToken: ++live.turnToken };
+        live.openTurns.set(event.turn, { turnToken: live.turnToken, ambiguous: previous !== undefined });
       } else if (event.type === 'turn.end') {
+        const ended = live.openTurns.get(event.turn);
+        // No later same-number end can disambiguate overlapping generations.
+        // Retain the marker until this live instance is retired.
+        if (!ended || ended.ambiguous) continue;
+        live.openTurns.delete(event.turn);
         const active = live.activeTurn, cancellation = live.cancellation;
-        // A reused adapter number cannot identify which overlapping turn ended.
-        if (!cancellation?.ended && active?.turn === event.turn && cancellation?.turn === event.turn
-          && active.turnToken !== cancellation.target.turnToken) continue;
-        if (active?.turn === event.turn) live.activeTurn = null;
-        if (cancellation?.turn === event.turn) {
+        if (active?.turnToken === ended.turnToken) live.activeTurn = null;
+        if (cancellation?.target.turnToken === ended.turnToken && !cancellation.turnState?.ambiguous) {
           cancellation.ended = true;
           if (cancellation.receipt?.outcome === 'confirmed') live.cancellation = undefined;
         }
