@@ -178,6 +178,36 @@ test('canonical input events recover staged metadata even when the adapter only 
   assert.equal(session.submitted.length, 1);
 });
 
+test('an empty canonical images list still binds matching staged input to metadata and GET', async t => {
+  const { hub, key, session } = await setup(t, { submit(input, session) {
+    session.emit([{ type: 'user.message', id: input.clientMessageId, seq: 1, time: 1, source: 'user', text: input.text,
+      images: [], blocks: [{ type: 'image', data: PNG, mimeType: 'image/png' }] }]);
+    return { accepted: true };
+  } });
+  await hub.submit(key, { text: 'empty image echo', clientMessageId: 'empty-images', images: [wireImage()] });
+  assert.equal(session.submitted[0].images.length, 1);
+  const event = hub.attach(key, () => {}).events.at(-1);
+  assert.deepEqual(event.images, [{
+    id: session.submitted[0].images[0].id, width: 2, height: 3, mediaType: 'image/png', name: 'picture.png',
+  }]);
+  assert.equal(JSON.stringify(event).includes(PNG), false);
+  const fetched = await getImage(hub, key, event.images[0].id);
+  assert.equal(fetched.status, 200);
+  assert.deepEqual(fetched.body, pngBytes);
+});
+
+test('unmatched historical and live user image blocks keep their original content', async t => {
+  const historical = { type: 'user.message', id: 'history-only', seq: 1, time: 1, source: 'user', text: 'history',
+    blocks: [{ type: 'image', data: PNG, mimeType: 'image/png' }] };
+  const live = { type: 'user.message', id: 'outside-input', seq: 2, time: 2, source: 'user', text: 'another writer',
+    images: [], content: [{ type: 'image', data: PNG, mediaType: 'image/png' }] };
+  const { hub, key, session } = await setup(t, { history: [historical] });
+  await hub.submit(key, { text: 'pending echo', clientMessageId: 'different-input', images: [wireImage()] });
+  session.emit([live]);
+  const events = hub.attach(key, () => {}).events.filter(event => event.type === 'user.message');
+  assert.deepEqual(events, [historical, live]);
+});
+
 test('the superseded image.read channel operation is not exposed', async t => {
   const { key, socket } = await setup(t);
   const reply = await socket.request({ op: 'image.read', key, imageId: 'old-wire-id' });
