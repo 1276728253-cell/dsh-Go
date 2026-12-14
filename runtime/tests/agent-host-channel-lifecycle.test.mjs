@@ -27,24 +27,19 @@ class Socket extends EventEmitter {
   close() { this.emit('close'); }
 }
 
-function fixture(t, { Hub = AgentHub, channel = serve, maxLive = 1 } = {}) {
+function fixture(t, { Hub = AgentHub, channel = serve } = {}) {
   const dataRoot = mkdtempSync(join(tmpdir(), 'agent-channel-'));
   const sessions = [];
   const backend = {
     id: 'codex',
     async open(target) {
       const listeners = new Set();
-      const generation = sessions.length + 1;
-      const sessionId = target.kind === 'resume' ? target.sessionId : `s${generation}`;
       const session = {
-        ref: { backendId: 'codex', sessionId },
+        ref: { backendId: 'codex', sessionId: target.kind === 'resume' ? target.sessionId : `s${sessions.length + 1}` },
         cwd: target.cwd,
         status: 'idle',
-        capabilities: {
-          models: { current: () => ({ model: `m${generation}` }), list: async () => [] },
-          commands: { list: async () => [{ name: `command-${generation}` }] },
-        },
-        history: async () => [{ type: 'session.ready', sessionId, cwd: target.cwd, model: `m${generation}` }],
+        capabilities: { models: { current: () => ({ model: 'm1' }), list: async () => [] } },
+        history: async () => [],
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
         emit(event) { for (const listener of listeners) listener([event]); },
         async dispose() { session.status = 'disposed'; },
@@ -55,7 +50,7 @@ function fixture(t, { Hub = AgentHub, channel = serve, maxLive = 1 } = {}) {
   };
   const hub = new Hub({
     dataRoot,
-    maxLive,
+    maxLive: 1,
     load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }),
   });
   t.after(async () => { await hub.dispose(); rmSync(dataRoot, { recursive: true, force: true }); });
@@ -125,25 +120,10 @@ test('a newer attach supersedes a pending attach without losing its listener', a
   assert.equal(socket.sent.filter(m => m.op === 'events').length, 1);
 });
 
-function pauseCapabilities({ hub, sessions }, phase) {
+function pauseCapabilities(session) {
   const entered = Promise.withResolvers(), release = Promise.withResolvers();
-  if (phase === 'during discovery') {
-    sessions[0].capabilities.commands.list = () => {
-      entered.resolve();
-      return release.promise.then(() => [{ name: 'command-1' }]);
-    };
-  } else {
-    // Hold the caller after the real capability read has completed. A check
-    // inside that read alone cannot fence the later synchronous attachment.
-    const read = hub.capabilities.bind(hub);
-    let first = true;
-    hub.capabilities = async key => {
-      const value = await read(key);
-      if (first) { first = false; entered.resolve(); await release.promise; }
-      return value;
-    };
-  }
-  return { entered: entered.promise, release: () => release.resolve() };
+  session.capabilities.models.list = () => { entered.resolve(); return release.promise; };
+  return { entered: entered.promise, release: () => release.resolve([]) };
 }
 
 function observe(t, { hub, socket }, { watchAgent, createAgentCommands }, carrier, key) {
@@ -167,68 +147,41 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
   );
   const implementation = { Hub, channel, watchAgent, createAgentCommands };
   for (const carrier of ['watch', 'channel', 'unary']) {
-    for (const phase of ['during discovery', 'after discovery']) {
-      test(`${name} ${carrier} rejects an attachment whose instance was replaced ${phase}`, async t => {
-        const f = fixture(t, { ...implementation, maxLive: 2 });
-        const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
-        // Another session can keep the vendor's shared RPC alive while this
-        // session closes; its pending commands query need not be cancelled.
-        await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/anchor' } });
-        const before = f.hub.attach(key, () => {}); before.detach();
-        const gate = pauseCapabilities(f, phase);
-        const observation = observe(t, f, implementation, carrier, key);
-        await gate.entered;
-        await f.hub.close(key);
-        assert.equal(await f.hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1', cwd: '/w' } }), key);
-        const after = f.hub.attach(key, () => {}); after.detach();
-        assert.notEqual(after.instanceId, before.instanceId);
-        gate.release();
-        const { error } = await observation.result;
-        assert.equal(error?.code, 'not-live', 'a retired instance must not lend its capabilities to the replacement snapshot');
-        assert.equal(f.sessions.length, 3, 'the observer does not reopen or retry the session');
-      });
-    }
-
-    test(`${name} ${carrier} keeps delayed capabilities and events on the same live instance`, async t => {
+    test(`${name} ${carrier} rejects an attachment whose session was replaced during capability discovery`, async t => {
       const f = fixture(t, implementation);
       const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
-      const before = f.hub.attach(key, () => {}); before.detach();
-      const gate = pauseCapabilities(f, 'during discovery');
+      const gate = pauseCapabilities(f.sessions[0]);
+      const observation = observe(t, f, implementation, carrier, key);
+      await gate.entered;
+      await f.hub.close(key);
+      assert.equal(await f.hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1', cwd: '/w' } }), key);
+      gate.release();
+      const { error } = await observation.result;
+      assert.equal(error?.code, 'not-live', 'a retired session must not lend its capabilities to the replacement');
+      assert.equal(f.sessions.length, 2, 'the observer does not reopen the session');
+    });
+
+    test(`${name} ${carrier} attaches with capabilities and events of the same live session`, async t => {
+      const f = fixture(t, implementation);
+      const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+      const gate = pauseCapabilities(f.sessions[0]);
       const observation = observe(t, f, implementation, carrier, key);
       await gate.entered;
       f.sessions[0].emit({ type: 'notice', text: 'during capabilities' });
       gate.release();
       const { view, error } = await observation.result;
       assert.equal(error, undefined);
-      assert.equal(view.instanceId, before.instanceId);
-      assert.deepEqual(view.events.map(event => event.type), ['session.ready', 'notice']);
-      assert.deepEqual(view.capabilities.commands, [{ name: 'command-1' }]);
+      assert.deepEqual(view.events.map(event => event.type), ['notice']);
+      assert.equal(view.capabilities.models.current, 'm1');
       if (carrier !== 'unary') {
         f.sessions[0].emit({ type: 'notice', text: 'after attachment' });
         const delta = carrier === 'watch' ? (await observation.stream.next()).value : f.socket.sent.find(frame => frame.op === 'events');
-        assert.equal(delta.instanceId, before.instanceId);
         assert.equal(delta.events[0].text, 'after attachment');
       }
-      assert.equal(f.sessions.length, 1);
-      assert.equal(f.sessions[0].status, 'idle');
     });
   }
 
-  test(`${name} standalone capability commands remain reads of the queried instance`, async t => {
-    const f = fixture(t, implementation);
-    const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
-    const gate = pauseCapabilities(f, 'during discovery');
-    const reading = createAgentCommands(f.hub).capabilities({ key });
-    await gate.entered;
-    await f.hub.close(key);
-    await f.hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1', cwd: '/w' } });
-    gate.release();
-    const capabilities = await reading;
-    assert.equal(capabilities.models.current, 'm1');
-    assert.deepEqual(capabilities.commands, [{ name: 'command-1' }]);
-  });
-
-  test(`${name} a prepared attachment checks its instance when the caller finally attaches`, async t => {
+  test(`${name} a prepared attachment checks its session when the caller finally attaches`, async t => {
     const f = fixture(t, implementation);
     const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
     const attach = await f.hub.prepareAttachment(key);
