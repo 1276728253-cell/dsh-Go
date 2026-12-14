@@ -113,7 +113,7 @@ export class AgentLogin {
     if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
     if (job.cancelled) { job.state = 'cancelled'; return view(job); }
     if (auth === 'ok') {
-      if (force !== true) {
+      if (!force) {
         this.#jobs.delete(backend);
         throw new AgentError('auth-already-signed-in', 'Codex is already signed in on this host');
       }
