@@ -521,7 +521,7 @@ export class AgentHub {
       if (event.type === 'assistant.attempt.end') {
         live.log = live.log.filter(e => !(e.type === 'assistant.delta' && e.attemptId === event.attemptId));
       } else if (event.type === 'tool.result') {
-        live.log = live.log.filter(e => !(e.type === 'tool.output' && e.callId === event.callId));
+        live.log = live.log.filter(e => !(e.type === 'tool.output' && e.callId === event.callId && e.parentCallId === event.parentCallId));
       }
       live.log.push(event);
     }
