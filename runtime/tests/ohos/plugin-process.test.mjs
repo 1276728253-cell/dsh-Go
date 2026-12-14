@@ -185,3 +185,54 @@ test('manual plugin kill retains its exit signal without a cancellation error', 
   assert.equal(getEventListeners(controller.signal, 'abort').length, 0);
   assert.equal(f.router.pluginNode.live.size, 0);
 });
+
+for (const sample of [
+  { label: 'callback with null args', mode: 'callback', args: null, buffer: true },
+  { label: 'promise with null args', mode: 'promise', args: null, buffer: true },
+  { label: 'callback with undefined args', mode: 'callback', args: undefined, buffer: true },
+  { label: 'promise with empty args', mode: 'promise', args: [], buffer: true },
+  { label: 'callback in third position', mode: 'third-callback', args: null, buffer: false },
+]) test(`execFile null args preserve options: ${sample.label}`, { timeout: 10000 }, async t => {
+  const f = await setup(t), file = 'dsh-go-null-args-test-command';
+  assert.equal(process.platform, 'openharmony');
+  assert(process.execArgv.includes('--jitless'));
+  assert.equal(typeof WebAssembly, 'undefined');
+  assert.equal(f.router.linux, undefined);
+  const options = Object.freeze({ cwd: f.work, encoding: 'buffer' });
+  const order = [], errors = [];
+  let child, pending, callbackCount = 0;
+  if (sample.mode === 'promise') {
+    const promise = promisify(f.cp.execFile)(file, sample.args, options);
+    child = promise.child;
+    pending = promise.then(() => assert.fail('missing backend must reject'), error =>
+      ({ error, stdout: error.stdout, stderr: error.stderr }));
+  } else {
+    pending = new Promise(resolve => {
+      const callback = (error, stdout, stderr) => {
+        ++callbackCount; order.push('callback'); resolve({ error, stdout, stderr });
+      };
+      child = sample.mode === 'third-callback'
+        ? f.cp.execFile(file, sample.args, callback)
+        : f.cp.execFile(file, sample.args, options, callback);
+    });
+  }
+  assert(child instanceof f.cp.ChildProcess);
+  child.on('error', error => { errors.push(error); order.push('error'); });
+  child.on('spawn', () => order.push('spawn'));
+  child.on('exit', () => order.push('exit'));
+  child.on('close', () => order.push('close'));
+  const done = closed(child), value = await pending;
+  assert.deepEqual(await done, { code: null, signal: null });
+  assert.equal(value.error.code, 'ERR_OHOS_NO_SPAWN');
+  assert.equal(errors.length, 1);
+  assert.equal(value.error, errors[0]);
+  assert.deepEqual(order, sample.mode === 'promise'
+    ? ['error', 'close'] : ['error', 'callback', 'close']);
+  assert.equal(callbackCount, sample.mode === 'promise' ? 0 : 1);
+  assert.equal(child.spawnfile, file);
+  assert.deepEqual(child.spawnargs, [file]);
+  assert.equal(f.router.live.size, 0);
+  assert.equal(f.router.virtual.prepared.size + f.router.pluginNode.prepared.size, 0);
+  const expected = sample.buffer ? Buffer.alloc(0) : '';
+  assert.deepEqual({ stdout: value.stdout, stderr: value.stderr }, { stdout: expected, stderr: expected });
+});
