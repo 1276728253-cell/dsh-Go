@@ -1,0 +1,135 @@
+// Host operation wire behavior through an in-memory AgentChannel; no agent process.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dsh_client/dsh_client.dart';
+import 'package:test/test.dart';
+
+class _Socket extends StreamView<dynamic> implements WebSocket {
+  _Socket() : this._(StreamController<dynamic>(sync: true));
+  _Socket._(this.incoming) : super(incoming.stream);
+  final StreamController<dynamic> incoming;
+  final sent = <Map<String, Object?>>[];
+  Object? result;
+  Map<String, Object?>? error;
+  void Function(Map<String, Object?>)? handle;
+  void push(Map<String, Object?> frame) => incoming.add(jsonEncode(frame));
+  void reply(Map<String, Object?> request, Object? value) => push({'id': request['id'], 'ok': true, 'result': value});
+  @override
+  void add(dynamic data) {
+    final request = jsonDecode(data as String) as Map<String, Object?>;
+    sent.add(request);
+    if (handle != null) { handle!(request); } else if (error != null) {
+      push({'id': request['id'], 'ok': false, 'error': error});
+    } else { reply(request, result); }
+  }
+  @override
+  Future<void> close([int? code, String? reason]) => incoming.close();
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+(_Socket, AgentChannel) fixture() {
+  final socket = _Socket();
+  final channel = AgentChannel(() async => socket);
+  addTearDown(channel.dispose);
+  return (socket, channel);
+}
+
+void main() {
+  test('backend auth preserves the host view and names one explicit action per request', () async {
+    final (socket, channel) = fixture();
+    const base = {'backend': 'codex', 'method': 'device-code', 'command': 'codex login --device-auth', 'login': true};
+    socket.result = {...base, 'auth': 'missing'};
+    final status = await channel.backendAuthStatus('codex');
+    expect((status.backend, status.method, status.command, status.canLogin, status.auth), ('codex', 'device-code', 'codex login --device-auth', true, 'missing'));
+    socket.result = {...base, 'loginId': 'job', 'state': 'waiting', 'url': 'https://auth.openai.com/codex/device', 'code': 'AB-CD'};
+    final waiting = await channel.loginBackend('codex');
+    expect((waiting.loginId, waiting.state, waiting.url, waiting.code), ('job', 'waiting', 'https://auth.openai.com/codex/device', 'AB-CD'));
+    socket.result = {...base, 'loginId': 'job', 'state': 'failed', 'error': 'auth-command-failed'};
+    final failed = await channel.backendAuthStatus('codex', loginId: 'job');
+    expect((failed.state, failed.error, failed.url, failed.code), ('failed', 'auth-command-failed', null, null));
+    socket.result = {...base, 'loginId': 'job', 'state': 'cancelled'};
+    expect((await channel.cancelBackendLogin('codex', 'job')).state, 'cancelled');
+    expect(socket.sent.map((r) => (r['op'], r['backend'], r['action'], r['loginId'])), [
+      ('auth', 'codex', 'status', null), ('auth', 'codex', 'login', null), ('auth', 'codex', 'status', 'job'), ('auth', 'codex', 'cancel', 'job'),
+    ]);
+    socket.result = {'backend': 'acp:agy', 'method': 'paste-code', 'command': 'agy acp --login', 'login': false, 'requiresTerminal': true, 'auth': 'unknown'};
+    final terminal = await channel.backendAuthStatus('acp:agy');
+    expect((terminal.canLogin, terminal.requiresTerminal, terminal.auth), (false, true, 'unknown'));
+  });
+
+  test('custom agents retain their host ids and literal argument arrays', () async {
+    final (socket, channel) = fixture();
+    const row = {'id': 'acp:custom-one', 'label': 'Local', 'command': '/a path/agent', 'args': ['--name', 'two words']};
+    socket.result = {'agents': [row]};
+    final listed = (await channel.customAgents()).single;
+    expect((listed.id, listed.label, listed.command), ('acp:custom-one', 'Local', '/a path/agent'));
+    socket.result = row;
+    final added = await channel.addCustomAgent(label: listed.label, command: listed.command, args: listed.args);
+    socket.result = {};
+    await channel.removeCustomAgent(added.id);
+    expect(socket.sent.map((r) => r['op']), ['custom-agents', 'custom-agent-add', 'custom-agent-remove']);
+    expect(socket.sent[1]['agent'], {'label': 'Local', 'command': '/a path/agent', 'args': ['--name', 'two words']});
+    expect(socket.sent[2]['backend'], 'acp:custom-one');
+  });
+
+  test('install broadcasts progress before the result, preserves legacy results and closes its stream', () async {
+    final socket = _Socket();
+    final channel = AgentChannel(() async => socket);
+    final closed = Completer<void>();
+    final seen = <AgentInstallProgress>[];
+    channel.installProgress.listen(seen.add, onDone: closed.complete);
+    try {
+      final progress = channel.installProgress.first;
+      socket.handle = (r) => socket.push({'op': 'install-progress', 'backend': 'codex', 'requestId': r['id'], 'stage': 'output', 'manager': 'npm', 'text': 'working', 'registry': 'https://registry.npmjs.org'});
+      var completed = false;
+      final install = channel.installBackend('codex').then((value) { completed = true; return value; });
+      final event = await progress;
+      expect(completed, false);
+      expect((event.backend, event.requestId, event.stage, event.manager, event.text, event.registry), ('codex', socket.sent.single['id'], 'output', 'npm', 'working', 'https://registry.npmjs.org'));
+      expect(seen.single, same(event));
+      socket.reply(socket.sent.single, {'ok': false, 'tail': ['failed']});
+      final result = await install;
+      expect(result.ok, false);
+      expect(result.tail, ['failed']);
+      socket.handle = null;
+      socket.result = {'ok': true};
+      expect(await channel.install('codex'), null);
+      socket.result = {'ok': false, 'tail': ['again']};
+      expect(await channel.install('codex'), ['again']);
+      expect(socket.sent.map((r) => (r['op'], r['backend'])), [('install', 'codex'), ('install', 'codex'), ('install', 'codex')]);
+    } finally { await channel.dispose(); }
+    await closed.future;
+  });
+
+  test('live snapshots, attachments and events retain whole nullable cost reports', () async {
+    final (socket, channel) = fixture();
+    const zero = {'amount': 0, 'currency': 'JPY', 'source': 'backend'};
+    const credit = {'amount': -1.25, 'currency': 'EUR', 'source': 'estimate'};
+    socket.result = {'backends': [], 'live': [{'key': 'codex/s', 'cost': zero}, {'key': 'codex/unknown'}]};
+    final live = (await channel.list()).live;
+    expect((live.first.cost?.amount, live.first.cost?.currency, live.first.cost?.source), (0, 'JPY', 'backend'));
+    expect(live.last.cost, null);
+    socket.result = {'key': 'codex/s', 'cost': credit};
+    final attached = await channel.attach('codex/s');
+    expect((attached.session.cost?.amount, attached.session.cost?.currency, attached.session.cost?.source), (-1.25, 'EUR', 'estimate'));
+    for (final fields in <Map<String, Object?>>[{'cost': zero}, {'cost': credit}, {'cost': null}, {}]) {
+      final next = channel.pushes.first;
+      socket.push({'op': 'events', 'key': 'codex/s', 'events': [], ...fields});
+      final cost = ((await next) as AgentEventsPush).cost;
+      final raw = fields['cost'] as Map<String, Object?>?;
+      expect((cost?.amount, cost?.currency, cost?.source), (raw?['amount'], raw?['currency'], raw?['source']));
+    }
+  });
+
+  test('outer request failures stay exceptions and never become successful operation results', () async {
+    final (socket, channel) = fixture();
+    socket.error = {'code': 'unsupported', 'message': 'host refused'};
+    final failure = throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', 'agent-backends/unsupported').having((e) => e.message, 'message', 'host refused'));
+    await expectLater(channel.loginBackend('other'), failure);
+    await expectLater(channel.installBackend('other'), failure);
+    expect(socket.sent.length, 2);
+  });
+}
