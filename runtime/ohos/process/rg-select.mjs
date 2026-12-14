@@ -155,7 +155,14 @@ export async function selectRgFiles(ctx, options, globs, roots, sortByPath = fal
     let rules, entries;
     try {
       rules = await context(path);
-      entries = ctx.fs.readdirWithFileTypes ? await ctx.fs.readdirWithFileTypes(path) : await Promise.all((await ctx.fs.readdir(path)).map(async name => ({ name, ...await ctx.fs.lstat(join(path, name)) })));
+      entries = ctx.fs.readdirWithFileTypes ? await ctx.fs.readdirWithFileTypes(path) : await Promise.all((await ctx.fs.readdir(path)).map(async name => {
+        try { return { name, ...await ctx.fs.lstat(join(path, name)) }; }
+        catch (error) {
+          if (!isRgFilesystemError(error)) throw error;
+          // Defer diagnostics until ordered traversal and its budget check.
+          return { name, error };
+        }
+      }));
     } catch (error) {
       // An unreadable directory does not discard files selected elsewhere.
       // A resource budget still stops the entire traversal below.
@@ -167,6 +174,7 @@ export async function selectRgFiles(ctx, options, globs, roots, sortByPath = fal
       .sort((a, b) => Buffer.compare(a.key, b.key)).map(({ entry }) => entry);
     for (const entry of entries) {
       checkpoint();
+      if (entry.error) { diagnostic(entry.error); continue; }
       if (entry.isSymbolicLink) continue;
       const absolute = join(path, entry.name);
       if (!decision(absolute, entry.isDirectory, rules)) continue;
