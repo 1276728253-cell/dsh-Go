@@ -2,11 +2,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+const { createHash } = require('node:crypto');
 const root = process.env.FAKE_AGY_ROOT;
 const config = JSON.parse(fs.readFileSync(path.join(root, 'config.json'), 'utf8'));
-const log = value => fs.appendFileSync(path.join(root, 'calls'), JSON.stringify({ pid: process.pid, ...value }) + '\n');
+const atomic = (name, text) => {
+  const file = path.join(root, name), temporary = file + '.tmp';
+  fs.writeFileSync(temporary, text);
+  fs.renameSync(temporary, file);
+};
+const records = [];
+const log = value => {
+  records.push({ stamp: process.hrtime.bigint().toString(), pid: process.pid, ...value });
+  atomic(`calls-${process.pid}.json`, JSON.stringify(records));
+};
 const send = message => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
-const mark = name => fs.writeFileSync(path.join(root, `${name}-${process.pid}`), '');
+const mark = name => atomic(`${name}-${process.pid}`, 'ready');
 const waitFor = (name, run) => {
   const ready = () => {
     if (!fs.existsSync(path.join(root, name))) return;
@@ -23,7 +33,8 @@ const methods = config.methods ?? [
 ];
 const reply = (message, result) => send({ id: message.id, result });
 let authentication;
-log({ event: 'spawn', argv: process.argv.slice(2) });
+log({ event: 'spawn', argv: process.argv.slice(2), keyFingerprint: process.env.GEMINI_API_KEY
+  ? createHash('sha256').update(process.env.GEMINI_API_KEY).digest('hex') : null });
 setInterval(() => {}, 60_000);
 process.on('SIGTERM', () => {
   mark('stopping');

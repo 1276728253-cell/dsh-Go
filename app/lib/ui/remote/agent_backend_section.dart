@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/agent_backend_state.dart';
+import '../../state/agent_settings_state.dart';
 import '../../state/connection_state.dart';
 import '../chat/agent/agent_mark.dart';
 import '../common/app_sheet.dart';
@@ -14,8 +15,10 @@ import '../common/sheet_title_bar.dart';
 import '../common/status_chip.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
+import '../theme/theme.dart';
 import 'agent_custom_page.dart';
-import 'agent_login_sheet.dart';
+import 'agent_settings_page.dart';
+import 'agent_sign_in_page.dart';
 
 /// 「Agent 引擎」 in the host sheet: DSH, or an agent CLI the Host has
 /// (Claude Code, Codex, Antigravity…), each with what detection found.
@@ -41,11 +44,11 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
     if (snapshot case AsyncData(value: null)) return const SizedBox.shrink();
     final choice = ref.watch(agentBackendChoiceProvider);
     final backends = snapshot.value?.backends ?? const <AgentBackendInfo>[];
-    // Native adapters always show (they explain how to get them); ACP agents
-    // only once installed, the rest fold under 「更多」.
+    // Native adapters and agy always show (they explain how to get them);
+    // other ACP agents only once installed, the rest fold under 「更多」.
     final shown = [
       for (final b in backends)
-        if (!b.acp || b.installed || b.id == choice) b,
+        if (!b.acp || b.id == 'acp:agy' || b.installed || b.id == choice) b,
     ];
     final more = [
       for (final b in backends)
@@ -58,7 +61,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       children: [
         _row(
           context,
-          leading: const AgentMark.icon(AppIcons.engine),
+          leading: const AgentMark.dsh(),
           title: l10n.agentBackendDsh,
           subtitle: l10n.agentBackendDshSubtitle,
           selected: choice == null,
@@ -91,11 +94,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
             leading: const AgentMark.icon(AppIcons.configure),
             title: l10n.agentCustomTitle,
             subtitle: l10n.agentCustomEntryHint,
-            onTap: () {
-              final navigator = Navigator.of(context);
-              navigator.pop();
-              unawaited(navigator.push(AgentCustomAgentsPage.route()));
-            },
+            onTap: () => _open(AgentCustomAgentsPage.route()),
           ),
       ],
     );
@@ -104,17 +103,7 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
   Widget _backendRow(BuildContext context, AgentBackendInfo backend, String? choice) {
     final l10n = context.l10n;
     final installing = _installing == backend.id;
-    final (tone, state) = installing
-        ? (StatusTone.busy, l10n.agentBackendInstalling)
-        : !backend.installed
-        ? (StatusTone.idle, l10n.agentBackendNotInstalled)
-        : backend.installVersion != null
-        ? (StatusTone.warn, l10n.agentBackendInstallComponent)
-        : backend.stale
-        ? (StatusTone.warn, l10n.agentBackendStale)
-        : backend.signInMissing
-        ? (StatusTone.warn, l10n.agentBackendNeedsLogin)
-        : (StatusTone.ok, l10n.agentBackendReady);
+    final (tone, state) = agentBackendStatus(l10n, backend, installing: installing);
     final subtitle = installing && _progress != null
         ? _progress!
         : [
@@ -130,8 +119,8 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       status: (tone, state),
       selected: choice == backend.id,
       onTap: installing ? null : () => _tap(backend),
-      // Signing in again, or checking who is signed in, without choosing it.
-      onLongPress: installing || !backend.installed || backend.auth == null ? null : () => _signIn(backend),
+      // Its settings without choosing it.
+      onSettings: installing || !backend.installed ? null : () => _open(AgentSettingsPage.route(backend.id)),
     );
   }
 
@@ -143,19 +132,20 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
     (StatusTone, String)? status,
     required bool selected,
     VoidCallback? onTap,
-    VoidCallback? onLongPress,
+    VoidCallback? onSettings,
   }) {
     final scheme = Theme.of(context).colorScheme;
+    final check = selected ? Icon(AppIcons.selected, size: 20, color: scheme.primary) : const SizedBox(width: 20);
     return Semantics(
       selected: selected,
       inMutuallyExclusiveGroup: true,
-      onLongPressHint: onLongPress == null ? null : context.l10n.agentLoginTitle(title),
+      onLongPressHint: onSettings == null ? null : context.l10n.agentSettingsTitle,
       child: SettingsTile(
         leading: leading,
         title: title,
         subtitle: subtitle,
         onTap: onTap,
-        onLongPress: onLongPress,
+        onLongPress: onSettings,
         value: status == null
             ? null
             : Row(
@@ -166,9 +156,30 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
                   Text(status.$2),
                 ],
               ),
-        trailing: selected ? Icon(AppIcons.selected, size: 20, color: scheme.primary) : const SizedBox(width: 20),
+        trailing: onSettings == null
+            ? check
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    tooltip: context.l10n.agentSettingsTitle,
+                    visualDensity: VisualDensity.compact,
+                    color: DshColors.of(context).textTertiary,
+                    icon: const Icon(AppIcons.settings, size: 18),
+                    onPressed: onSettings,
+                  ),
+                  check,
+                ],
+              ),
       ),
     );
+  }
+
+  /// Leaves the sheet for a page.
+  void _open(Route<void> route) {
+    final navigator = Navigator.of(context);
+    navigator.pop();
+    unawaited(navigator.push(route));
   }
 
   Future<void> _choose(String? backend) async {
@@ -187,14 +198,9 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       await _explain(backend.label, l10n.agentBackendHowToInstall(backend.label), backend.hint);
       return;
     }
-    if (backend.signInMissing && await _signIn(backend, offerUse: true) != true) return;
+    // Signing in first; the page chooses it once it can run, or on 「仍然使用」.
+    if (backend.signInMissing) return _open(AgentSignInPage.route(backend.id, choose: true));
     await _choose(backend.id);
-  }
-
-  Future<bool?> _signIn(AgentBackendInfo backend, {bool offerUse = false}) async {
-    final connection = ref.read(activeConnectionProvider).value;
-    if (connection == null) return null;
-    return showAgentLogin(context, client: connection.client, backend: backend, offerUse: offerUse);
   }
 
   Future<void> _install(AgentBackendInfo backend) async {
@@ -204,21 +210,17 @@ class _AgentBackendSectionState extends ConsumerState<AgentBackendSection> {
       _installing = backend.id;
       _progress = null;
     });
-    final channel = connection.client.openAgentChannel();
-    final progress = channel.installProgress.listen((update) {
-      final line = update.text?.trim();
-      if (update.backend != backend.id || line == null || line.isEmpty || !mounted) return;
-      setState(() => _progress = line.length > 64 ? '${line.substring(0, 63)}…' : line);
-    });
     String? failure;
     try {
-      final result = await channel.installBackend(backend.id);
-      if (!result.ok) failure = result.tail.isEmpty ? '' : result.tail.last;
+      failure = await installAgentBackend(
+        connection.client,
+        backend.id,
+        onLine: (line) {
+          if (mounted) setState(() => _progress = line.length > 64 ? '${line.substring(0, 63)}…' : line);
+        },
+      );
     } catch (error) {
       failure = error is DshException ? error.message : '$error';
-    } finally {
-      unawaited(progress.cancel());
-      unawaited(channel.dispose());
     }
     if (!mounted) return;
     setState(() {

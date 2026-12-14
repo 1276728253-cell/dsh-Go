@@ -3320,12 +3320,6 @@ abstract class L10n {
   /// **'已登录'**
   String get agentApiKeyAccountSignedIn;
 
-  /// No description provided for @agentApiKeyAccountOnHost.
-  ///
-  /// In zh, this message translates to:
-  /// **'在主机上运行 claude login'**
-  String get agentApiKeyAccountOnHost;
-
   /// No description provided for @agentApiKeyAccountBrowser.
   ///
   /// In zh, this message translates to:
@@ -3338,12 +3332,6 @@ abstract class L10n {
   /// **'用 API Key'**
   String get agentApiKeyUse;
 
-  /// No description provided for @agentApiKeyAdd.
-  ///
-  /// In zh, this message translates to:
-  /// **'再添加一个 API Key'**
-  String get agentApiKeyAdd;
-
   /// No description provided for @agentApiKeyClaudeHint.
   ///
   /// In zh, this message translates to:
@@ -3355,24 +3343,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'OpenAI 官方，或兼容 Responses 接口的服务'**
   String get agentApiKeyCodexHint;
-
-  /// No description provided for @agentApiKeyChoose.
-  ///
-  /// In zh, this message translates to:
-  /// **'{name} 还没登录。可以用账号登录，也可以填一个 API Key。'**
-  String agentApiKeyChoose(String name);
-
-  /// No description provided for @agentApiKeyInUse.
-  ///
-  /// In zh, this message translates to:
-  /// **'正在用 API Key {key}'**
-  String agentApiKeyInUse(String key);
-
-  /// No description provided for @agentApiKeyAccountInUse.
-  ///
-  /// In zh, this message translates to:
-  /// **'正在用账号登录'**
-  String get agentApiKeyAccountInUse;
 
   /// No description provided for @agentApiKeyNewChatsOnly.
   ///
@@ -3680,18 +3650,6 @@ abstract class L10n {
   /// **'{name} 已在这台主机上登录'**
   String agentLoginSignedIn(String name);
 
-  /// No description provided for @agentLoginBrowserHint.
-  ///
-  /// In zh, this message translates to:
-  /// **'{name} 还没登录。用浏览器登录一次，主机就能用它了。'**
-  String agentLoginBrowserHint(String name);
-
-  /// No description provided for @agentLoginWithBrowser.
-  ///
-  /// In zh, this message translates to:
-  /// **'用浏览器登录'**
-  String get agentLoginWithBrowser;
-
   /// No description provided for @agentLoginStarting.
   ///
   /// In zh, this message translates to:
@@ -3721,12 +3679,6 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'{name} 要在主机上登录：在主机的终端里运行这条命令。'**
   String agentLoginOnHost(String name);
-
-  /// No description provided for @agentLoginUnknown.
-  ///
-  /// In zh, this message translates to:
-  /// **'看不出 {name} 有没有登录。需要的话，开始对话后它会提示你登录。'**
-  String agentLoginUnknown(String name);
 
   /// No description provided for @agentLoginBusy.
   ///
@@ -4322,6 +4274,84 @@ abstract class L10n {
   /// **'重发'**
   String get agentControlResend;
 
+  /// No description provided for @agentAccountViaKey.
+  ///
+  /// In zh, this message translates to:
+  /// **'API Key'**
+  String get agentAccountViaKey;
+
+  /// No description provided for @agentAccountViaKeyNamed.
+  ///
+  /// In zh, this message translates to:
+  /// **'API Key · {name}'**
+  String agentAccountViaKeyNamed(String name);
+
+  /// No description provided for @agentAccountViaAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号登录'**
+  String get agentAccountViaAccount;
+
+  /// No description provided for @agentContextSystemPrompt.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统提示词'**
+  String get agentContextSystemPrompt;
+
+  /// No description provided for @agentContextSystemTools.
+  ///
+  /// In zh, this message translates to:
+  /// **'系统工具'**
+  String get agentContextSystemTools;
+
+  /// No description provided for @agentContextMcpTools.
+  ///
+  /// In zh, this message translates to:
+  /// **'MCP 工具'**
+  String get agentContextMcpTools;
+
+  /// No description provided for @agentContextCustomAgents.
+  ///
+  /// In zh, this message translates to:
+  /// **'自定义 Agent'**
+  String get agentContextCustomAgents;
+
+  /// No description provided for @agentContextMemoryFiles.
+  ///
+  /// In zh, this message translates to:
+  /// **'记忆文件'**
+  String get agentContextMemoryFiles;
+
+  /// No description provided for @agentContextSkills.
+  ///
+  /// In zh, this message translates to:
+  /// **'技能'**
+  String get agentContextSkills;
+
+  /// No description provided for @agentContextMessages.
+  ///
+  /// In zh, this message translates to:
+  /// **'消息'**
+  String get agentContextMessages;
+
+  /// No description provided for @agentContextAutocompact.
+  ///
+  /// In zh, this message translates to:
+  /// **'自动压缩预留'**
+  String get agentContextAutocompact;
+
+  /// No description provided for @agentContextFree.
+  ///
+  /// In zh, this message translates to:
+  /// **'剩余空间'**
+  String get agentContextFree;
+
+  /// No description provided for @agentContextDeferred.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name}（按需加载）'**
+  String agentContextDeferred(String name);
+
   /// No description provided for @agentCustomTitle.
   ///
   /// In zh, this message translates to:
@@ -4411,6 +4441,258 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'加一个支持 ACP 的命令行 agent'**
   String get agentCustomEntryHint;
+
+  /// No description provided for @agentSettingsTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'Agent 设置'**
+  String get agentSettingsTitle;
+
+  /// No description provided for @agentSettingsEntryHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录、API Key 和新对话默认值'**
+  String get agentSettingsEntryHint;
+
+  /// No description provided for @agentSettingsSignInGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'账号与登录'**
+  String get agentSettingsSignInGroup;
+
+  /// No description provided for @agentSettingsSignIn.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录'**
+  String get agentSettingsSignIn;
+
+  /// No description provided for @agentSettingsApi.
+  ///
+  /// In zh, this message translates to:
+  /// **'API 配置'**
+  String get agentSettingsApi;
+
+  /// No description provided for @agentSettingsKeysSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'{count, plural, other{已保存 {count} 个 Key}}'**
+  String agentSettingsKeysSaved(int count);
+
+  /// No description provided for @agentSettingsDefaults.
+  ///
+  /// In zh, this message translates to:
+  /// **'新对话默认值'**
+  String get agentSettingsDefaults;
+
+  /// No description provided for @agentSettingsDefaultsUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'模型、思考深度和权限模式'**
+  String get agentSettingsDefaultsUnknown;
+
+  /// No description provided for @agentSettingsDefaultsLater.
+  ///
+  /// In zh, this message translates to:
+  /// **'开一次对话后可选'**
+  String get agentSettingsDefaultsLater;
+
+  /// No description provided for @agentSettingsDefaultsHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'只对之后新开的对话生效；「默认」就是用 {name} 自己的设置。'**
+  String agentSettingsDefaultsHint(String name);
+
+  /// No description provided for @agentSettingsDefaultChoice.
+  ///
+  /// In zh, this message translates to:
+  /// **'用 {name} 自己的设置'**
+  String agentSettingsDefaultChoice(String name);
+
+  /// No description provided for @agentSettingsUpdate.
+  ///
+  /// In zh, this message translates to:
+  /// **'更新'**
+  String get agentSettingsUpdate;
+
+  /// No description provided for @agentSettingsUpdateHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'这个版本太旧，更新到 DSH Go 适配的版本'**
+  String get agentSettingsUpdateHint;
+
+  /// No description provided for @agentSettingsUpdating.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在更新…'**
+  String get agentSettingsUpdating;
+
+  /// No description provided for @agentSettingsInstall.
+  ///
+  /// In zh, this message translates to:
+  /// **'安装'**
+  String get agentSettingsInstall;
+
+  /// No description provided for @agentSettingsUpdateUnsupported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机上没法自动更新 {name}'**
+  String agentSettingsUpdateUnsupported(String name);
+
+  /// No description provided for @agentSettingsGone.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机上已经没有这个 Agent'**
+  String get agentSettingsGone;
+
+  /// No description provided for @agentSettingsUnavailable.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机跑不了外部 Agent'**
+  String get agentSettingsUnavailable;
+
+  /// No description provided for @agentSignInAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'已用账号登录'**
+  String get agentSignInAccount;
+
+  /// No description provided for @agentSignInMissing.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没登录'**
+  String get agentSignInMissing;
+
+  /// No description provided for @agentSignInUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要时，对话里会提示登录'**
+  String get agentSignInUnknown;
+
+  /// No description provided for @agentSignInMethods.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录方式'**
+  String get agentSignInMethods;
+
+  /// No description provided for @agentSignInRunOnHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'在主机上运行 {command}'**
+  String agentSignInRunOnHost(String command);
+
+  /// No description provided for @agentSignInSwitchAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'换个账号'**
+  String get agentSignInSwitchAccount;
+
+  /// No description provided for @agentSignInSwitchCodex.
+  ///
+  /// In zh, this message translates to:
+  /// **'先退出现在的账号，再用浏览器登录新的'**
+  String get agentSignInSwitchCodex;
+
+  /// No description provided for @agentSignInSwitchTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'换个账号？'**
+  String get agentSignInSwitchTitle;
+
+  /// No description provided for @agentSignInSwitchBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 会先退出现在的账号；新账号没登录完之前，主机上它就没有账号可用。'**
+  String agentSignInSwitchBody(String name);
+
+  /// No description provided for @agentSignInSwitchConfirm.
+  ///
+  /// In zh, this message translates to:
+  /// **'换账号'**
+  String get agentSignInSwitchConfirm;
+
+  /// No description provided for @agentSignInSwitchOnHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'在主机的终端里运行这条命令，登录另一个账号。'**
+  String get agentSignInSwitchOnHost;
+
+  /// No description provided for @agentSignInTerminal.
+  ///
+  /// In zh, this message translates to:
+  /// **'在主机的终端登录'**
+  String get agentSignInTerminal;
+
+  /// No description provided for @agentSignInTerminalOnce.
+  ///
+  /// In zh, this message translates to:
+  /// **'登录一次，之后的对话都能用'**
+  String get agentSignInTerminalOnce;
+
+  /// No description provided for @agentSignInTerminalHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'{name} 只能在主机上登录：在主机的终端里运行这条命令，按提示登录后再开始对话。'**
+  String agentSignInTerminalHint(String name);
+
+  /// No description provided for @agentSignInDetails.
+  ///
+  /// In zh, this message translates to:
+  /// **'详细信息'**
+  String get agentSignInDetails;
+
+  /// No description provided for @agentSignInBackToAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'改回用账号'**
+  String get agentSignInBackToAccount;
+
+  /// No description provided for @agentSignInBackToAccountHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'新开的对话用 {name} 自己的登录'**
+  String agentSignInBackToAccountHint(String name);
+
+  /// No description provided for @agentSignInUsesAccount.
+  ///
+  /// In zh, this message translates to:
+  /// **'之后新开的对话会用账号登录'**
+  String get agentSignInUsesAccount;
+
+  /// No description provided for @agentApiKeysSaved.
+  ///
+  /// In zh, this message translates to:
+  /// **'已保存的 Key'**
+  String get agentApiKeysSaved;
+
+  /// No description provided for @agentApiKeysAdd.
+  ///
+  /// In zh, this message translates to:
+  /// **'添加 API Key'**
+  String get agentApiKeysAdd;
+
+  /// No description provided for @agentApiKeysEdit.
+  ///
+  /// In zh, this message translates to:
+  /// **'编辑 API Key'**
+  String get agentApiKeysEdit;
+
+  /// No description provided for @agentApiKeysUses.
+  ///
+  /// In zh, this message translates to:
+  /// **'新开的对话用 {name}'**
+  String agentApiKeysUses(String name);
+
+  /// No description provided for @agentApiKeysLoadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'读不到保存的 Key'**
+  String get agentApiKeysLoadFailed;
+
+  /// No description provided for @agentApiKeysUnsupported.
+  ///
+  /// In zh, this message translates to:
+  /// **'这台主机还不支持 API Key，更新主机上的 DSH Go 后再试'**
+  String get agentApiKeysUnsupported;
 
   /// No description provided for @agentWelcomeSubtitle.
   ///

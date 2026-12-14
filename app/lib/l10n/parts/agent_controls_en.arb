@@ -44,5 +44,18 @@
   "agentControlTaskPending": "Waiting",
   "agentControlGoalBudget": "{used} of {budget} tokens used",
   "agentControlQueuedDropped": "Not delivered",
-  "agentControlResend": "Resend"
+  "agentControlResend": "Resend",
+  "agentAccountViaKey": "API key",
+  "agentAccountViaKeyNamed": "API key · {name}",
+  "agentAccountViaAccount": "Account sign-in",
+  "agentContextSystemPrompt": "System prompt",
+  "agentContextSystemTools": "System tools",
+  "agentContextMcpTools": "MCP tools",
+  "agentContextCustomAgents": "Custom agents",
+  "agentContextMemoryFiles": "Memory files",
+  "agentContextSkills": "Skills",
+  "agentContextMessages": "Messages",
+  "agentContextAutocompact": "Autocompact buffer",
+  "agentContextFree": "Free space",
+  "agentContextDeferred": "{name} (loaded on demand)"
 }

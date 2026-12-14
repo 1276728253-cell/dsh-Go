@@ -106,5 +106,28 @@
     }
   },
   "agentControlQueuedDropped": "未送达",
-  "agentControlResend": "重发"
+  "agentControlResend": "重发",
+  "agentAccountViaKey": "API Key",
+  "agentAccountViaKeyNamed": "API Key · {name}",
+  "@agentAccountViaKeyNamed": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  },
+  "agentAccountViaAccount": "账号登录",
+  "agentContextSystemPrompt": "系统提示词",
+  "agentContextSystemTools": "系统工具",
+  "agentContextMcpTools": "MCP 工具",
+  "agentContextCustomAgents": "自定义 Agent",
+  "agentContextMemoryFiles": "记忆文件",
+  "agentContextSkills": "技能",
+  "agentContextMessages": "消息",
+  "agentContextAutocompact": "自动压缩预留",
+  "agentContextFree": "剩余空间",
+  "agentContextDeferred": "{name}（按需加载）",
+  "@agentContextDeferred": {
+    "placeholders": {
+      "name": { "type": "String" }
+    }
+  }
 }

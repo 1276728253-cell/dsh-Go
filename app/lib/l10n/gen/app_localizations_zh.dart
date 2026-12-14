@@ -1748,35 +1748,16 @@ class L10nZh extends L10n {
   String get agentApiKeyAccountSignedIn => '已登录';
 
   @override
-  String get agentApiKeyAccountOnHost => '在主机上运行 claude login';
-
-  @override
   String get agentApiKeyAccountBrowser => '用浏览器登录 ChatGPT 账号';
 
   @override
   String get agentApiKeyUse => '用 API Key';
 
   @override
-  String get agentApiKeyAdd => '再添加一个 API Key';
-
-  @override
   String get agentApiKeyClaudeHint => 'Anthropic 官方，或 DeepSeek、Kimi、智谱等兼容服务';
 
   @override
   String get agentApiKeyCodexHint => 'OpenAI 官方，或兼容 Responses 接口的服务';
-
-  @override
-  String agentApiKeyChoose(String name) {
-    return '$name 还没登录。可以用账号登录，也可以填一个 API Key。';
-  }
-
-  @override
-  String agentApiKeyInUse(String key) {
-    return '正在用 API Key $key';
-  }
-
-  @override
-  String get agentApiKeyAccountInUse => '正在用账号登录';
 
   @override
   String get agentApiKeyNewChatsOnly => '换了以后，新开的对话才会用；已经开着的对话不变。';
@@ -1962,14 +1943,6 @@ class L10nZh extends L10n {
   }
 
   @override
-  String agentLoginBrowserHint(String name) {
-    return '$name 还没登录。用浏览器登录一次，主机就能用它了。';
-  }
-
-  @override
-  String get agentLoginWithBrowser => '用浏览器登录';
-
-  @override
   String get agentLoginStarting => '正在获取登录码…';
 
   @override
@@ -1984,11 +1957,6 @@ class L10nZh extends L10n {
   @override
   String agentLoginOnHost(String name) {
     return '$name 要在主机上登录：在主机的终端里运行这条命令。';
-  }
-
-  @override
-  String agentLoginUnknown(String name) {
-    return '看不出 $name 有没有登录。需要的话，开始对话后它会提示你登录。';
   }
 
   @override
@@ -2319,6 +2287,49 @@ class L10nZh extends L10n {
   String get agentControlResend => '重发';
 
   @override
+  String get agentAccountViaKey => 'API Key';
+
+  @override
+  String agentAccountViaKeyNamed(String name) {
+    return 'API Key · $name';
+  }
+
+  @override
+  String get agentAccountViaAccount => '账号登录';
+
+  @override
+  String get agentContextSystemPrompt => '系统提示词';
+
+  @override
+  String get agentContextSystemTools => '系统工具';
+
+  @override
+  String get agentContextMcpTools => 'MCP 工具';
+
+  @override
+  String get agentContextCustomAgents => '自定义 Agent';
+
+  @override
+  String get agentContextMemoryFiles => '记忆文件';
+
+  @override
+  String get agentContextSkills => '技能';
+
+  @override
+  String get agentContextMessages => '消息';
+
+  @override
+  String get agentContextAutocompact => '自动压缩预留';
+
+  @override
+  String get agentContextFree => '剩余空间';
+
+  @override
+  String agentContextDeferred(String name) {
+    return '$name（按需加载）';
+  }
+
+  @override
   String get agentCustomTitle => '自定义 Agent';
 
   @override
@@ -2366,6 +2377,151 @@ class L10nZh extends L10n {
 
   @override
   String get agentCustomEntryHint => '加一个支持 ACP 的命令行 agent';
+
+  @override
+  String get agentSettingsTitle => 'Agent 设置';
+
+  @override
+  String get agentSettingsEntryHint => '登录、API Key 和新对话默认值';
+
+  @override
+  String get agentSettingsSignInGroup => '账号与登录';
+
+  @override
+  String get agentSettingsSignIn => '登录';
+
+  @override
+  String get agentSettingsApi => 'API 配置';
+
+  @override
+  String agentSettingsKeysSaved(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '已保存 $count 个 Key');
+    return '$_temp0';
+  }
+
+  @override
+  String get agentSettingsDefaults => '新对话默认值';
+
+  @override
+  String get agentSettingsDefaultsUnknown => '模型、思考深度和权限模式';
+
+  @override
+  String get agentSettingsDefaultsLater => '开一次对话后可选';
+
+  @override
+  String agentSettingsDefaultsHint(String name) {
+    return '只对之后新开的对话生效；「默认」就是用 $name 自己的设置。';
+  }
+
+  @override
+  String agentSettingsDefaultChoice(String name) {
+    return '用 $name 自己的设置';
+  }
+
+  @override
+  String get agentSettingsUpdate => '更新';
+
+  @override
+  String get agentSettingsUpdateHint => '这个版本太旧，更新到 DSH Go 适配的版本';
+
+  @override
+  String get agentSettingsUpdating => '正在更新…';
+
+  @override
+  String get agentSettingsInstall => '安装';
+
+  @override
+  String agentSettingsUpdateUnsupported(String name) {
+    return '这台主机上没法自动更新 $name';
+  }
+
+  @override
+  String get agentSettingsGone => '这台主机上已经没有这个 Agent';
+
+  @override
+  String get agentSettingsUnavailable => '这台主机跑不了外部 Agent';
+
+  @override
+  String get agentSignInAccount => '已用账号登录';
+
+  @override
+  String get agentSignInMissing => '还没登录';
+
+  @override
+  String get agentSignInUnknown => '需要时，对话里会提示登录';
+
+  @override
+  String get agentSignInMethods => '登录方式';
+
+  @override
+  String agentSignInRunOnHost(String command) {
+    return '在主机上运行 $command';
+  }
+
+  @override
+  String get agentSignInSwitchAccount => '换个账号';
+
+  @override
+  String get agentSignInSwitchCodex => '先退出现在的账号，再用浏览器登录新的';
+
+  @override
+  String get agentSignInSwitchTitle => '换个账号？';
+
+  @override
+  String agentSignInSwitchBody(String name) {
+    return '$name 会先退出现在的账号；新账号没登录完之前，主机上它就没有账号可用。';
+  }
+
+  @override
+  String get agentSignInSwitchConfirm => '换账号';
+
+  @override
+  String get agentSignInSwitchOnHost => '在主机的终端里运行这条命令，登录另一个账号。';
+
+  @override
+  String get agentSignInTerminal => '在主机的终端登录';
+
+  @override
+  String get agentSignInTerminalOnce => '登录一次，之后的对话都能用';
+
+  @override
+  String agentSignInTerminalHint(String name) {
+    return '$name 只能在主机上登录：在主机的终端里运行这条命令，按提示登录后再开始对话。';
+  }
+
+  @override
+  String get agentSignInDetails => '详细信息';
+
+  @override
+  String get agentSignInBackToAccount => '改回用账号';
+
+  @override
+  String agentSignInBackToAccountHint(String name) {
+    return '新开的对话用 $name 自己的登录';
+  }
+
+  @override
+  String get agentSignInUsesAccount => '之后新开的对话会用账号登录';
+
+  @override
+  String get agentApiKeysSaved => '已保存的 Key';
+
+  @override
+  String get agentApiKeysAdd => '添加 API Key';
+
+  @override
+  String get agentApiKeysEdit => '编辑 API Key';
+
+  @override
+  String agentApiKeysUses(String name) {
+    return '新开的对话用 $name';
+  }
+
+  @override
+  String get agentApiKeysLoadFailed => '读不到保存的 Key';
+
+  @override
+  String get agentApiKeysUnsupported => '这台主机还不支持 API Key，更新主机上的 DSH Go 后再试';
 
   @override
   String get agentWelcomeSubtitle => '在主机上运行，离开这里也会接着做完';

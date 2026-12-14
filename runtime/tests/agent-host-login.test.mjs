@@ -19,6 +19,12 @@ const fs = require('node:fs'), path = require('node:path');
 const root = process.env.FAKE_CODEX_ROOT, signedIn = path.join(root, 'signed-in');
 const [, , command, flag] = process.argv;
 fs.appendFileSync(path.join(root, 'calls'), JSON.stringify([command, flag]) + '\\n');
+// A watcher sees a written file before its contents; renaming shows the pid whole.
+const ready = name => {
+  const file = path.join(root, name), partial = file + '.' + process.pid;
+  fs.writeFileSync(partial, String(process.pid));
+  fs.renameSync(partial, file);
+};
 if (command === 'login' && flag === 'status') {
   const answer = () => {
     if (fs.existsSync(signedIn)) { console.log('Logged in using ChatGPT'); process.exit(0); }
@@ -28,7 +34,7 @@ if (command === 'login' && flag === 'status') {
       (fs.existsSync(path.join(root, 'hold-first-status')) && !fs.existsSync(path.join(root, 'status-ready')))) {
     const release = () => { if (fs.existsSync(path.join(root, 'release-status'))) answer(); };
     fs.watch(root, release);
-    fs.writeFileSync(path.join(root, 'status-ready'), String(process.pid));
+    ready('status-ready');
     release();
   } else answer();
 }
@@ -45,7 +51,7 @@ if (command === 'logout') {
   if (fs.existsSync(path.join(root, 'hold-logout'))) {
     const release = () => { if (fs.existsSync(path.join(root, 'release-logout'))) logout(); };
     fs.watch(root, release);
-    fs.writeFileSync(path.join(root, 'logout-ready'), String(process.pid));
+    ready('logout-ready');
     release();
   } else logout();
 }

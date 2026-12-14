@@ -1,6 +1,7 @@
 // A local ACP peer exercises both host auth entry points; no agent or account is used.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,27 +16,35 @@ const options = { skip: process.platform === 'win32' && 'POSIX fake executable; 
 const source = readFileSync(new URL('./fixtures/agent-host-agy.cjs', import.meta.url), 'utf8');
 const terminal = state => ['completed', 'cancelled', 'failed', 'timed-out'].includes(state);
 
-function fixture(t, Hub, commands, config = {}) {
+function fixture(t, Hub, commands, config = {}, hubOptions = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agy-login-'));
   const bin = join(root, 'bin');
   mkdirSync(bin);
   mkdirSync(join(root, 'home'));
   mkdirSync(join(root, 'dsh'));
-  writeFileSync(join(root, 'config.json'), JSON.stringify(config));
+  const atomic = (name, text) => {
+    const file = join(root, name), temporary = file + '.tmp';
+    writeFileSync(temporary, text);
+    renameSync(temporary, file);
+  };
+  atomic('config.json', JSON.stringify(config));
   writeFileSync(join(bin, 'agy'), `#!${process.execPath}\n${source}`, { mode: 0o755 });
   const saved = Object.fromEntries(['PATH', 'HOME', 'USERPROFILE', 'DSH_HOME', 'FAKE_AGY_ROOT', 'GEMINI_API_KEY'].map(key => [key, process.env[key]]));
   Object.assign(process.env, { PATH: bin, HOME: join(root, 'home'), USERPROFILE: join(root, 'home'), DSH_HOME: join(root, 'dsh'), FAKE_AGY_ROOT: root });
   delete process.env.GEMINI_API_KEY;
-  const hub = new Hub({ dataRoot: join(root, 'host') });
-  const command = commands(hub).auth;
+  const hub = new Hub({ ...hubOptions, dataRoot: join(root, 'host') });
+  const ops = commands(hub), command = ops.auth;
   const pending = [];
   const track = promise => { pending.push(promise); promise.catch(() => {}); return promise; };
   const auth = message => track(command({ backend: 'acp:agy', ...message }));
-  const calls = () => existsSync(join(root, 'calls')) ? readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').map(JSON.parse) : [];
-  const release = name => writeFileSync(join(root, name), '');
+  const calls = () => readdirSync(root).filter(name => /^calls-\d+\.json$/.test(name))
+    .flatMap(name => JSON.parse(readFileSync(join(root, name), 'utf8')))
+    .sort((a, b) => BigInt(a.stamp) < BigInt(b.stamp) ? -1 : BigInt(a.stamp) > BigInt(b.stamp) ? 1 : 0);
+  const release = name => atomic(name, 'ready');
   t.after(async () => {
     // Hygiene only: close assertions run before this fallback stops our own peers.
     for (const row of calls().filter(row => row.event === 'spawn')) {
+      assert.ok(Number.isSafeInteger(row.pid) && row.pid > 0);
       try { process.kill(row.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
     }
     await Promise.allSettled([...pending, hub.dispose()]);
@@ -45,8 +54,8 @@ function fixture(t, Hub, commands, config = {}) {
     }
     rmSync(root, { recursive: true, force: true });
   });
-  return { root, hub, auth, calls, release, track,
-    configure: next => writeFileSync(join(root, 'config.json'), JSON.stringify(next)),
+  return { root, hub, ops, auth, calls, release, track,
+    configure: next => atomic('config.json', JSON.stringify(next)),
     methods: () => calls().filter(row => row.method).map(row => row.method),
     marked: (name, pid) => existsSync(join(root, `${name}-${pid}`)),
   };
@@ -72,13 +81,9 @@ async function settledJob(f, started) {
   });
 }
 
-async function exited(rows) {
+function exited(rows) {
   for (const { pid } of rows.filter(row => row.event === 'spawn')) {
-    // A closed pipe is not the OS process-exit observation; wait for this owned PID.
-    await reached(() => {
-      try { process.kill(pid, 0); return false; }
-      catch (error) { if (error.code === 'ESRCH') return true; throw error; }
-    });
+    assert.ok(Number.isSafeInteger(pid) && pid > 0, 'the atomic peer record must identify an owned process');
     assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
   }
 }
@@ -101,11 +106,15 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const view = await f.auth({ action: 'status' });
     assert.equal(view.method, 'acp');
     assert.equal(view.auth, 'unknown');
-    assert.deepEqual(view.authMethods.map(method => method.id), ['oauth-personal', 'gemini-api-key', 'agent-platform']);
+    assert.deepEqual(view.methods, [
+      { id: 'oauth-personal', label: 'Google account', kind: 'oauth' },
+      { id: 'gemini-api-key', label: 'Gemini API key', kind: 'api-key' },
+      { id: 'agent-platform', label: 'Agent Platform', kind: 'terminal' },
+    ]);
     assert.deepEqual(f.methods(), ['initialize']);
     assert.deepEqual(f.calls().find(row => row.event === 'spawn').argv, ['acp']);
     assert.equal(f.calls().find(row => row.method === 'initialize').params.protocolVersion, 1);
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy status uses only the declared read-only capability`, options, async t => {
@@ -117,7 +126,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(view.auth, expected);
     }
     assert.deepEqual(f.methods(), Array.from({ length: 5 }, () => ['initialize', 'auth/status']).flat());
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy login recovers its default method and waits for close after authentication`, options, async t => {
@@ -137,7 +146,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     assert.equal((await f.auth({ action: 'status', loginId: started.loginId })).state, 'starting');
     f.release('release-close');
     assert.equal((await settledJob(f, started)).state, 'completed');
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy accepts an advertised explicit method through commands and Hub`, options, async t => {
@@ -145,7 +154,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const started = await f.auth({ action: 'login', methodId: 'gemini-api-key' });
     assert.equal((await settledJob(f, started)).state, 'completed');
     assert.equal(f.calls().find(row => row.method === 'authenticate').params.methodId, 'gemini-api-key');
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: only explicit force true performs declared logout before agy authentication`, options, async t => {
@@ -156,7 +165,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal((await settledJob(f, started)).state, 'completed');
       assert.deepEqual(f.methods().slice(before), force === true ? ['initialize', 'logout', 'authenticate'] : ['initialize', 'authenticate']);
     }
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy rejects unadvertised and terminal methods before forced logout`, options, async t => {
@@ -170,7 +179,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(view.error, 'auth-method-unsupported');
       assert.deepEqual(f.methods().slice(before), ['initialize']);
     }
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy never authenticates after missing or failed forced logout`, options, async t => {
@@ -184,7 +193,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(view.error, config.logout === false ? 'auth-logout-unsupported' : 'auth-command-failed');
       assert.deepEqual(f.methods().slice(before), config.logout === false ? ['initialize'] : ['initialize', 'logout']);
     }
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy rejects malformed explicit method ids before starting a process`, options, async t => {
@@ -208,7 +217,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
       assert.equal(cancelled, false);
       f.release('release-close');
       assert.equal((await cancelling).state, 'cancelled');
-      await exited(f.calls());
+      exited(f.calls());
       f.release(phase === 'initialize' ? 'release-initialize' : 'finish');
       assert.equal((await f.auth({ action: 'status', loginId: recovered.loginId })).state, 'cancelled');
       assert.deepEqual(f.methods(), phase === 'initialize' ? ['initialize'] : ['initialize', 'authenticate']);
@@ -229,7 +238,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     f.release('release-close');
     await closing;
     await checking;
-    await exited(f.calls());
+    exited(f.calls());
     await assert.rejects(f.auth({ action: 'status' }), { code: 'disposed' });
     assert.equal(f.calls().filter(row => row.event === 'spawn').length, 2);
     assert.equal(f.methods().includes('authenticate'), false);
@@ -242,7 +251,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const response = f.calls().find(row => row.response?.id === 'client-request').response;
     assert.equal(response.error.code, -32601);
     assert.deepEqual(f.methods(), ['initialize', 'authenticate']);
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy exit zero without an authenticate response is a failed login`, options, async t => {
@@ -251,7 +260,7 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     const view = await settledJob(f, started);
     assert.equal(view.state, 'failed');
     assert.equal(view.error, 'auth-command-failed');
-    await exited(f.calls());
+    exited(f.calls());
   });
 
   test(`${name}: agy authentication timeout closes its owned child before settling`, options, async t => {
@@ -267,6 +276,65 @@ for (const [name, Hub, commands] of [['host', HostHub, hostCommands], ['bridge',
     } finally { t.mock.timers.reset(); }
     f.release('release-close');
     assert.equal((await settledJob(f, started)).state, 'timed-out');
-    await exited(f.calls());
+    exited(f.calls());
+  });
+
+  test(`${name}: agy host authentication reads the current managed key at each spawn`, options, async t => {
+    const f = fixture(t, Hub, commands);
+    const fingerprint = key => createHash('sha256').update(key).digest('hex');
+    const lastKey = () => f.calls().filter(row => row.event === 'spawn').at(-1).keyFingerprint;
+    const first = 's21-synthetic-first', second = 's21-synthetic-second', parent = 's21-synthetic-parent';
+    process.env.GEMINI_API_KEY = parent;
+    await f.ops['api-key-save']({ backend: 'acp:agy', name: 'First', key: first });
+    assert.equal((await f.auth({ action: 'status' })).auth, 'unknown');
+    assert.equal(lastKey(), fingerprint(first));
+    const saved = await f.ops['api-key-save']({ backend: 'acp:agy', name: 'Second', key: second });
+    const forced = await f.auth({ action: 'login', methodId: 'gemini-api-key', force: true });
+    assert.equal((await settledJob(f, forced)).state, 'completed');
+    assert.equal(lastKey(), fingerprint(second));
+    assert.equal((await f.ops['api-keys']({ backend: 'acp:agy' })).active, saved.active);
+    await f.ops['api-key-use']({ backend: 'acp:agy', keyId: null });
+    const inherited = await f.auth({ action: 'login', methodId: 'gemini-api-key' });
+    assert.equal((await settledJob(f, inherited)).state, 'completed');
+    assert.equal(lastKey(), fingerprint(parent));
+    exited(f.calls());
+  });
+
+  test(`${name}: a missing selected agy credential prevents login and status without parent-key fallback`, options, async t => {
+    const f = fixture(t, Hub, commands);
+    process.env.GEMINI_API_KEY = 's21-synthetic-parent';
+    await f.ops['api-key-save']({ backend: 'acp:agy', name: 'Selected', key: 's21-synthetic-selected' });
+    const metadata = JSON.parse(readFileSync(join(f.root, 'host', 'backends', 'acp-agy', 'api-keys.json'), 'utf8'));
+    const vendor = await import(name === 'host' ? '../agent-host/lib/vendor/agent-backends/agent-backends.mjs' : '../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+    vendor.fileChannelTokens().erase(metadata.keys[0].tokenRef);
+    const started = await f.auth({ action: 'login', methodId: 'gemini-api-key' });
+    const view = await settledJob(f, started);
+    assert.equal(view.state, 'failed');
+    assert.equal(view.error, 'api-key-store-failed');
+    await assert.rejects(f.auth({ action: 'status' }), { code: 'api-key-store-failed' });
+    assert.deepEqual(f.calls(), []);
+  });
+
+  test(`${name}: agy cancel answers before its real environment provider is released and never spawns late`, options, async t => {
+    let releaseProvider, requested = false;
+    const loading = new Promise(resolve => { releaseProvider = resolve; });
+    const f = fixture(t, Hub, commands, { holdAuth: true }, { load: () => { requested = true; return loading; } });
+    const vendor = await import(name === 'host' ? '../agent-host/lib/vendor/agent-backends/agent-backends.mjs' : '../bridge/dsh-go-bridge/lib/vendor/agent-backends/agent-backends.mjs');
+    try {
+      const started = await f.auth({ action: 'login' });
+      await reached(() => {
+        assert.deepEqual(f.calls(), [], 'the deferred provider must precede spawn');
+        return requested;
+      });
+      assert.equal((await f.auth({ action: 'status' })).loginId, started.loginId);
+      let answer, failure;
+      f.auth({ action: 'cancel', loginId: started.loginId }).then(value => { answer = value; }, error => { failure = error; });
+      await reached(() => { if (failure) throw failure; return answer; });
+      assert.equal(answer.state, 'cancelled');
+      assert.deepEqual(f.calls(), []);
+    } finally { releaseProvider(vendor); }
+    await f.hub.apiKeys('acp:agy');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.calls(), [], 'a cancelled provider continuation must not start agy');
   });
 }
