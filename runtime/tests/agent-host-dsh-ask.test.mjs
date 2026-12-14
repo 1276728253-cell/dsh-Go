@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { EventEmitter, once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -87,10 +87,80 @@ async function localAsk(entry, prompt, sessionId) {
   const response = await fetch(entry.env.DSH_ASK_URL, {
     method: 'POST',
     headers: { authorization: `Bearer ${entry.env.DSH_ASK_TOKEN}` },
-    body: JSON.stringify({ prompt, sessionId, contextId: entry.env.DSH_ASK_CONTEXT }),
+    body: JSON.stringify({ prompt, sessionId, key: entry.env.DSH_ASK_KEY, cwd: entry.env.DSH_ASK_CWD }),
   });
   return { status: response.status, body: await response.json() };
 }
+
+function dshHome(t) {
+  const previous = process.env.DSH_HOME, home = mkdtempSync(join(tmpdir(), 'ask-discovery-'));
+  process.env.DSH_HOME = home;
+  const services = [];
+  t.after(async () => {
+    for (const service of services.reverse()) await service.close();
+    if (previous === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previous;
+    rmSync(home, { recursive: true, force: true });
+  });
+  return { home, file: join(home, 'dsh-go', 'ask.json'), async start(dsh, options) {
+    const service = createDshAsk(() => dsh, options);
+    services.push(service);
+    await service.listen();
+    return service;
+  } };
+}
+
+async function mcpServers(cwd, context) {
+  const { dshMcpServers } = await import('../agent-host/lib/agents/dsh-ask.js');
+  return dshMcpServers(cwd, context);
+}
+
+const mcpEntry = async (cwd, key) => (await mcpServers(cwd, { key }))[0];
+
+test('ask discovery is private, and closing an older service retains its replacement', async t => {
+  const f = dshHome(t);
+  mkdirSync(join(f.home, 'dsh-go'));
+  writeFileSync(f.file, '{}', { mode: 0o644 });
+  const first = await f.start(controller([]));
+  const original = JSON.parse(readFileSync(f.file, 'utf8'));
+  assert.deepEqual(Object.keys(original).sort(), ['token', 'url']);
+  assert.match(original.url, /^http:\/\/127\.0\.0\.1:\d+\/ask$/);
+  assert.equal(typeof original.token, 'string');
+  if (process.platform !== 'win32') assert.equal(statSync(f.file).mode & 0o777, 0o600);
+  const second = await f.start(controller([]));
+  const replacement = readFileSync(f.file, 'utf8');
+  assert.notEqual(JSON.parse(replacement).token, original.token);
+  await first.close();
+  assert.equal(readFileSync(f.file, 'utf8'), replacement);
+  await second.close();
+  assert.equal(existsSync(f.file), false);
+});
+
+test('only sessions opened after DSH appears borrow its MCP server', async t => {
+  const f = dshHome(t), hosts = [];
+  const backend = { id: 'codex', async open(_target, host) {
+    const sessionId = `s${hosts.push(host)}`;
+    return { ref: { sessionId }, status: 'idle', history: async () => [], subscribe: () => () => {}, async dispose() {} };
+  } };
+  const hub = new AgentHub({ dataRoot: f.home, maxLive: 4, mcpServers,
+    load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }) });
+  t.after(() => hub.dispose());
+  const create = { backendId: 'codex', target: { kind: 'create', cwd: f.home } };
+  await hub.start(create);
+  assert.deepEqual(hosts[0].mcpServers, []);
+  const service = await f.start(controller([]));
+  await hub.start(create);
+  assert.deepEqual(hosts[1].mcpServers.map(server => server.name), ['dsh']);
+  assert.equal(hosts[1].mcpServers[0].env.DSH_ASK_CWD, f.home);
+  assert.equal(typeof hosts[1].mcpServers[0].env.DSH_ASK_KEY, 'string');
+  await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1' } });
+  assert.equal(hosts.length, 2);
+  assert.deepEqual(hosts[0].mcpServers, []);
+  await service.close();
+  writeFileSync(f.file, '{unfinished');
+  await hub.start(create);
+  assert.deepEqual(hosts[2].mcpServers, []);
+});
 
 function mcpClient(entry, t) {
   const child = spawn(entry.command, entry.args, { env: { ...process.env, ...entry.env }, stdio: ['pipe', 'pipe', 'inherit'] });
@@ -125,9 +195,9 @@ function longTask(t) {
 }
 
 test('empty continuation retains its cursor and cancellation target until a terminal reply', async t => {
-  const dsh = longTask(t), service = createDshAsk(() => dsh, { maxWaitMs: 25 });
-  t.after(() => service.close());
-  const entry = await service.server('/w', { key: 'acp:agy/resume', signal: new AbortController().signal });
+  const dsh = longTask(t);
+  await dshHome(t).start(dsh, { maxWaitMs: 25 });
+  const entry = await mcpEntry('/w', 'scope-a');
   const first = await localAsk(entry, 'long job');
   dsh.finish();
   const next = await localAsk(entry, '', first.body.sessionId);
@@ -155,29 +225,24 @@ test('empty continuation retains its cursor and cancellation target until a term
   }
 });
 
-test('an agent keeps its DSH session across calls and reopens, until it ends', async t => {
+test('a scope serializes its calls and keeps its DSH session independently of other scopes', async t => {
   const dsh = controller(Array.from({ length: 5 }, (_, i) => idle(8 + i * 4, `reply ${i}`)), [8, 12, 16, 20, 24].map(seq => ended(seq)));
-  const ask = createDshAsk(() => dsh);
-  t.after(() => ask.close());
-  const scope = new AbortController();
-  const first = await ask.server('/a', { key: 'acp:agy/a', signal: scope.signal });
+  await dshHome(t).start(dsh);
+  const first = await mcpEntry('/a', 'scope-a');
   const [one, two] = await Promise.all([localAsk(first, 'one'), localAsk(first, 'two')]);
   assert.deepEqual([one.body, two.body].map(body => [body.sessionId, body.text]), [['s1', 'reply 0'], ['s1', 'reply 1']]);
   assert.equal((await localAsk(first, 'explicit', 'chosen')).body.sessionId, 'chosen');
-  scope.abort();
-  assert.equal((await localAsk(first, 'too late')).status, 410);
-  const reopened = await ask.server('/a', { key: 'acp:agy/a', signal: new AbortController().signal });
-  assert.equal((await localAsk(reopened, 'after reopen')).body.sessionId, 'chosen');
-  const other = await ask.server('/b', { key: 'acp:agy/b', signal: new AbortController().signal });
+  const continued = await mcpEntry('/a', 'scope-a');
+  assert.equal((await localAsk(continued, 'same scope')).body.sessionId, 'chosen');
+  const other = await mcpEntry('/b', 'scope-b');
   assert.equal((await localAsk(other, 'other agent')).body.sessionId, 's2');
   assert.deepEqual(dsh.calls.filter(call => call[0] === 'prompt').map(call => call[1]), ['s1', 's1', 'chosen', 'chosen', 's2']);
 });
 
 test('the lent MCP server answers ask_dsh through the loopback endpoint, which wants its token', async t => {
   const dsh = controller([idle(6, 'done')], [ended(6)]);
-  const ask = createDshAsk(() => dsh);
-  t.after(() => ask.close());
-  const entry = await ask.server('/project', { key: 'acp:agy/p', signal: new AbortController().signal });
+  await dshHome(t).start(dsh);
+  const entry = await mcpEntry('/project', 'scope-p');
   assert.equal(entry.name, 'dsh');
   assert.equal((await fetch(entry.env.DSH_ASK_URL, { method: 'POST', body: '{}' })).status, 404);
 
@@ -254,8 +319,8 @@ input.on('line', async line => {
   let reads = 0;
   // Finish at the second call's state boundary, independent of subprocess notification timing.
   dsh.state = async () => { if (++reads === 2) dsh.finish(); return state(); };
-  const service = createDshAsk(() => dsh, { maxWaitMs: 25 });
-  const hub = new AgentHub({ dataRoot: dir, mcpServers: async (cwd, context) => [await service.server(cwd, context)],
+  const service = await dshHome(t).start(dsh, { maxWaitMs: 25 });
+  const hub = new AgentHub({ dataRoot: dir, mcpServers,
     load: async () => ({ ...real, ACP_PRESETS: [{ key: 'chain', label: 'Chain', command: process.execPath, args: [agent] }] }) });
   try {
     const key = await hub.start({ backendId: 'acp:chain', target: { kind: 'create', cwd: dir } });
@@ -276,6 +341,6 @@ input.on('line', async line => {
     await hub.close(key);
     assert.throws(() => process.kill(result.pid, 0), { code: 'ESRCH' });
   } finally {
-    await hub.dispose(); service.close(); rmSync(dir, { recursive: true, force: true });
+    await hub.dispose(); await service.close(); rmSync(dir, { recursive: true, force: true });
   }
 });

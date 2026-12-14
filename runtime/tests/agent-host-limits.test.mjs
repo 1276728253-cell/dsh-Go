@@ -81,12 +81,19 @@ test('explicit limits override the phone defaults', async t => {
   assert.equal(sessions.length, 3);
 });
 
-test('lent MCP servers learn the session key and end with the session', async t => {
+test('MCP scope keys are ready before open and stay fixed until their session ends', async t => {
   const contexts = [];
-  const { hub } = fixture(t, { options: { mcpServers: async (_cwd, context) => { contexts.push(context); return []; } } });
+  const { hub } = fixture(t, { options: { mcpServers: async (_cwd, context) => {
+    assert.equal(typeof context.key, 'string');
+    assert.ok(context.key);
+    contexts.push({ context, key: context.key });
+    return [];
+  } } });
   const key = await hub.start(create);
-  assert.equal(contexts[0].key, key);
-  assert.equal(contexts[0].signal.aborted, false);
+  assert.equal(contexts[0].context.key, contexts[0].key);
+  assert.equal(contexts[0].context.signal.aborted, false);
   await hub.close(key);
-  assert.equal(contexts[0].signal.aborted, true);
+  assert.equal(contexts[0].context.signal.aborted, true);
+  await hub.start(create);
+  assert.notEqual(contexts[1].key, contexts[0].key);
 });
