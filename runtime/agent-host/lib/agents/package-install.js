@@ -39,7 +39,7 @@ export function managerCommand(name) {
 export function runManager(manager, args, { cwd, signal, onLine } = {}) {
   return new Promise(resolve => {
     const tail = [];
-    let stdout = '', failureCode, lifecycle = false, child, killTimer;
+    let stdout = '', failureCode, lifecycle = false, child, killTimer, closed;
     const keep = raw => {
       const line = cleanAgentDiagnostic(raw);
       if (!line.trim()) return;
@@ -73,8 +73,11 @@ export function runManager(manager, args, { cwd, signal, onLine } = {}) {
     };
     const abort = () => {
       terminate('SIGTERM');
-      // Await close, even when the package manager ignores graceful shutdown.
-      killTimer = setTimeout(() => terminate('SIGKILL'), STOP_GRACE_MS);
+      killTimer = setTimeout(() => {
+        terminate('SIGKILL');
+        killTimer = undefined;
+        if (closed) resolve(closed);
+      }, STOP_GRACE_MS);
       killTimer.unref?.();
     };
     signal?.addEventListener('abort', abort, { once: true });
@@ -93,9 +96,21 @@ export function runManager(manager, args, { cwd, signal, onLine } = {}) {
     }
     child.on('error', error => keep(error.message));
     child.on('close', code => {
-      clearTimeout(killTimer);
       signal?.removeEventListener('abort', abort);
-      resolve({ code, tail, failureCode, lifecycle, stdout });
+      closed = { code, tail, failureCode, lifecycle, stdout };
+      if (grouped && killTimer && child.pid) {
+        let groupExists = true;
+        try { process.kill(-child.pid, 0); }
+        catch (error) {
+          groupExists = error.code !== 'ESRCH';
+          if (groupExists) keep(error.message);
+        }
+        // A closed manager can leave its group alive without holding our stdio.
+        // Keep the original deadline and wait for that group's escalation attempt.
+        if (groupExists) { killTimer.ref?.(); return; }
+      }
+      clearTimeout(killTimer);
+      resolve(closed);
     });
   });
 }
