@@ -117,13 +117,13 @@ stdin 的 ACK 允许早于整帧发完；发送方逐帧等待 ACK，使 SSH 上
 | Claude | agents 数据目录内的 Claude Agent SDK，沿用 npm/pnpm 选择 | vendor 公布的 SDK 版本 |
 | Codex | `npm install --global @openai/codex`，包含 optional 平台包 | 0.177.4 |
 | Pi | 同一次 npm global 安装 Pi 和 pi-acp | `@earendil-works/pi-coding-agent` 1.10.0、`pi-acp` 0.0.36 |
-| agy | Linux 上用官方安装脚本，装到 `/usr/local/bin` | `latest`（由脚本决定） |
+| agy | Linux x64/arm64 上照官方 `install.sh` 装发布版，放到 `/usr/local/bin/agy` | `latest`（由发布清单决定） |
 
 全局 npm 沿用宿主 prefix、registry、HOME、PATH 和代理环境，不改写用户环境或认证配置。手机 rootfs 的 prefix 是 `/usr/local`，该目录已在启动 PATH；新增包与命令会跨 APK 引擎升级保留，完整重置 rootfs 仍会丢失。只有公共默认 registry 的明确下载失败允许一次 npmmirror 下载尝试；各包作用域的私有 registry、鉴权或 lifecycle 错误不切源。Codex 不省略 optional 依赖。
 
 安装命令成功后再探测一次该后端，探测到才算装好；安装结束会清掉该后端的检测缓存。
 
-agy 从 `https://antigravity.google/cli/install.sh` 下载到临时文件，下载成功后才执行 `bash <file> -d /usr/local/bin`；下载失败不执行、不换来源，结束后删掉临时文件。只在 Linux 上提供；版本由官方脚本决定。
+agy 不用 curl 和 bash（手机 rootfs 没有 curl），由桥用 Node 照官方 `install.sh` 的 Linux 分支做：按 `linux_{amd64|arm64}`（有 musl 加载器时加 `_musl`）取发布清单 `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<platform>.json`，读 `version`、`url`、`sha512`；把包流式下到临时目录，SHA-512 与清单不符就失败、什么都不装；`.tar.gz` 用系统 `tar` 只取出 `antigravity`，在 `/usr/local/bin` 里写临时文件、设 755 后改名为 `agy`。下载失败不换来源，临时目录无论成败都删掉，取消会中止下载。官方脚本最后的 `agy install`（往 shell 配置加 PATH、清理旧别名）不跑，`/usr/local/bin` 已在 PATH。下载用进程的 `fetch`：桥在 DSH 进程里，跟随 DSH 启动时按环境（含 `$DSH_HOME/.env`）装好的代理；独立 agent-host 要设 `NODE_USE_ENV_PROXY=1` 才认 `HTTP(S)_PROXY`。
 
 安装成功不等于已登录、沙箱可用或模型请求成功。安装器不自动 open、login、submit，不改 backend/host，不修改用户模型或权限选择。PRoot/tawcroot 中原生二进制、Pi 后续工具下载和真实登录仍需单独验证。
 
