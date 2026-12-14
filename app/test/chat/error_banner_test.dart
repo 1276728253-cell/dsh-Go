@@ -40,6 +40,19 @@ void main() {
     expect(find.textContaining('local-adb-link'), findsOneWidget);
   });
 
+  testWidgets('with little room left above the keyboard the raw error takes a sliver of it', (tester) async {
+    tester.view.physicalSize = const Size(800, 300);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 110);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(banner(List.filled(40, 'agent-preset/invalid: local-adb-link failed').join('\n')));
+    await tester.tap(find.byTooltip(appL10n.commonDetails));
+    await tester.pumpAndSettle();
+    final details = find.ancestor(of: find.byType(SelectableText), matching: find.byType(SingleChildScrollView));
+    expect(tester.getSize(details).height, 40);
+    expect(tester.getTopLeft(find.byTooltip(appL10n.commonDetails)).dy, greaterThanOrEqualTo(0));
+  });
+
   testWidgets('a banner whose wording says it all has nothing to fold out', (tester) async {
     await tester.pumpWidget(banner(null));
     expect(find.byTooltip(appL10n.commonDetails), findsNothing);

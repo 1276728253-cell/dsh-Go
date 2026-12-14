@@ -560,12 +560,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     ref.listenManual(activeConnectionProvider.select((c) => c.value?.client), (_, _) {
       _dropPreparedPhoneSkill();
       _draftScope = Object();
-      if (_creating != null || _syncWait != null || _sendToolbar != null || _fullscreenDraft) {
+      // A create failure (and its Host's raw error) belongs to the old client.
+      if (_creating != null || _syncWait != null || _sendToolbar != null || _fullscreenDraft || _localError != null) {
         setState(() {
           _fullscreenDraft = false;
           _creating = null;
           _syncWait = null;
           _sendToolbar = null;
+          _localError = null;
         });
       }
     });

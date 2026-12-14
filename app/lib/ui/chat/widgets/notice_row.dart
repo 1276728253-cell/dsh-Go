@@ -240,8 +240,35 @@ class ErrorBanner extends StatefulWidget {
   State<ErrorBanner> createState() => _ErrorBannerState();
 }
 
-class _ErrorBannerState extends State<ErrorBanner> {
+class _ErrorBannerState extends State<ErrorBanner> with WidgetsBindingObserver {
   bool _open = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // The keyboard coming or going changes the room the details may take.
+  @override
+  void didChangeMetrics() {
+    if (_open && mounted) setState(() {});
+  }
+
+  /// A fifth of the height the keyboard leaves, so the controls above stay on
+  /// screen in landscape with it open. Read from the view: the Scaffold above
+  /// takes the keyboard out of this subtree's MediaQuery.
+  double _detailsHeight() {
+    final view = View.of(context);
+    final room = (view.physicalSize.height - view.viewInsets.bottom) / view.devicePixelRatio;
+    return (room / 5).clamp(40.0, 160.0);
+  }
 
   @override
   void didUpdateWidget(ErrorBanner oldWidget) {
@@ -350,7 +377,7 @@ class _ErrorBannerState extends State<ErrorBanner> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             ConstrainedBox(
-                              constraints: const BoxConstraints(maxHeight: 160),
+                              constraints: BoxConstraints(maxHeight: _detailsHeight()),
                               child: SingleChildScrollView(
                                 child: SelectableText(
                                   details,

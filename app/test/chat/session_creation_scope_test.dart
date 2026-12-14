@@ -361,6 +361,14 @@ void main() {
       expect(records, hasLength(1));
       expect(records.single.message, endsWith(' category=remote_other code=gateway/internal'));
       expect(records.single.message, isNot(contains('EACCES')));
+
+      // Another client (another host, or this one again): that failure is not its own.
+      c.connection(null);
+      await tester.pump();
+      c.connection(HostConnection(client: c.h.client, isLocal: true));
+      await pumpFrames(tester);
+      expect(find.byType(ErrorBanner), findsNothing);
+      expect(find.textContaining('EACCES'), findsNothing);
     } finally {
       await c.close(tester);
     }
