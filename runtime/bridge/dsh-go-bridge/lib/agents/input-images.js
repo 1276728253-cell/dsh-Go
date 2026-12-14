@@ -54,13 +54,15 @@ export class SessionImageInputs {
     if (event.type !== 'user.message') return event;
     // Only a matching canonical echo can bind an input's staged references.
     // The hub's existing output projection then owns the public descriptors.
-    const images = event.images ?? this.#inputs.get(event.id);
+    const staged = this.#inputs.get(event.id);
+    if (staged === undefined) return event;
+    const images = event.images?.length ? event.images : staged;
     this.#inputs.delete(event.id);
     const strip = blocks => blocks.map(block => block.type === 'image'
       ? { type: 'image', ...(typeof block.text === 'string' ? { text: block.text } : {}) } : block);
     return {
       ...event,
-      ...(images === undefined ? {} : { images }),
+      images,
       ...(event.blocks === undefined ? {} : { blocks: strip(event.blocks) }),
       ...(event.content === undefined ? {} : { content: strip(event.content) }),
     };
