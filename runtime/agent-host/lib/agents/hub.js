@@ -313,6 +313,17 @@ export class AgentHub {
     };
   }
 
+  // Capabilities can outlive their session. Fence the actual synchronous
+  // attachment, after the caller resumes from discovery.
+  async prepareAttachment(key) {
+    const live = this.#require(key);
+    const capabilities = await this.capabilities(key);
+    return listener => {
+      if (this.#live.get(key) !== live) throw new AgentError('not-live', 'this session is no longer running on the host');
+      return { ...this.attach(key, listener), capabilities };
+    };
+  }
+
   async capabilities(key) {
     const { capabilities } = this.#require(key).session;
     return {

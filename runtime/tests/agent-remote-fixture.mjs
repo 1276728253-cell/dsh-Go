@@ -28,6 +28,10 @@ export function hubSink() {
       await hub.beforeCapabilities();
       return { permissions: false, questions: false, images: null, models: null, modes: null };
     },
+    async prepareAttachment(key) {
+      const capabilities = await hub.capabilities(key);
+      return listener => ({ ...hub.attach(key, listener), capabilities });
+    },
     attach(key, listener) {
       const live = sessions.get(key);
       if (!live) throw new AgentError('not-live', 'session is not live');

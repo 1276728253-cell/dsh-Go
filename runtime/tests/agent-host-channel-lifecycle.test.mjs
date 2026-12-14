@@ -227,4 +227,15 @@ for (const [name, path] of [['host', '../agent-host/lib/agents/'], ['bridge', '.
     assert.equal(capabilities.models.current, 'm1');
     assert.deepEqual(capabilities.commands, [{ name: 'command-1' }]);
   });
+
+  test(`${name} a prepared attachment checks its instance when the caller finally attaches`, async t => {
+    const f = fixture(t, implementation);
+    const key = await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/w' } });
+    const attach = await f.hub.prepareAttachment(key);
+    await f.hub.close(key);
+    assert.equal(await f.hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1', cwd: '/w' } }), key);
+    assert.throws(() => attach(() => {}), { code: 'not-live' });
+    await f.hub.start({ backendId: 'codex', target: { kind: 'create', cwd: '/other' } });
+    assert.equal(f.sessions[1].status, 'disposed', 'a rejected attachment leaves no listener on the replacement');
+  });
 }

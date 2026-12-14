@@ -46,11 +46,11 @@ export function watchAgent(hub, key, signals = []) {
   if (signals.some(signal => signal?.aborted)) finish();
   void (async () => {
     if (ended) return;
-    const capabilities = await hub.capabilities(key);
+    const attach = await hub.prepareAttachment(key);
     if (ended) return;
-    attachment = hub.attach(key, receive);
+    attachment = attach(receive);
     const { detach: _detach, ...view } = attachment;
-    enqueue({ op: 'attached', ...view, capabilities });
+    enqueue({ op: 'attached', ...view });
   })().catch(finish);
 
   return {
