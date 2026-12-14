@@ -472,6 +472,59 @@ function ohosReadCharEnd(s,count){let end=0,characters=0;while(end<s.length&&cha
            'return{stdout:ohosTacRecords(await e.fs.readFile(i))')
     change(tac, 'let n=e.stdin.split(`\n`);n[n.length-1]===""&&n.pop();let o=n.reverse();return{stdout:o.length>0?`${o.join(`\n`)}\n`:""',
            'return{stdout:ohosTacRecords(e.stdin)')
+    # Keep zero/one operand on the original path. Only the new multi-input
+    # path aggregates costs and converts decoded file text for mixed stdin.
+    change(tac, 'function ohosTacRecords(t){',
+           'import{a as ohosTacConsumeInput}from"./chunk-CHHWTPDH.js";'
+           'import{a as ohosTacByteLength,e as ohosTacEncode}from"./chunk-GN6CQ3J4.js";'
+           'import{e as ohosTacBuilder}from"./chunk-DIWMSSQY.js";'
+           'import{l as ohosTacLimit}from"./chunk-EFORKKSH.js";'
+           'import{a as ohosTacControl}from"./chunk-U7UNEMLJ.js";'
+           'function ohosTacRecords(t){')
+    change(tac, 'var u={name:"tac",execute:c}', r'''async function ohosTacInputs(args,ctx){
+  if(args.length<2)return c(args,ctx);
+  if(args.length>ctx.limits.maxArrayElements)
+    throw new ohosTacLimit(`tac: file operand limit exceeded (${ctx.limits.maxArrayElements})`,"array_elements");
+  const inputLimit=ctx.limits.maxInputBytes;
+  const outputLimit=Math.min(ctx.limits.maxOutputSize,ctx.limits.maxStringLength);
+  const byteMode=args.includes("-"),parts=[],errors=new ohosTacBuilder(outputLimit,"tac");
+  let usedInput=0,usedOutput=0,exitCode=0,stdinUsed=false;
+  for(const operand of args){
+    const fromStdin=operand==="-";
+    let input;
+    if(fromStdin){
+      if(stdinUsed)continue;
+      stdinUsed=true;
+      input=ctx.stdin;
+    }else{
+      const path=ctx.fs.resolvePath(ctx.cwd,operand);
+      // stat is only an early size check; readFile still decides ordinary I/O errors.
+      let size;
+      try{size=(await ctx.fs.stat(path)).size}catch(error){ohosTacControl(error)}
+      if(size>inputLimit-usedInput)
+        throw new ohosTacLimit(`tac: aggregate input size limit exceeded (${inputLimit} bytes)`,"string_length");
+      try{input=await ctx.fs.readFile(path)}catch(error){
+        ohosTacControl(error);
+        errors.append(`tac: ${operand}: No such file or directory\n`);
+        exitCode=1;
+        continue;
+      }
+    }
+    // stdin is already charged by the caller; files retain decoded-text input.
+    const inputCost=fromStdin?input.length:ohosTacByteLength(input);
+    if(inputCost>inputLimit-usedInput)
+      throw new ohosTacLimit(`tac: aggregate input size limit exceeded (${inputLimit} bytes)`,"string_length");
+    usedInput+=inputCost;
+    if(!fromStdin)ohosTacConsumeInput(ctx,inputCost,"tac");
+    const output=ohosTacRecords(input);
+    const outputCost=fromStdin?output.length:ohosTacByteLength(output);
+    if(outputCost>outputLimit-usedOutput)
+      throw new ohosTacLimit(`tac: output size limit exceeded (${outputLimit} bytes)`,"output_size");
+    parts.push(byteMode&&!fromStdin?ohosTacEncode(output,outputLimit-usedOutput):output);
+    usedOutput+=outputCost;
+  }
+  return{stdout:parts.join(""),stderr:errors.build(),exitCode,stdoutKind:byteMode?"bytes":"text"};
+}var u={name:"tac",execute:ohosTacInputs}''')
     # A true OR result must not leave valid following terms unparsed.
     change('chunks/chunk-TUQG2YRH.js', 'if(e!=="0"&&e!=="")return e;e=r',
            'if(e==="0"||e==="")e=r')
