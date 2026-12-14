@@ -162,7 +162,7 @@ test('input is checked at the edge: URLs as the adapters accept them, printable 
   assert.equal((await save({ baseUrl: 'http://localhost:8080' })).ok, true);
   assert.equal((await save({ key: 'two words' })).error.code, 'api-key-invalid');
   assert.equal((await save({ key: '' })).error.code, 'bad-request');
-  assert.equal((await save({}, 'acp:agy')).error.code, 'unsupported');
+  assert.equal((await save({}, 'acp:opencode')).error.code, 'unsupported');
   assert.equal((await f.run({ op: 'api-key-use', backend: 'claude', keyId: 'nope' })).error.code, 'unknown-api-key');
   assert.equal((await f.run({ op: 'api-key-use', backend: 'claude' })).error.code, 'bad-request');
   assert.equal((await f.run({ op: 'api-key-remove', backend: 'codex', keyId: 'nope' })).error.code, 'unknown-api-key');

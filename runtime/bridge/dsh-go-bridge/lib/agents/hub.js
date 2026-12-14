@@ -28,7 +28,7 @@ import { useInstalledClaudeSdk } from './claude-sdk.js';
 import { installationOf, installAgent } from './agent-install.js';
 import { CustomAcpAgents, customAgentRow } from './custom-acp.js';
 import { cleanAgentDiagnostic } from './diagnostics.js';
-import { activeApiKey, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
+import { activeApiKey, agyApiKeyEnv, API_KEY_BACKENDS, listApiKeys, removeApiKey, saveApiKey, useApiKey } from './api-keys.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
@@ -105,7 +105,15 @@ export class AgentHub {
     this.#module ??= this.#load().then(async module => {
       this.#vendor = module;
       useInstalledClaudeSdk(module, this.#dataRoot);
-      const specs = [...module.ACP_PRESETS, ...await this.#custom.list()];
+      const agyEnv = () => agyApiKeyEnv(module, this.#dataDir('acp:agy'), this.#debug);
+      const specs = [...module.ACP_PRESETS.map(spec => spec.key !== 'agy' ? spec : {
+        ...spec,
+        env: {
+          ...spec.env,
+          // ACP catalogs retain this object; read the selected key when spawn copies it.
+          get GEMINI_API_KEY() { return agyEnv().GEMINI_API_KEY ?? spec.env?.GEMINI_API_KEY ?? process.env.GEMINI_API_KEY; },
+        },
+      }), ...await this.#custom.list()];
       const backends = [module.claudeBackend, module.codexBackend, ...specs.map(spec => module.createAcpBackend(spec))];
       return { module, backends: new Map(backends.map(backend => [backend.id, backend])) };
     }).catch(error => {
@@ -153,7 +161,7 @@ export class AgentHub {
         this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
       }
       const install = !detection.installed && installationOf(backend.id, module);
-      const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id)) : undefined;
+      const apiKey = API_KEY_BACKENDS.has(backend.id) ? activeApiKey(this.#dataDir(backend.id), backend.id) : undefined;
       return {
         id: backend.id,
         label: backend.descriptor.label,
@@ -201,7 +209,7 @@ export class AgentHub {
     this.#detected.delete(id);
   }
 
-  /** The API keys Claude Code or Codex can run on instead of an account (api-keys.js). */
+  /** The supported backend's host-managed keys (api-keys.js). */
   async apiKeys(backendId) {
     return listApiKeys((await this.#backends()).module, backendId, this.#dataDir(backendId), this.#debug);
   }
@@ -210,7 +218,7 @@ export class AgentHub {
     return this.#changeApiKeys(backendId, (module, dir) => saveApiKey(module, backendId, dir, raw, this.#debug));
   }
 
-  /** `id` null goes back to the account sign-in. */
+  /** `id` null clears the host-managed key override. */
   async useApiKey(backendId, id) {
     return this.#changeApiKeys(backendId, (module, dir) => useApiKey(module, backendId, dir, id, this.#debug));
   }
