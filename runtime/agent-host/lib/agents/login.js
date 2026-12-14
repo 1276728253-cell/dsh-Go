@@ -44,7 +44,7 @@ function codexCommand() {
 function codexStatus([file, ...args], signal, job) {
   // `login status` leaves out keys in the environment, which Codex uses too.
   if (['OPENAI_API_KEY', 'CODEX_API_KEY'].some(name => process.env[name]?.trim())) return 'ok';
-  const done = new Promise(resolve => {
+  return new Promise(resolve => {
     let auth = 'unknown';
     const child = execFile(file, [...args, 'login', 'status'], { signal, timeout: 10_000, maxBuffer: MAX_OUTPUT, windowsHide: true }, (error, stdout, stderr) => {
       if (!error) { auth = 'ok'; return; }
@@ -55,8 +55,6 @@ function codexStatus([file, ...args], signal, job) {
     // Abort can report an error before the check's process has closed.
     child.once('close', () => { if (job) delete job.child; resolve(auth); });
   });
-  if (job) job.done = done;
-  return done;
 }
 
 /** The link and code from Codex's device prompt, once both lines are complete. */
@@ -75,14 +73,12 @@ const unfinished = job => job?.state === 'starting' || job?.state === 'waiting';
 
 export class AgentLogin {
   #jobs = new Map(); // backend -> its latest login
-  #checks = new Set();
   #onComplete;
   #stop = new AbortController();
 
   constructor({ onComplete } = {}) { this.#onComplete = onComplete; }
 
   async auth(backend, action, loginId, force = false) {
-    if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
     if (backend === 'claude' && action === 'status') return { ...CLAUDE, auth: 'unknown' };
     if (backend === 'acp:agy') {
       if (action === 'login') throw new AgentError('auth-interactive-required', 'run agy acp --login on the host, then start a session');
@@ -95,21 +91,15 @@ export class AgentLogin {
       if (action === 'cancel' && unfinished(job)) {
         job.cancelled = true;
         job.child?.kill();
-        await job.starting.catch(() => {});
+        await job.checking;
         await job.done;
       }
       return view(job);
     }
     const current = this.#jobs.get(backend);
     if (action === 'status') {
-      let auth = 'unknown';
-      if (!unfinished(current)) {
-        const check = Promise.resolve(codexStatus(codexCommand(), this.#stop.signal));
-        this.#checks.add(check);
-        try { auth = await check; }
-        finally { this.#checks.delete(check); }
-      }
-      // A login may start while a standalone status probe is still running.
+      const auth = unfinished(current) ? 'unknown' : await codexStatus(codexCommand());
+      // A login may start while a standalone status check is still running.
       const active = this.#jobs.get(backend);
       return unfinished(active) ? { ...view(active), auth: 'unknown' } : { ...CODEX, auth };
     }
@@ -117,21 +107,18 @@ export class AgentLogin {
     if (unfinished(current)) throw new AgentError('auth-busy', 'Codex is already signing in');
     const job = { id: randomUUID(), state: 'starting' };
     this.#jobs.set(backend, job);
-    job.starting = this.#prepare(job, command, force);
-    return job.starting;
-  }
-
-  async #prepare(job, command, force) {
     // A device login drops Codex's current sign-in first.
-    const auth = await codexStatus(command, this.#stop.signal, job);
+    job.checking = codexStatus(command, this.#stop.signal, job);
+    const auth = await job.checking;
     if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
     if (job.cancelled) { job.state = 'cancelled'; return view(job); }
     if (auth === 'ok') {
       if (force !== true) {
-        this.#jobs.delete('codex');
+        this.#jobs.delete(backend);
         throw new AgentError('auth-already-signed-in', 'Codex is already signed in on this host');
       }
-      const result = await this.#logout(job, command);
+      job.checking = this.#logout(job, command);
+      const result = await job.checking;
       if (this.#stop.signal.aborted) throw new AgentError('disposed', 'agent login is closed');
       if (job.cancelled) { job.state = 'cancelled'; return view(job); }
       if (result.code !== 0) {
@@ -151,11 +138,10 @@ export class AgentLogin {
     let output = '';
     const read = text => { output = (output + text).slice(-MAX_OUTPUT); };
     for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', read);
-    job.done = new Promise(resolve => {
+    return new Promise(resolve => {
       child.on('error', error => read(`\n${error.message}`));
       child.on('close', code => { delete job.child; resolve({ code, tail: outputTail(output) }); });
     });
-    return job.done;
   }
 
   #start(job, [file, ...args]) {
@@ -201,12 +187,6 @@ export class AgentLogin {
       job.cancelled = true;
       job.child?.kill();
     }
-    await Promise.all([
-      ...this.#checks,
-      ...jobs.map(async job => {
-        await job.starting.catch(() => {});
-        await job.done;
-      }),
-    ]);
+    await Promise.all(jobs.map(async job => { await job.checking; await job.done; }));
   }
 }
