@@ -62,3 +62,22 @@ test('a rejected seed releases the subscriber and opened process', async t => {
   assert.equal(listeners.size, 0);
   assert.equal(session.status, 'disposed');
 });
+
+test('history overlapping a live batch must not replay one message twice', async t => {
+  const entered = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const history = [ready];
+  const { hub, session } = fixture(t, async () => {
+    entered.resolve();
+    await gate.promise;
+    return [...history];
+  });
+  const opening = hub.start(create);
+  await entered.promise;
+  const message = { type: 'user.message', seq: 1, id: 'm1', source: 'user', text: 'once' };
+  history.push(message);
+  session.emit([message]);
+  gate.resolve();
+  const key = await opening;
+  assert.equal(hub.attach(key, () => {}).events.filter(event => event.id === 'm1').length, 1);
+});

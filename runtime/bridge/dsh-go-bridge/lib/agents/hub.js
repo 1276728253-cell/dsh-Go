@@ -157,7 +157,8 @@ export class AgentHub {
     const buffered = [];
     let seeding = true;
     try {
-      // history() captures its seed synchronously; do not yield before subscribe.
+      // This ordering needs history to cut its seed before subscribe.
+      // The public contract must define that cut before this can be relied on.
       const history = session.history();
       live.unsubscribe = session.subscribe(batch => {
         if (seeding) buffered.push(batch);
