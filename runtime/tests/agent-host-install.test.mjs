@@ -9,6 +9,7 @@ import { test } from 'node:test';
 
 const run = promisify(execFile);
 const hubUrl = new URL('../agent-host/lib/agents/hub.js', import.meta.url).href;
+const bridgeHubUrl = new URL('../bridge/dsh-go-bridge/lib/agents/hub.js', import.meta.url).href;
 const WINDOWS = process.platform === 'win32';
 const fakeManager = `
 const fs = require('node:fs');
@@ -74,7 +75,7 @@ async function fixture(body, options = {}) {
       process.execPath = ${JSON.stringify(node)};
       const fs = await import('node:fs');
       const {join} = await import('node:path');
-      const {AgentHub} = await import(${JSON.stringify(hubUrl)});
+      const {AgentHub} = await import(${JSON.stringify(options.hubUrl ?? hubUrl)});
       const root = ${JSON.stringify(root)}, bin = ${JSON.stringify(bin)};
       const command = name => join(bin, name + (process.platform === 'win32' ? '.cmd' : ''));
       let releaseOld, enteredOld;
@@ -162,6 +163,25 @@ test('disposing settles every backend install after its child exits', async () =
   assert.deepEqual(alive, [false, false]);
   assert.ok(outcomes.every(result => result.ok === false));
 });
+
+for (const [name, entry] of [['host', hubUrl], ['bridge', bridgeHubUrl]]) {
+  test(`${name}: cancellation during final detection cannot report installation success`, async () => {
+    const { result, stages, installed, calls } = await fixture(`
+      const stages=[];
+      const installing=hub.install('codex',event=>stages.push(event.stage));
+      await oldEntered;
+      const disposed=hub.dispose();
+      releaseOld({installed:true});
+      const result=await installing;
+      await disposed;
+      console.log(JSON.stringify({result,stages,installed:fs.existsSync(command('codex'))}));
+    `, { oldDetect: true, hubUrl: entry });
+    assert.deepEqual({ok:result.ok,stage:stages.at(-1)}, {ok:false,stage:'failed'});
+    assert.match(result.tail.join('\n'), /cancelled/);
+    assert.equal(calls.filter(call => call.args[0] === 'install').length, 1);
+    assert.equal(installed, true, 'cancellation does not roll back installed files');
+  });
+}
 
 test('agy download failure never runs its script or switches download sources', { skip: WINDOWS }, async () => {
   const { result, calls } = await fixture(`console.log(JSON.stringify({result:await hub.install('acp:agy')}));`, { failDownload: true });
