@@ -79,3 +79,20 @@ test('the lent MCP server answers ask_dsh through the loopback endpoint, which w
   assert.deepEqual(dsh.calls[0], ['create', { cwd: '/project' }]);
   assert.equal((await call(4, 'server/discover', {})).error.code, -32601);
 });
+
+for (const kind of ['completed', 'error']) test(`a later turn cannot change the ${kind} result at the wait cursor`, async () => {
+  const own = kind === 'completed' ? { kind } : { kind, error: { message: 'the requested turn failed' } };
+  const later = kind === 'completed' ? { kind: 'error', error: { message: 'another turn failed' } } : { kind: 'completed' };
+  const dsh = controller([{ reason: 'idle', state: { cursor: 8 }, output: { records: [] } }]);
+  const ends = [
+    { type: 'turn/end', seq: 7, data: { reason: own } },
+    { type: 'turn/end', seq: 11, data: { reason: later } },
+  ];
+  dsh.events = async request => ({
+    cursor: request.throughSeq ?? 12,
+    records: ends.filter(event => event.seq <= (request.throughSeq ?? 12)).map(event => ({ type: 'event', event })),
+  });
+  const answer = await askDsh(dsh, { prompt: 'one task', sessionId: 's1' }, new AbortController().signal);
+  assert.deepEqual(answer, { sessionId: 's1', reason: kind === 'completed' ? 'idle' : 'failed', text: own.error?.message ?? '' });
+  assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+});
