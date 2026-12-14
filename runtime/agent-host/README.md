@@ -42,5 +42,3 @@ agent-host 可以在没有安装或启动 DSH 的主机上独立使用。DSH 是
 [dsh-TUI](https://github.com/ccch1mneyyy/dsh-TUI) 的打包产物，来源提交与摘要在
 随包的 `manifest.json` 中。更新通过仓库的 `runtime/lib/vendor-agent-backends.mjs`
 生成；Claude SDK 由安装操作独立安装到数据目录。
-
-源码位于 [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go/tree/feat/multi-backend-agents/runtime/agent-host)。
