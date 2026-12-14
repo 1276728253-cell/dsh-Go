@@ -1,6 +1,7 @@
 import 'package:dsh_app/ui/features/schedule_editor/time_zones.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -23,6 +24,18 @@ void main() {
     expect(await detectAndroidTimeZone(fallbackOffset: const Duration(hours: 8)), 'America/Phoenix');
     expect(calls.single.method, 'getTimeZoneId');
     expect(calls.single.arguments, isNull);
+  });
+
+  test('offset fallback skips a preferred zone with a different current offset', () async {
+    final original = zoneLocation('Europe/London')!;
+    final summer = original.timeZone(DateTime.utc(2026, 7, 1).millisecondsSinceEpoch);
+    addTearDown(() => tz.timeZoneDatabase.add(original));
+    tz.timeZoneDatabase.add(tz.Location(original.name, const [], const [], [summer]));
+    expect(zoneOffset(original.name), const Duration(hours: 1));
+    respond((_) async => null);
+    final zone = await detectAndroidTimeZone(fallbackOffset: Duration.zero);
+    expect(zone, isNot(original.name));
+    expect(zoneOffset(zone), Duration.zero);
   });
 
   test('empty Android zone falls back to the existing preferred offset zone', () async {
