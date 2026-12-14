@@ -153,7 +153,17 @@ export class AgentHub {
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
-    await this.#makeRoom();
+    // The final capacity check and backend.open must share one synchronous turn.
+    for (;;) {
+      if (this.#closing.size) {
+        await Promise.all(this.#closing);
+        continue;
+      }
+      if (this.#live.size < this.#maxLive) break;
+      const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
+      if (victim === undefined) throw new AgentError('too-many-sessions', `at most ${this.#maxLive} agent sessions can run on this host at once`);
+      await this.close(victim.key);
+    }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
     const session = await backend.open(target, this.#host(backendId, cwd, locale));
@@ -306,15 +316,6 @@ export class AgentHub {
 
   #idle(live) {
     return live.clients.size === 0 && (live.session.status === 'idle' || live.session.status === 'disposed');
-  }
-
-  /** Make room for one more process: close the longest-idle unattached session. */
-  async #makeRoom() {
-    await Promise.all(this.#closing);
-    if (this.#live.size < this.#maxLive) return;
-    const victim = [...this.#live.values()].filter(live => this.#idle(live)).sort((a, b) => a.lastActive - b.lastActive)[0];
-    if (victim === undefined) throw new AgentError('too-many-sessions', `at most ${this.#maxLive} agent sessions can run on this host at once`);
-    await this.close(victim.key);
   }
 
   #reap() {

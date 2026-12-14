@@ -110,3 +110,20 @@ test('a failed history read releases the process and leaves the next open usable
   const key = await hub.start(create);
   assert.equal(hub.attach(key, () => {}).events.length, 1);
 });
+
+test('an explicit close interleaved with opening retains its process slot until disposal', async t => {
+  const observations = [];
+  for (let depth = 0; depth < 9; depth += 1) {
+    const gate = Promise.withResolvers();
+    const { hub, sessions } = fixture(t, { dispose: session => session.ref.sessionId === 's1' ? gate.promise : undefined });
+    const key = await hub.start(create);
+    const opening = hub.start(create);
+    for (let i = 0; i < depth; i += 1) await Promise.resolve();
+    const closing = hub.close(key);
+    await tick();
+    observations.push({ depth, processesBeforeDisposal: sessions.length });
+    gate.resolve();
+    await Promise.all([opening, closing]);
+  }
+  assert.ok(observations.every(row => row.processesBeforeDisposal === 1), JSON.stringify(observations));
+});
