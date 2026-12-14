@@ -1,12 +1,14 @@
 // Host login runs against a fake Codex CLI: no network and no real credentials.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AgentLogin } from '../agent-host/lib/agents/login.js';
+import { AgentHub } from '../agent-host/lib/agents/hub.js';
+import { createAgentCommands } from '../agent-host/lib/agents/commands.js';
 
 // `login status` reads `signed-in`; `login --device-auth` prints the device prompt
 // (with colour codes, as Codex does), waits for `finish`, then signs in.
@@ -14,6 +16,7 @@ const FAKE = `
 const fs = require('node:fs'), path = require('node:path');
 const root = process.env.FAKE_CODEX_ROOT, signedIn = path.join(root, 'signed-in');
 const [, , command, flag] = process.argv;
+fs.appendFileSync(path.join(root, 'calls'), JSON.stringify([command, flag]) + '\\n');
 if (command === 'login' && flag === 'status') {
   const answer = () => {
     if (fs.existsSync(signedIn)) { console.log('Logged in using ChatGPT'); process.exit(0); }
@@ -26,6 +29,23 @@ if (command === 'login' && flag === 'status') {
     release();
   } else answer();
 }
+if (command === 'logout') {
+  const logout = () => {
+    const failure = path.join(root, 'fail-logout');
+    if (fs.existsSync(failure)) {
+      process.stderr.write(fs.readFileSync(failure), () => process.exit(17));
+      return;
+    }
+    fs.rmSync(signedIn, {force:true});
+    process.exit(0);
+  };
+  if (fs.existsSync(path.join(root, 'hold-logout'))) {
+    const release = () => { if (fs.existsSync(path.join(root, 'release-logout'))) logout(); };
+    fs.watch(root, release);
+    fs.writeFileSync(path.join(root, 'logout-ready'), String(process.pid));
+    release();
+  } else logout();
+}
 if (command === 'login' && flag === '--device-auth') {
   fs.writeFileSync(path.join(root, 'device-started'), '');
   const url = process.env.FAKE_CODEX_URL || 'https://auth.openai.com/codex/device';
@@ -33,6 +53,12 @@ if (command === 'login' && flag === '--device-auth') {
   process.stdout.write('1. Open this link in your browser and sign in to your account\\n   \\x1b[94m' + url + '\\x1b[0m\\n\\n');
   process.stdout.write('2. Enter this one-time code \\x1b[90m(expires in 15 minutes)\\x1b[0m\\n   \\x1b[94mABCD-1234\\x1b[0m\\n');
   const timer = setInterval(() => {
+    const failure = path.join(root, 'fail-device');
+    if (fs.existsSync(failure)) {
+      clearInterval(timer);
+      process.stderr.write(fs.readFileSync(failure), () => process.exit(23));
+      return;
+    }
     if (!fs.existsSync(path.join(root, 'finish'))) return;
     fs.writeFileSync(signedIn, '');
     clearInterval(timer);
@@ -40,7 +66,7 @@ if (command === 'login' && flag === '--device-auth') {
 }
 `;
 
-function fixture(t, { url, holdStatus = false } = {}) {
+function fixture(t, { url, holdStatus = false, withHub = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-login-'));
   if (holdStatus) writeFileSync(join(root, 'hold-status'), '');
   const bin = join(root, 'bin');
@@ -57,7 +83,9 @@ function fixture(t, { url, holdStatus = false } = {}) {
   delete process.env.OPENAI_API_KEY;
   delete process.env.CODEX_API_KEY;
   const completed = [];
-  const login = new AgentLogin({ onComplete: id => completed.push(id) });
+  const login = withHub
+    ? new AgentHub({ dataRoot: join(root, 'host'), load: async () => { throw new Error('host login must not load an agent'); } })
+    : new AgentLogin({ onComplete: id => completed.push(id) });
   t.after(async () => {
     await login.dispose();
     for (const [name, value] of Object.entries(saved)) {
@@ -66,7 +94,8 @@ function fixture(t, { url, holdStatus = false } = {}) {
     }
     rmSync(root, { recursive: true, force: true });
   });
-  return { root, login, completed, finish: () => writeFileSync(join(root, 'finish'), '') };
+  return { root, login, completed, auth: withHub ? createAgentCommands(login).auth : undefined,
+    finish: () => writeFileSync(join(root, 'finish'), '') };
 }
 
 async function until(read, done) {
@@ -170,4 +199,110 @@ test('agy points at the host terminal', async () => {
     { backend: 'acp:agy', method: 'paste-code', command: 'agy acp --login', login: false, requiresTerminal: true, auth: 'unknown' });
   await assert.rejects(login.auth('acp:agy', 'login'), { code: 'auth-interactive-required' });
   await assert.rejects(login.auth('claude', 'login'), { code: 'unsupported' });
+});
+
+test('Claude status reports its host login command without starting a CLI', async t => {
+  const { root, auth } = fixture(t, { withHub: true });
+  assert.deepEqual(await auth({ backend: 'claude', action: 'status' }),
+    { backend: 'claude', auth: 'unknown', method: 'host', command: 'claude login', login: false });
+  assert.equal(existsSync(join(root, 'calls')), false);
+});
+
+test('status without a login id recovers the device code and lets a reopened panel cancel', async t => {
+  const { root, auth } = fixture(t, { withHub: true });
+  const started = await auth({ backend: 'codex', action: 'login' });
+  await until(() => auth({ backend: 'codex', action: 'status', loginId: started.loginId }), value => value.state === 'waiting');
+  const recovered = await auth({ backend: 'codex', action: 'status' });
+  assert.deepEqual([recovered.loginId, recovered.state, recovered.url, recovered.code],
+    [started.loginId, 'waiting', 'https://auth.openai.com/codex/device', 'ABCD-1234']);
+  assert.equal((await auth({ backend: 'codex', action: 'cancel', loginId: recovered.loginId })).state, 'cancelled');
+  assert.equal((await auth({ backend: 'codex', action: 'status' })).loginId, undefined);
+  const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(calls.filter(([command, flag]) => command === 'login' && flag === '--device-auth').length, 1);
+});
+
+test('only force true switches accounts through an available Codex command', async t => {
+  await t.test('the auth command logs out before starting a replacement device login', async t => {
+    const { root, auth } = fixture(t, { withHub: true });
+    writeFileSync(join(root, 'signed-in'), 'existing account');
+    for (const force of [undefined, false, 'true']) {
+      await assert.rejects(auth({ backend: 'codex', action: 'login', force }), { code: 'auth-already-signed-in' });
+    }
+    const started = await auth({ backend: 'codex', action: 'login', force: true });
+    const waiting = await until(() => auth({ backend: 'codex', action: 'status', loginId: started.loginId }), value => value.state !== 'starting');
+    assert.equal(waiting.state, 'waiting');
+    assert.equal(existsSync(join(root, 'signed-in')), false);
+    const calls = readFileSync(join(root, 'calls'), 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(calls.filter(([command, flag]) => command === 'logout' || flag === '--device-auth'),
+      [['logout', null], ['login', '--device-auth']]);
+  });
+  await t.test('missing or non-executable commands cannot begin a forced login', async t => {
+    const { root, auth } = fixture(t, { withHub: true });
+    writeFileSync(join(root, 'signed-in'), 'existing account');
+    process.env.OPENAI_API_KEY = 'sk-fixture-key';
+    const bin = process.env.PATH;
+    process.env.PATH = '';
+    await assert.rejects(auth({ backend: 'codex', action: 'login', force: true }), { code: 'not-installed' });
+    if (process.platform !== 'win32') {
+      process.env.PATH = bin;
+      chmodSync(join(bin, 'codex'), 0o644);
+      await assert.rejects(auth({ backend: 'codex', action: 'login', force: true }), { code: 'not-installed' });
+    }
+    assert.equal(existsSync(join(root, 'calls')), false);
+  });
+  await t.test('dispose also waits for a forced logout and prevents its device flow', async t => {
+    const { root, login, auth } = fixture(t, { withHub: true });
+    writeFileSync(join(root, 'signed-in'), 'existing account');
+    writeFileSync(join(root, 'hold-logout'), '');
+    let outcome;
+    const starting = auth({ backend: 'codex', action: 'login', force: true }).then(
+      value => { outcome = { value }; }, error => { outcome = { error }; },
+    );
+    try {
+      await Promise.race([
+        appeared(root, 'logout-ready'),
+        starting.then(() => { throw outcome.error ?? new Error('login settled before the held logout'); }),
+      ]);
+      const pid = Number(readFileSync(join(root, 'logout-ready'), 'utf8'));
+      await login.dispose();
+      assert.equal(outcome?.error.code, 'disposed');
+      assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+      assert.equal(existsSync(join(root, 'device-started')), false);
+    } finally {
+      writeFileSync(join(root, 'release-logout'), '');
+      await starting;
+      await login.dispose();
+    }
+  });
+});
+
+test('failed login commands report a redacted bounded output tail and an error code', async t => {
+  await t.test('device output after the challenge survives a nonzero exit', async t => {
+    const { root, auth } = fixture(t, { withHub: true });
+    const started = await auth({ backend: 'codex', action: 'login' });
+    await until(() => auth({ backend: 'codex', action: 'status', loginId: started.loginId }), value => value.state === 'waiting');
+    const lines = Array.from({ length: 25 }, (_, i) => `earlier line ${i}`);
+    lines.push('api_key=sk-fixture-secret', 'Authorization: Bearer fixture-bearer',
+      'https://example.invalid/login?token=fixture-query', 'x'.repeat(5000), 'final failure detail');
+    writeFileSync(join(root, 'fail-device'), lines.join('\n') + '\n');
+    const failed = await until(() => auth({ backend: 'codex', action: 'status', loginId: started.loginId }), value => value.state !== 'waiting');
+    assert.equal(failed.state, 'failed');
+    assert.equal(failed.error, 'auth-command-failed');
+    assert.equal(failed.tail.length, 20);
+    assert.equal(failed.tail[0], 'earlier line 10');
+    assert.equal(failed.tail.at(-1), 'final failure detail');
+    assert.ok(failed.tail.every(line => line.length <= 4096));
+    assert.doesNotMatch(failed.tail.join('\n'), /fixture-secret|fixture-bearer|fixture-query/);
+    assert.ok(failed.tail.some(line => line.includes('[redacted]')));
+  });
+  await t.test('a failed logout reports its reason without starting a new device flow', async t => {
+    const { root, auth } = fixture(t, { withHub: true });
+    writeFileSync(join(root, 'signed-in'), 'existing account');
+    writeFileSync(join(root, 'fail-logout'), 'api_key=sk-fixture-secret\nlogout storage is unavailable\n');
+    const failed = await auth({ backend: 'codex', action: 'login', force: true });
+    assert.equal(failed.state, 'failed');
+    assert.equal(failed.error, 'auth-command-failed');
+    assert.deepEqual(failed.tail, ['api_key=[redacted]', 'logout storage is unavailable']);
+    assert.equal(existsSync(join(root, 'device-started')), false);
+  });
 });
