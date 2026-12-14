@@ -1,12 +1,13 @@
 // Host login runs against a fake Codex CLI: no network and no real credentials.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, watch, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { AgentLogin } from '../agent-host/lib/agents/login.js';
+import { AgentLogin as BridgeLogin } from '../bridge/dsh-go-bridge/lib/agents/login.js';
 
 // `login status` reads `signed-in`; `login --device-auth` prints the device prompt
 // (with colour codes, as Codex does), waits for `finish`, then signs in.
@@ -40,7 +41,7 @@ if (command === 'login' && flag === '--device-auth') {
 }
 `;
 
-function fixture(t, { url, holdStatus = false } = {}) {
+function fixture(t, { url, holdStatus = false, Login = AgentLogin } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-login-'));
   if (holdStatus) writeFileSync(join(root, 'hold-status'), '');
   const bin = join(root, 'bin');
@@ -57,7 +58,7 @@ function fixture(t, { url, holdStatus = false } = {}) {
   delete process.env.OPENAI_API_KEY;
   delete process.env.CODEX_API_KEY;
   const completed = [];
-  const login = new AgentLogin({ onComplete: id => completed.push(id) });
+  const login = new Login({ onComplete: id => completed.push(id) });
   t.after(async () => {
     await login.dispose();
     for (const [name, value] of Object.entries(saved)) {
@@ -153,3 +154,22 @@ test('agy points at the host terminal', async () => {
   await assert.rejects(login.auth('acp:agy', 'login'), { code: 'auth-interactive-required' });
   await assert.rejects(login.auth('claude', 'login'), { code: 'unsupported' });
 });
+
+for (const [name, Login] of [['host', AgentLogin], ['bridge', BridgeLogin]]) {
+  test(`${name}: a directory in PATH does not hide a later Codex command`, async t => {
+    const { root, login } = fixture(t, { Login });
+    const first = join(root, 'first');
+    mkdirSync(join(first, process.platform === 'win32' ? 'codex.exe' : 'codex'), { recursive: true });
+    process.env.PATH = `${first}${delimiter}${process.env.PATH}`;
+    assert.equal((await login.auth('codex', 'status')).auth, 'missing');
+  });
+
+  test(`${name}: a JavaScript symlink still runs through Node`, { skip: process.platform === 'win32' }, async t => {
+    const { root, login } = fixture(t, { Login });
+    const entry = join(root, 'codex.cjs'), command = join(root, 'bin', 'codex');
+    writeFileSync(entry, FAKE, { mode: 0o755 });
+    rmSync(command);
+    symlinkSync(entry, command);
+    assert.equal((await login.auth('codex', 'status')).auth, 'missing');
+  });
+}
