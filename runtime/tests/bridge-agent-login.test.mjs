@@ -2,7 +2,7 @@
 // The Codex prompt fixture follows rust-v0.177.4 login/src/device_code_auth.rs.
 //   node --test runtime/tests/bridge-agent-login.test.mjs
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -35,6 +35,12 @@ const options = ${JSON.stringify(options)};
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(args) + '\\n');
 if (args.join(' ') === 'login status') {
+  if (options.statusWait) {
+    fs.writeFileSync(root + '/pid', String(process.pid));
+    process.on('SIGTERM', () => {});
+    setInterval(() => {}, 1000);
+    return;
+  }
   if (options.status === 'ok') { console.error('API key configured - ${rawSecret}'); process.exit(0); }
   if (options.status === 'unknown') { console.error('Error checking login status: Bearer ${rawSecret}'); process.exit(1); }
   console.error('Not logged in'); process.exit(1);
@@ -64,6 +70,9 @@ setInterval(() => { if (fs.existsSync(root + '/finish')) process.exit(options.ex
   }
   const pathKey = Object.keys(process.env).find(key => key.toUpperCase() === 'PATH') ?? 'PATH';
   const previousPath = process.env[pathKey];
+  const saved = new Map(['CODEX_EXECUTABLE', 'OPENAI_API_KEY', 'CODEX_API_KEY', 'CODEX_ACCESS_TOKEN'].map(key => [key, process.env[key]]));
+  for (const key of saved.keys()) delete process.env[key];
+  if (options.envKey) process.env.CODEX_API_KEY = 'FAKE-ENVIRONMENT-CREDENTIAL';
   process.env[pathKey] = bin;
   const logs = [];
   const backend = id => ({ id, descriptor: { label: id }, detect: async () => ({ installed: true }) });
@@ -80,6 +89,10 @@ setInterval(() => { if (fs.existsSync(root + '/finish')) process.exit(options.ex
     await hub.dispose();
     if (previousPath === undefined) delete process.env[pathKey];
     else process.env[pathKey] = previousPath;
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     rmSync(root, { recursive: true, force: true });
   }
 }
@@ -124,6 +137,14 @@ for (const status of ['ok', 'unknown']) test(`${status} auth never starts a devi
     assert.equal(state.auth, status);
     assert.ok(!JSON.stringify(state).includes(rawSecret));
     await assert.rejects(request('login'), { code: status === 'ok' ? 'auth-already-signed-in' : 'auth-state-unknown' });
+    assert.deepEqual(records(), [['login', 'status'], ['login', 'status']]);
+  });
+});
+
+test('an environment credential is not replaced when CLI status excludes environment keys', async () => {
+  await fixture({ envKey: true }, async ({ request, records }) => {
+    assert.equal((await request('status')).auth, 'ok');
+    await assert.rejects(request('login'), { code: 'auth-already-signed-in' });
     assert.deepEqual(records(), [['login', 'status'], ['login', 'status']]);
   });
 });
@@ -196,6 +217,20 @@ test('hub disposal waits for a login child that ignores SIGTERM', async () => {
     await hub.dispose();
     assert.equal(alive(pid), false, 'dispose must await child close, not merely send an abort');
     await assert.rejects(request('login'), { code: 'disposed' });
+  });
+});
+
+test('disposal during the status check settles the request and never dispatches login', async () => {
+  await fixture({ statusWait: true }, async ({ root, hub, request, records }) => {
+    let settled = false;
+    const pending = request('login').then(value => { settled = true; return value; }, failure => { settled = true; return failure; });
+    await waitFor(() => existsSync(join(root, 'pid')));
+    const pid = Number(readFileSync(join(root, 'pid'), 'utf8'));
+    await hub.dispose();
+    assert.equal(settled, true);
+    assert.equal((await pending).code, 'disposed');
+    assert.equal(alive(pid), false);
+    assert.deepEqual(records(), [['login', 'status']]);
   });
 });
 

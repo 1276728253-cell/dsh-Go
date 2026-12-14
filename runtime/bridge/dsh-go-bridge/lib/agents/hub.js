@@ -29,6 +29,7 @@ import { cleanAgentDiagnostic } from './diagnostics.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
+import { AgentLogin } from './login.js';
 import { SessionCost } from './session-cost.js';
 
 export { AgentError };
@@ -70,6 +71,7 @@ export class AgentHub {
   #installListeners = new Set();
   #installProgress;
   #stopInstall = new AbortController();
+  #login;
   #reaper;
   #load;
   #disposed = false;
@@ -459,6 +461,13 @@ export class AgentHub {
     return {};
   }
 
+  /** Host login does not need, create or restart an agent session. */
+  async authBackend(backend, action, options) {
+    if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
+    this.#login ??= new AgentLogin({ onComplete: id => this.#detected.delete(id) });
+    return this.#login.auth(backend, action, options);
+  }
+
   async close(key) {
     const live = this.#live.get(key);
     if (live === undefined) return;
@@ -473,7 +482,7 @@ export class AgentHub {
     this.#disposed = true;
     clearInterval(this.#reaper);
     this.#stopInstall.abort();
-    await Promise.all([this.#opening, this.#installing?.catch(() => {}), ...[...this.#live.keys()].map(key => this.close(key))]);
+    await Promise.all([this.#opening, this.#installing?.catch(() => {}), this.#login?.dispose(), ...[...this.#live.keys()].map(key => this.close(key))]);
     await Promise.all(this.#closing);
     const loaded = await this.#module?.catch(() => undefined);
     loaded?.module.closeAllCodexHubs?.();

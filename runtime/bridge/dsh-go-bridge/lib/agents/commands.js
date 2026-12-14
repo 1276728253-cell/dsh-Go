@@ -67,6 +67,16 @@ export function createAgentCommands(hub, {
       return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));
     },
     async auth(message) {
+      if (message.backend !== undefined) {
+        if (message.key !== undefined) throw bad('auth selects either key or backend');
+        const backend = str(message.backend, 128);
+        if (!backend) throw bad('backend is required');
+        if (!['status', 'login', 'answer', 'cancel'].includes(message.action)) throw bad('invalid host auth action');
+        const loginId = str(message.loginId, 128);
+        if ((message.loginId !== undefined && !loginId) || (['answer', 'cancel'].includes(message.action) && !loginId)) throw bad('loginId is required');
+        if (message.action === 'login' && loginId !== undefined) throw bad('login cannot select a previous loginId');
+        return hub.authBackend(backend, message.action, { loginId });
+      }
       if (message.action !== 'status' && message.action !== 'login') throw bad('action must be status or login');
       return hub.auth(str(message.key, 1024) ?? '', message.action);
     },
