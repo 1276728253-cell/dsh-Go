@@ -1,6 +1,6 @@
 import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, posix, relative } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { createRegistry, parseRegistrySpec, registryError, secureUrl } from './registry.mjs';
 import { resolveGraph } from './graph.mjs';
@@ -62,9 +62,37 @@ async function download(node, path, options, budget) {
   }
 }
 
+// npm-normalize-package-bin v6: registry metadata and tarball manifests may
+// use different bin representations. Compare without rewriting either one.
+function normalizedBin({ name, bin }) {
+  if (!bin) return;
+  if (typeof bin === 'string') {
+    if (!name) return;
+    bin = { [name]: bin };
+  } else if (Array.isArray(bin)) {
+    bin = bin.reduce((entries, target) => {
+      entries[posix.basename(target)] = target;
+      return entries;
+    }, {});
+  } else if (typeof bin !== 'object') return;
+  const normalized = {};
+  let hasBins = false;
+  for (const [key, value] of Object.entries(bin)) {
+    const command = posix.join('/', posix.basename(key.replace(/\\|:/g, '/'))).slice(1);
+    if (typeof value !== 'string' || !command) continue;
+    const target = posix.join('/', value.replace(/\\/g, '/')).slice(1);
+    if (!target) continue;
+    normalized[command] = target;
+    hasBins = true;
+  }
+  return hasBins ? normalized : undefined;
+}
+
 function checkManifest(expected, actual) {
   for (const field of manifestFields) {
-    if (!isDeepStrictEqual(expected[field], actual[field]))
+    const left = field === 'bin' ? normalizedBin(expected) : expected[field];
+    const right = field === 'bin' ? normalizedBin(actual) : actual[field];
+    if (!isDeepStrictEqual(left, right))
       throw registryError(`${expected.name}: archive manifest differs from locked ${field}`);
   }
 }
