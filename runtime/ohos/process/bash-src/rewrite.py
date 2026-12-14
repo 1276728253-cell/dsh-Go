@@ -609,6 +609,12 @@ function ohosCompareLargeDecimal(left, right, negative) {
     change('chunks/chunk-MHZF23KB.js',
            'return{stdout:h,stderr:l,exitCode:d}}if(n.test)',
            'return{stdout:b(h),stderr:l,exitCode:d}}if(n.test)')
+    # Stdout does not derive an output filename, so suffix restrictions
+    # apply only to transformations that replace or create ordinary files.
+    change('chunks/chunk-MHZF23KB.js',
+           'if(!t.endsWith(s))', 'if(!n&&!t.endsWith(s))')
+    change('chunks/chunk-MHZF23KB.js',
+           'if(t.endsWith(s))', 'if(!n&&t.endsWith(s))')
     # X tests the mode at the start of each clause, or the actual directory
     # kind. Both direct operands and recursive entries already have that stat.
     chmod = 'chunks/chunk-T4INBNHX.js'
