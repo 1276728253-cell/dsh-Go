@@ -10,13 +10,14 @@ const reply = text => ({ type: 'event', event: { type: 'assistant/message', data
 
 function controller(waits, ends = []) {
   const calls = [];
+  let cursor = 4;
   return {
     calls,
-    async events() { return { records: ends.map(event => ({ type: 'event', event })) }; },
+    async events() { return { records: ends.filter(event => event.seq <= cursor).map(event => ({ type: 'event', event })) }; },
     async create(request) { calls.push(['create', request]); return { sessionId: 's1' }; },
     async state() { return { cursor: 4 }; },
     async prompt(request) { calls.push(['prompt', request.sessionId, request.content[0].text]); return { accepted: true }; },
-    async wait(request) { calls.push(['wait', request.afterSeq]); return waits.shift(); },
+    async wait(request) { calls.push(['wait', request.afterSeq]); const result = waits.shift(); cursor = result.state.cursor; return result; },
     async cancel(request) { calls.push(['cancel', request.sessionId]); },
   };
 }
@@ -26,7 +27,7 @@ test('askDsh runs one turn in a new session and returns the final reply', async 
     { reason: 'timeout', state: { cursor: 4 }, output: { records: [] } },
     { reason: 'idle', state: { cursor: 5 }, output: { records: [] } }, // queued, no turn yet
     { reason: 'idle', state: { cursor: 9 }, output: { records: [reply('42'), reply('earlier')] } },
-  ], [{ type: 'turn/end', seq: 2, data: { reason: { kind: 'completed' } } }]);
+  ], [2, 8].map(seq => ({ type: 'turn/end', seq, data: { reason: { kind: 'completed' } } })));
   const answer = await askDsh(dsh, { prompt: 'six times seven?', cwd: '/w' }, new AbortController().signal);
   assert.deepEqual(answer, { sessionId: 's1', reason: 'idle', text: '42' });
   assert.deepEqual(dsh.calls, [['create', { cwd: '/w' }], ['prompt', 's1', 'six times seven?'], ['wait', 4], ['wait', 4], ['wait', 4]]);
@@ -37,6 +38,20 @@ test('a turn that ends in an error is reported as failed with its message', asyn
     [{ type: 'turn/end', seq: 7, data: { reason: { kind: 'error', error: { message: 'no model' } } } }]);
   assert.deepEqual(await askDsh(dsh, { prompt: 'hi', cwd: '/w' }, new AbortController().signal),
     { sessionId: 's1', reason: 'failed', text: 'no model' });
+});
+
+test('a committed partial reply does not hide a later turn error', async () => {
+  const dsh = controller([{ reason: 'idle', state: { cursor: 8 }, output: { records: [reply('partial answer')] } }],
+    [{ type: 'turn/end', seq: 7, data: { reason: { kind: 'error', error: { message: 'tool failed after partial response' } } } }]);
+  assert.deepEqual(await askDsh(dsh, { prompt: 'finish the task', cwd: '/w' }, new AbortController().signal),
+    { sessionId: 's1', reason: 'failed', text: 'tool failed after partial response' });
+});
+
+test('a completed turn keeps its committed reply', async () => {
+  const dsh = controller([{ reason: 'idle', state: { cursor: 8 }, output: { records: [reply('finished answer')] } }],
+    [{ type: 'turn/end', seq: 7, data: { reason: { kind: 'completed' } } }]);
+  assert.deepEqual(await askDsh(dsh, { prompt: 'finish the task', cwd: '/w' }, new AbortController().signal),
+    { sessionId: 's1', reason: 'idle', text: 'finished answer' });
 });
 
 test('an empty prompt only waits on the named session; a cancelled ask stops its turn', async () => {
@@ -55,7 +70,8 @@ test('an empty prompt only waits on the named session; a cancelled ask stops its
 });
 
 test('the lent MCP server answers ask_dsh through the loopback endpoint, which wants its token', async t => {
-  const dsh = controller([{ reason: 'idle', state: { cursor: 6 }, output: { records: [reply('done')] } }]);
+  const dsh = controller([{ reason: 'idle', state: { cursor: 6 }, output: { records: [reply('done')] } }],
+    [{ type: 'turn/end', seq: 6, data: { reason: { kind: 'completed' } } }]);
   const ask = createDshAsk(() => dsh);
   t.after(() => ask.close());
   const entry = await ask.server('/project');
