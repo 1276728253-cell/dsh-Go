@@ -49,7 +49,9 @@
 | `agentBackends/watch` | `{request:{key}}` | 首项 `{op:"attached",...snapshot,capabilities}`，之后为 `events` / `closed`；只 attach 已存在会话 | 订阅，不接受 uplink，不可重读 |
 | `agentBackends/image` | `{request:{key,id}}` | `{base64}`；只读取会话已登记的图片引用，不接受文件路径 | 只读调用，可在已知响应超限时改用 transfer 重读 |
 
-`call` 的业务包是 Gateway `{ok,value|error}` 中的 `value`，不能与外层结果混淆。命令验证由 `agents/commands.js` 与 WS 共用，包含 `list`、`sessions`、`install`、`open`、`attach`（仅单次快照）、`close`、`capabilities`、`submit`、`cancel`、`permission`、`question`、`model`、`mode`、`effort`、`compact`、`init`、`context`、`task-stop`、`task-output`、`account`、`commands`。Remote 客户端的 `attach` / `detach` 建立或取消本实例的 watch，不发 open；断线不重新提交输入、不选择另一个后端。
+`call` 的业务包是 Gateway `{ok,value|error}` 中的 `value`，不能与外层结果混淆。命令验证由 `agents/commands.js` 与 WS 共用，包含 `list`、`sessions`、`install`、`auth`、`open`、`attach`（仅单次快照）、`close`、`capabilities`、`handoff`、`submit`、`cancel`、`submission`、`permission`、`question`、`model`、`mode`、`effort`、`compact`、`init`、`context`、`task-stop`、`task-output`、`account`、`commands`。Remote 客户端的 `attach` / `detach` 建立或取消本实例的 watch，不发 open；断线不重新提交输入、不选择另一个后端。
+
+Remote 保留主线的图片输入、提交查询和显式回合目标；快照与事件信封的 `instanceId` / `activeTurn` 由公共客户端解析为 `.turn`，cancel 仅发送调用方给出的目标。create 缺省目录是主机 home，`~` / `~/...` 由主机展开，resume 不补猜缺省目录。明确 close 在派发前先释放本客户端对该 key 的订阅；其他观察者仍能收到 `closed`，请求者用 close 回执确认结果。WS 的 `install-progress` 保持原合同；Remote 的 unary install 当前只返回最终结果，尚不传送安装进度，也不将安装混入纯 attach 的 watch。
 
 Remote open 只执行一次，返回 key 后启动 watch，以 watch 的首快照作为 `AgentAttachment`，因此 open 回复到订阅建立之间的事件也在保留日志内。若 open 已返回 key 而 watch 失败，`AgentAttachException.key` 保留该事实，调用者应保存 key 并在恢复后 attach；不能把它当作 open 未执行。首次快照之后的同轮增量延至调用者能够接收 attachment 后再广播。替换订阅及关闭通道只释放各自 observer，迟到的旧 streamId 不能更新新订阅；通道关闭不关闭共享 mux 或后端进程。
 
@@ -84,6 +86,33 @@ stdin 的 ACK 允许早于整帧发完；发送方逐帧等待 ACK，使 SSH 上
 单纯修改显示名不取消正在运行的命令。rc.1 的注册表没有公开的原位改名接口，已有注册的名称在下次 App 通道或注册表服务重挂时刷新；保存列表仍立即使用新名称。更新密码或私钥沿用 App 既有 SSH 语义：下一次认证读取新凭据，已认证连接不因全局账号或模型设置变更而中断。
 
 传输错误码为 `EXEC_HOST_APP_OFFLINE`、`EXEC_HOST_SSH_CONNECT_FAILED`、`EXEC_HOST_SSH_AUTH_FAILED`、`EXEC_HOST_SSH_HOST_KEY_UNTRUSTED`、`EXEC_HOST_SSH_HOST_KEY_CHANGED`、`EXEC_HOST_SSH_CHANNEL_CLOSED`、`EXEC_HOST_SSH_HOST_REMOVED`。上游引导阶段保留自己的错误码。App 的 `execHostBridgeStatusProvider` 按 saved SSH id 提供阶段；最终选择或浏览是否成功仍以上游 RPC 结果为准。
+
+## 外部 Agent 图片
+
+外部后端通道 `/dsh-go/v1/agent-backends/channel` 沿用 owner 鉴权和 `{id,ok,result|error}` 请求回执。图片通过既有 `submit` 传入；纯文字请求的格式和语义不变。
+
+```json
+{
+  "id": 7,
+  "op": "submit",
+  "key": "codex/session-id",
+  "input": {
+    "text": "请描述图片",
+    "clientMessageId": "message-id",
+    "images": [{"mediaType": "image/png", "base64": "<标准 base64>", "name": "picture.png"}]
+  }
+}
+```
+
+`images` 可省略或为空数组；非空时必须有后端的 `images` 能力。每项的 `mediaType` 与实际图片格式一致，`name` 可省略，最多 256 个字符；base64 使用标准字母表和补齐，不接受 data URL。主机从 PNG/JPEG/GIF/WebP 头部读取宽高，检查 `images.limits` 的类型、数量、单图与总字节、单边与总像素限制。此检查不等于完整解码，不会缩放或修复图片，也不会使用来端提供的主机路径或尺寸。
+
+`open` / `attach` / `capabilities` 返回的 `images` 是桥上的有效限制：单图和一次输入的图片总字节各取后端限额与 **2 MiB** 的较小者，其他限额仍来自后端。2 MiB 是桥的单帧 base64 传输预算，不是后端原始限额。完整 JSON 请求仍受既有 **4 MiB UTF-8** 帧限制，文字、JSON 转义和元数据也计入；客户端必须在发送前控制帧大小。超限不分块、不重发。
+
+主机将已接纳的图片暂存在私有临时目录，并交给后端真实 `ImageRef`。断开通道只 detach，不清除仍可能被后端读取的文件。明确 `accepted:false` 时立即清理该次图片；已接纳或结果不明的文件保留到会话关闭或后端结束。图片仅在该主机进程的 live session 生命周期内有效，不承诺跨主机重启保存。主机被强制结束时，本实现不能运行清理；遗留临时目录是否以及何时回收取决于环境，不提供自动回收保证。
+
+事件里的图片（输入的回显、助手消息、工具结果）一律是 `{id,width,height,mediaType?,name?}` 描述，不含路径或图片数据；字节用 `GET/HEAD /dsh-go/v1/agent-backends/image?key=&id=` 读取（会话已结束或 ID 不在该会话最近记录的 200 张图里为 404 `not-live` / `not-found`，超过 25 MiB 为 413 `too-large`）。后端回显输入时没带图片（ACP）的，桥用该次 `clientMessageId` 对应的已暂存图片补上描述；接纳回执本身不会生成用户消息。
+
+图片输入格式错误为 `bad-image`，类型或能力不支持为 `unsupported`，数量或尺寸超限为 `image-limit`，字节超限为 `image-too-large`。这些拒绝都在占用 `clientMessageId` 和调用后端之前发生；暂存失败或会话在暂存期间关闭则以 `accepted:false` 回执结束，同样不调用后端。
 
 ## 看屏台词
 
@@ -150,3 +179,25 @@ contributions 的 HTTP 成功体必须显式携带 `v`；缺少或不合法的�
 协商入口不缓存结果。调用方若缓存协商对象，必须按当前 Host/mux generation 管理失效；不得永久缓存 null，也不得把旧代次的声明用于新连接。
 
 `bridge-http-errors.test.mjs` 使用 loopback HTTP 与模拟 Cordis/Connection，验证能力列表、GET/HEAD 元数据一致、HEAD 无正文、动态权限接口独立以及401/403/503入口。`route-guard.mjs`、`native-bridge.mjs` 覆盖实际 Host 路由契约。Dart fake Host 覆盖旧桥、空能力列表、未知能力、资源404、协商失败、主版本检查和成功读取的请求次数。
+
+## 外部 Agent 交接包
+
+owner 在 `/dsh-go/v1/agent-backends/channel` 发送 `{id,op:"handoff",key}`，成功仍使用 `{id,ok:true,result}`。这是只读操作：从该 live session **当前保留**的事件日志提取结构化事实，不读取主机文件、私人记忆或其他会话，不调用模型，不自动新建目标会话，不自动 submit。调用方应展示包、让用户确认后，自行将确认内容作为目标后端新会话的首条输入。sessionId 不跨后端恢复。
+
+结果固定为 `v:1`、`scope:"retained-session-log"`，`source` 含 `key,backendId,sessionId,eventCount`，以及下表中的数组字段；缺失信息保持空数组。日志可能已经压缩或裁剪，scope 不承诺完整历史。每条事实的 `source` 含保留日志从 0 开始的 `eventIndex`、事件 `type`、存在时的 `seq`；数组内条目再带 `itemIndex`。该索引仅定位本次保留快照，不是永久历史编号。
+
+| 字段 | 提取依据与界限 |
+|---|---|
+| `goals` | 最新有效 `goal.change.goal` 的 `id,objective,phase,blockedReason?`。`clear` 清除，`round` 不替换目标。不会把用户普通文字猜成目标。 |
+| `completed` / `todo` | 最新 `todo.write` 完整快照，保留 `kind:"todo-status",text,status`；completed 状态进前者，其余进后者。这是后端报告的计划状态，不是验证通过。 |
+| `decisions` / `constraints` / `userLimits` | 当前中立合同没有一般语义的对应字段，均为空。权限结果、自然语言和工具名不会自动变成目标后端的决策或授权。 |
+| `files` | 非 error 的结果 presentation：read.path、files 的明确交付、search 的结果路径、diff 的路径与移动目标。保留类型和出处，路径按报告值复制，不检查文件当前存在或内容。 |
+| `changes` | 非 error 的 `tool.result.presentation.card:"diff"`。只复制合同内的 diff 字段；`oldText:null` 保持未知，不解释成空文件。调用阶段的拟议 diff、失败结果都不构成已报告改动。 |
+| `verifications` | `kind:"terminal-result"`，保留真实 `exitCode,signal,isError,output`，未知值为 null。只报告进程结算；exitCode 0 不自动等于测试通过。标题与 cwd 可来自精确匹配的前置 terminal call，并以 `callSource` 指出来源。 |
+| `userMessages` | 仅 `user.message.source:"user"` 的 text 原文及出处，作为待确认的用户陈述。不会把“测试通过”等用户文字变为验证事实。 |
+
+tool call/result 只按同一 parentCallId、turn、step 和 callId 关联；若调用已不在保留日志内，不补猜标题或 cwd。`session.reset` 清除当前 goal/todo 状态和待关联调用；此前已记录的用户陈述、文件与结算结果仍以各自出处保留，不能据此推断重置后的文件现状。每个数组按原日志与条目顺序输出，不添加当前时间或随机数，不作生成式归纳；同一来源标识和同一日志序列产生相同输出。
+
+injected、system.prompt、compaction 文本、任意 custom/native 数据和未结算流片段不进入包。即使包中包含命令输出或用户原话，它们也只是待确认的源材料；包本身不授予目标后端执行权限。
+
+成功回执按现有通道 **4 MiB UTF-8** 消息上限检查，包括 id 与信封；超限返回 `handoff-too-large`，不暗中截断、不换协议、不发送到其他后端。key 不属于 live session 返回既有 `not-live`。本协议只交付结构化包，不声称客户端的确认界面已实现。

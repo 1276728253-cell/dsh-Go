@@ -2,6 +2,8 @@
 // boundary is tested separately in bridge-agent-remote-engine.test.mjs.
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
 import { serve, createAgentRoutes, AGENTS_ROOT } from '../bridge/dsh-go-bridge/lib/agents/routes.js';
 import { gate, hubSink, ownerContext, tick } from './agent-remote-fixture.mjs';
@@ -29,6 +31,64 @@ test('Remote call lists, opens without a lingering observer, and executes submit
   assert.equal((await remote.call({ op: 'submit', key: view.key, input: { text: 'missing id' } })).error.code, 'bad-request');
   assert.equal((await remote.call({ op: 'not-an-operation' })).error.code, 'unknown-op');
   assert.equal(hub.submissions.length, 1);
+});
+
+test('Remote create and resume use the Host home folder rules', async () => {
+  const { hub, remote } = await fixture();
+  for (const target of [
+    { kind: 'create' }, { kind: 'create', cwd: '~' }, { kind: 'create', cwd: '~/project' },
+    { kind: 'resume', sessionId: 'saved' }, { kind: 'resume', sessionId: 'saved', cwd: '~/project' },
+  ]) assert.equal((await remote.call({ op: 'open', backend: 'codex', target })).ok, true);
+  assert.deepEqual(hub.starts.map(request => request.target), [
+    { kind: 'create', cwd: homedir() }, { kind: 'create', cwd: homedir() }, { kind: 'create', cwd: join(homedir(), 'project') },
+    { kind: 'resume', sessionId: 'saved' }, { kind: 'resume', sessionId: 'saved', cwd: join(homedir(), 'project') },
+  ]);
+});
+
+test('Remote dispatch preserves upstream image inputs, explicit cancel targets and read-only recovery operations', async () => {
+  const { hub, remote } = await fixture(), view = await opened(remote), seen = [];
+  const handoff = { version: 1, scope: 'retained-session-log', goals: [] };
+  hub.auth = async (key, action) => { seen.push(['auth', key, action]); return { status: 'ok' }; };
+  hub.handoff = key => { seen.push(['handoff', key]); return handoff; };
+  hub.submission = (key, id) => { seen.push(['submission', key, id]); return { accepted: true, state: 'pending' }; };
+  hub.cancel = async (key, cause, target) => { seen.push(['cancel', key, cause, target]); return { kind: 'requested' }; };
+  const images = [{ mediaType: 'image/png', name: 'provided.png',
+    base64: 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAYAAAC56t6BAAAAFklEQVR4nGP8z8Dwn4GBgYGJAQrgDAAxOwIE7x6DkQAAAABJRU5ErkJggg==' }];
+  await remote.call({ op: 'submit', key: view.key, input: { text: 'image', clientMessageId: 'image-1', images }, placement: 'followup' });
+  assert.deepEqual(hub.submissions, [{ key: view.key, input: { text: 'image', clientMessageId: 'image-1', images }, placement: 'followup' }]);
+  const target = { instanceId: 'process-1', turnToken: 7 };
+  assert.deepEqual(await remote.call({ op: 'cancel', key: view.key, cause: 'interrupt', target }), { ok: true, result: { kind: 'requested' } });
+  assert.deepEqual(await remote.call({ op: 'auth', key: view.key, action: 'status' }), { ok: true, result: { status: 'ok' } });
+  assert.deepEqual(await remote.call({ op: 'handoff', key: view.key }), { ok: true, result: handoff });
+  assert.deepEqual(await remote.call({ op: 'submission', key: view.key, clientMessageId: 'image-1' }),
+    { ok: true, result: { accepted: true, state: 'pending' } });
+  assert.deepEqual(seen, [
+    ['cancel', view.key, 'interrupt', target], ['auth', view.key, 'status'], ['handoff', view.key], ['submission', view.key, 'image-1'],
+  ]);
+  assert.equal((await remote.call({ op: 'cancel', key: view.key, target: { instanceId: 'process-1', turnToken: 0 } })).error.code, 'bad-request');
+  assert.equal((await remote.call({ op: 'auth', key: view.key, action: 'invented' })).error.code, 'bad-request');
+  assert.equal((await remote.call({ op: 'submission', key: view.key })).error.code, 'bad-request');
+  assert.equal(seen.length, 4);
+});
+
+test('extracting shared commands preserves WebSocket install progress and the final reply', async () => {
+  const { hub } = await fixture(), socket = new EventEmitter();
+  const sent = [];
+  socket.send = text => sent.push(JSON.parse(text));
+  hub.install = async (backend, progress) => {
+    assert.equal(backend, 'claude');
+    progress({ stage: 'download' });
+    return { ok: true };
+  };
+  serve(socket, hub);
+  socket.emit('message', JSON.stringify({ id: 17, op: 'install', backend: 'claude' }));
+  await tick();
+  assert.deepEqual(sent, [
+    { op: 'ready', v: 1 },
+    { op: 'install-progress', backend: 'claude', requestId: 17, stage: 'download' },
+    { id: 17, ok: true, result: { ok: true } },
+  ]);
+  socket.emit('close');
 });
 
 test('Remote owner checks use invocation authority before lazy hub access, never wire principal', async () => {

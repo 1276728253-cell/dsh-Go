@@ -1,37 +1,47 @@
 // Shared agent commands. A carrier supplies attachment ownership; commands
 // never reconnect, retry an input, or choose another backend.
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { AgentError } from './hub.js';
 
+const MAX_MESSAGE = 4 * 1024 * 1024;
 const TARGET_KINDS = new Set(['create', 'resume']);
 const PLACEMENTS = new Set(['turn', 'steer', 'followup', 'now']);
 const DECISIONS = new Set(['allow-once', 'allow-always', 'reject']);
 export const agentString = (value, max = 4096) => (typeof value === 'string' && value.length <= max ? value : undefined);
+const str = agentString;
 const bad = message => new AgentError('bad-request', message);
+
+/** Agents start as plain processes: no shell expands `~`, so the bridge does. */
+const folderOf = cwd => (cwd === '~' ? homedir() : cwd?.startsWith('~/') ? join(homedir(), cwd.slice(2)) : cwd);
 
 function targetOf(raw) {
   if (!raw || !TARGET_KINDS.has(raw.kind)) throw bad('target.kind must be create or resume');
-  if (raw.kind === 'create') {
-    const cwd = agentString(raw.cwd);
-    if (!cwd) throw bad('target.cwd is required');
-    return { kind: 'create', cwd };
-  }
-  const sessionId = agentString(raw.sessionId, 512);
+  if (raw.kind === 'create') return { kind: 'create', cwd: folderOf(str(raw.cwd)) || homedir() };
+  const sessionId = str(raw.sessionId, 512);
   if (!sessionId) throw bad('target.sessionId is required');
-  const cwd = agentString(raw.cwd);
+  const cwd = folderOf(str(raw.cwd));
   return { kind: 'resume', sessionId, ...(cwd ? { cwd } : {}) };
 }
 
 function decisionOf(raw) {
   if (!raw || !DECISIONS.has(raw.kind)) throw bad('decision.kind must be allow-once, allow-always or reject');
-  if (raw.kind === 'reject') return { kind: 'reject', ...(agentString(raw.message) ? { message: raw.message } : {}) };
-  if (raw.kind === 'allow-always') return { kind: 'allow-always', ...(agentString(raw.optionId, 512) ? { optionId: raw.optionId } : {}) };
+  if (raw.kind === 'reject') return { kind: 'reject', ...(str(raw.message) ? { message: raw.message } : {}) };
+  if (raw.kind === 'allow-always') return { kind: 'allow-always', ...(str(raw.optionId, 512) ? { optionId: raw.optionId } : {}) };
   return { kind: 'allow-once' };
 }
 
 function taskIdOf(message) {
-  const taskId = agentString(message.taskId, 512);
+  const taskId = str(message.taskId, 512);
   if (!taskId) throw bad('taskId is required');
   return taskId;
+}
+
+function cancelTargetOf(raw) {
+  if (raw === undefined || raw === null) return undefined;
+  const instanceId = str(raw.instanceId, 128);
+  if (!instanceId || !Number.isSafeInteger(raw.turnToken) || raw.turnToken < 1) throw bad('target needs instanceId and a positive integer turnToken');
+  return { instanceId, turnToken: raw.turnToken };
 }
 
 /** Default unary snapshot: briefly borrow an attachment and retain no listener. */
@@ -41,90 +51,112 @@ export function agentSnapshot(hub, key, capabilities) {
   return { ...view, capabilities };
 }
 
-export function createAgentCommands(hub, { attach = (key, capabilities) => agentSnapshot(hub, key, capabilities) } = {}) {
+export function createAgentCommands(hub, {
+  attach = async key => agentSnapshot(hub, key, await hub.capabilities(key)),
+  push = () => {},
+} = {}) {
   return {
     async list(message) {
       return { backends: await hub.list({ locale: message.lang, refresh: message.refresh === true }), live: hub.liveSessions() };
     },
     async sessions(message) {
-      return { sessions: await hub.sessions(agentString(message.backend, 128) ?? '', { cwd: agentString(message.cwd), locale: message.lang }) };
+      return { sessions: await hub.sessions(str(message.backend, 128) ?? '', { cwd: str(message.cwd), locale: message.lang }) };
     },
-    install(message) { return hub.install(agentString(message.backend, 128) ?? ''); },
+    async install(message) {
+      const backend = str(message.backend, 128) ?? '';
+      return hub.install(backend, progress => push({ op: 'install-progress', backend, requestId: message.id, ...progress }));
+    },
+    async auth(message) {
+      if (message.action !== 'status' && message.action !== 'login') throw bad('action must be status or login');
+      return hub.auth(str(message.key, 1024) ?? '', message.action);
+    },
     async open(message) {
-      const backendId = agentString(message.backend, 128);
+      const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
       const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang });
-      const capabilities = await hub.capabilities(key);
-      return attach(key, capabilities);
+      return attach(key);
     },
     async attach(message) {
-      const key = agentString(message.key, 1024) ?? '';
-      const capabilities = await hub.capabilities(key);
-      return attach(key, capabilities);
+      return attach(str(message.key, 1024) ?? '');
     },
     async close(message) {
-      await hub.close(agentString(message.key, 1024) ?? '');
+      await hub.close(str(message.key, 1024) ?? '');
       return {};
     },
-    capabilities(message) { return hub.capabilities(agentString(message.key, 1024) ?? ''); },
-    submit(message) {
-      const text = agentString(message.input?.text, 1024 * 1024);
-      const clientMessageId = agentString(message.input?.clientMessageId, 256);
+    async capabilities(message) {
+      return hub.capabilities(str(message.key, 1024) ?? '');
+    },
+    handoff(message) {
+      const packet = hub.handoff(str(message.key, 1024) ?? '');
+      if (Buffer.byteLength(JSON.stringify({ id: message.id, ok: true, result: packet })) > MAX_MESSAGE) {
+        throw new AgentError('handoff-too-large', 'handoff exceeds the channel message limit');
+      }
+      return packet;
+    },
+    async submit(message) {
+      const text = str(message.input?.text, 1024 * 1024);
+      const clientMessageId = str(message.input?.clientMessageId, 256);
       if (text === undefined || !clientMessageId) throw bad('input.text and input.clientMessageId are required');
       const placement = PLACEMENTS.has(message.placement) ? message.placement : 'turn';
-      return hub.submit(agentString(message.key, 1024) ?? '', { text, clientMessageId }, placement);
+      const images = message.input.images;
+      return hub.submit(str(message.key, 1024) ?? '', { text, clientMessageId, ...(images === undefined ? {} : { images }) }, placement);
     },
-    cancel(message) {
-      return hub.cancel(agentString(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user');
+    async cancel(message) {
+      return hub.cancel(str(message.key, 1024) ?? '', message.cause === 'interrupt' ? 'interrupt' : 'user', cancelTargetOf(message.target));
+    },
+    submission(message) {
+      const clientMessageId = str(message.clientMessageId, 256);
+      if (!clientMessageId) throw bad('clientMessageId is required');
+      return hub.submission(str(message.key, 1024) ?? '', clientMessageId);
     },
     permission(message) {
-      hub.respondPermission(agentString(message.key, 1024) ?? '', agentString(message.requestId, 512) ?? '', decisionOf(message.decision));
+      hub.respondPermission(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', decisionOf(message.decision));
       return {};
     },
     question(message) {
       const answers = message.answers === null ? null : Array.isArray(message.answers?.answers) ? message.answers : undefined;
       if (answers === undefined) throw bad('answers must be { answers: [...] } or null');
-      hub.answerQuestion(agentString(message.key, 1024) ?? '', agentString(message.requestId, 512) ?? '', answers);
+      hub.answerQuestion(str(message.key, 1024) ?? '', str(message.requestId, 512) ?? '', answers);
       return {};
     },
-    model(message) {
-      const model = agentString(message.model, 256);
+    async model(message) {
+      const model = str(message.model, 256);
       if (!model) throw bad('model is required');
-      return hub.setModel(agentString(message.key, 1024) ?? '', model);
+      return hub.setModel(str(message.key, 1024) ?? '', model);
     },
     async mode(message) {
-      const mode = agentString(message.mode, 256);
+      const mode = str(message.mode, 256);
       if (!mode) throw bad('mode is required');
-      await hub.setMode(agentString(message.key, 1024) ?? '', mode);
+      await hub.setMode(str(message.key, 1024) ?? '', mode);
       return {};
     },
     async effort(message) {
-      const effort = message.effort === null ? null : agentString(message.effort, 256);
+      const effort = message.effort === null ? null : str(message.effort, 256);
       if (effort === undefined || effort === '') throw bad('effort must be a level id or null');
-      return (await hub.setEffort(agentString(message.key, 1024) ?? '', effort)) ?? {};
+      return (await hub.setEffort(str(message.key, 1024) ?? '', effort)) ?? {};
     },
     async compact(message) {
-      await hub.compact(agentString(message.key, 1024) ?? '');
+      await hub.compact(str(message.key, 1024) ?? '');
       return {};
     },
     async init(message) {
-      await hub.init(agentString(message.key, 1024) ?? '');
+      await hub.init(str(message.key, 1024) ?? '');
       return {};
     },
     async context(message) {
-      return hub.contextUsage(agentString(message.key, 1024) ?? '');
+      return hub.contextUsage(str(message.key, 1024) ?? '');
     },
     async 'task-stop'(message) {
-      return { stopped: await hub.stopTask(agentString(message.key, 1024) ?? '', taskIdOf(message)) };
+      return { stopped: await hub.stopTask(str(message.key, 1024) ?? '', taskIdOf(message)) };
     },
     async 'task-output'(message) {
-      return { text: await hub.taskOutput(agentString(message.key, 1024) ?? '', taskIdOf(message)) };
+      return { text: await hub.taskOutput(str(message.key, 1024) ?? '', taskIdOf(message)) };
     },
     async account(message) {
-      return hub.account(agentString(message.key, 1024) ?? '');
+      return hub.account(str(message.key, 1024) ?? '');
     },
     async commands(message) {
-      return { commands: await hub.commands(agentString(message.key, 1024) ?? '') };
+      return { commands: await hub.commands(str(message.key, 1024) ?? '') };
     },
   };
 }

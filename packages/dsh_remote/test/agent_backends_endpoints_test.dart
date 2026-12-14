@@ -8,6 +8,7 @@ const _call = 'agentBackends/call';
 const _watch = 'agentBackends/watch';
 const _image = 'agentBackends/image';
 const _key = 'codex/live';
+const _instance = 'host-process-1';
 
 void main() {
   test('existing client API lists, opens, receives events and submits through the Remote carrier', () async {
@@ -66,6 +67,44 @@ void main() {
     expect((await seen as AgentEventsPush).events.single['id'], 'other');
     expect(f.host.closes, 0);
     expect(f.rpcs.single.watches, hasLength(1));
+  });
+
+  test('snapshot and event turns preserve the explicit cancel target chosen by the caller', () async {
+    final f = _Fixture();
+    f.host.activeTurn = 7;
+    final attached = await f.channel.attach(_key);
+    expect(attached.session.turn, (instanceId: _instance, turnToken: 7));
+    final seen = f.channel.pushes.where((push) => push is AgentEventsPush).first;
+    f.host.activeTurn = 8;
+    await f.channel.submit(_key, 'next', clientMessageId: 'input-next');
+    expect((await seen as AgentEventsPush).turn, (instanceId: _instance, turnToken: 8));
+    await f.channel.cancel(_key, turn: attached.session.turn);
+    expect(f.host.calls.singleWhere((request) => request['op'] == 'cancel')['target'],
+        {'instanceId': _instance, 'turnToken': 7});
+    final ended = f.channel.pushes.where((push) => push is AgentEventsPush).first;
+    f.host.activeTurn = null;
+    await f.channel.submit(_key, 'idle', clientMessageId: 'input-idle');
+    expect((await ended as AgentEventsPush).turn, isNull);
+  });
+
+  test('explicit close removes the requesting attachment before notifying other observers', () async {
+    final f = _Fixture(), ownPushes = <AgentChannelPush>[], otherPushes = <AgentChannelPush>[];
+    final other = f.client.openAgentChannel();
+    addTearDown(other.dispose);
+    final ownSub = f.channel.pushes.listen(ownPushes.add), otherSub = other.pushes.listen(otherPushes.add);
+    addTearDown(ownSub.cancel);
+    addTearDown(otherSub.cancel);
+    await f.channel.attach(_key);
+    await other.attach(_key);
+    await _turn();
+    await f.channel.close(_key);
+    await _turn();
+    expect(ownPushes, isEmpty);
+    expect(otherPushes.whereType<AgentClosedPush>().single.key, _key);
+    expect(otherPushes.whereType<AgentClosedPush>().single.reason, 'closed');
+    expect(f.host.closes, 1);
+    expect(f.host.calls.where((request) => request['op'] == 'close'), hasLength(1));
+    expect(f.rpcs.single.watches, isEmpty);
   });
 
   test('an external Host allowlist refusal is preserved with no alternate endpoint', () async {
@@ -322,6 +361,7 @@ class _Host {
   var opens = 0;
   var submissions = 0;
   var closes = 0;
+  int? activeTurn;
   var badSnapshot = false;
   var imageReads = 0;
   String imagePayload = 'AQMFBw==';
@@ -335,7 +375,9 @@ class _Host {
   RemoteRpcException? imageFailureOnce;
 
   Map<String, Object?> snapshot([String key = _key]) => {
-    'key': key, 'backendId': 'codex', 'sessionId': key.split('/').last, 'cwd': '/work', 'status': 'idle',
+    'key': key, 'backendId': 'codex', 'sessionId': key.split('/').last, 'cwd': '/work',
+    'status': activeTurn == null ? 'idle' : 'running', 'instanceId': _instance,
+    'activeTurn': activeTurn == null ? null : {'turnToken': activeTurn},
     'capabilities': <String, Object?>{}, 'events': List<Map<String, Object?>>.of(log),
   };
 }
@@ -423,10 +465,18 @@ class _Rpc implements RemoteRpcClient {
         final input = request['input']! as Map<String, Object?>;
         final event = <String, Object?>{'type': 'user.message', 'id': input['clientMessageId'], 'text': input['text'], 'source': 'user'};
         host.log.add(event);
-        for (final id in watches.keys.toList()) { item(id, {'op': 'events', 'key': _key, 'events': [event]}); }
+        for (final id in watches.keys.toList()) {
+          item(id, {'op': 'events', 'key': _key, 'events': [event], 'instanceId': _instance,
+            'activeTurn': host.activeTurn == null ? null : {'turnToken': host.activeTurn}});
+        }
         result = {'accepted': true};
+      case 'cancel':
+        result = <String, Object?>{};
       case 'close':
         host.closes++; result = <String, Object?>{};
+        for (final entry in watches.entries.toList()) {
+          if (entry.value == request['key']) item(entry.key, {'op': 'closed', 'key': entry.value, 'reason': 'closed'});
+        }
       default:
         throw StateError('unexpected command ${request['op']}');
     }

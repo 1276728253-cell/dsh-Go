@@ -1,12 +1,14 @@
-// /dsh-go/v1/agent-backends: external agent backends on this host (docs/design/bridge-contract.md).
+// /dsh-go/v1/agent-backends: external agent backends on this host (docs/architecture.md,
+// docs/design/bridge-contract.md).
 //
 //   GET  /dsh-go/v1/agent-backends        backends with detection (?lang=en|zh, ?refresh=1)
 //   GET  /dsh-go/v1/agent-backends/sessions  a backend's saved sessions (?backend=, ?cwd=)
-//   GET  /dsh-go/v1/agent-backends/image     image bytes (?key=, ?id=)
+//   GET  /dsh-go/v1/agent-backends/image     the bytes of an image an event described (?key=, ?id=)
 //   WS   /dsh-go/v1/agent-backends/channel   open/attach sessions, their events, input and decisions
 //
 // Channel frames are JSON. Client requests carry an `id` and get one reply
-// `{id, ok, result | error}`; the host pushes `{op: 'events' | 'closed', key, ...}`.
+// `{id, ok, result | error}`; the host pushes `{op: 'events' | 'closed', key, ...}`,
+// and `{op: 'install-progress', requestId, stage, ...}` while an install it asked for runs.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { acceptUpgrade } from '../native/ws.js';
@@ -20,6 +22,8 @@ const SESSIONS_PATH = `${AGENTS_ROOT}/sessions`;
 const IMAGE_PATH = `${AGENTS_ROOT}/image`;
 const MAX_MESSAGE = 4 * 1024 * 1024;
 const STATUS = new Map([['unknown-backend', 404], ['not-live', 404], ['not-found', 404], ['too-large', 413]]);
+
+const SNAPSHOT = Symbol('snapshot');
 
 function dataRoot() {
   const home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh');
@@ -95,29 +99,54 @@ export function createAgentRoutes(ctx, { send, hub: injected, getHub: shared } =
 /** One client's channel: its attachments end with the socket, the sessions do not. */
 export function serve(connection, hub) {
   const attached = new Map();
-  const push = message => { connection.send(JSON.stringify(message)); };
-  const listener = message => push(message);
-  const remember = attachment => {
-    attached.get(attachment.key)?.detach();
-    attached.set(attachment.key, attachment);
-    const { detach, ...view } = attachment;
-    return view;
+  // Per key, the newest attach still waiting for capabilities: a later
+  // attach, detach or close supersedes it.
+  const attaching = new Map();
+  let closed = false;
+  const push = message => { if (!closed) connection.send(JSON.stringify(message)); };
+  const cancelled = () => new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
+  const attach = async key => {
+    const pending = {};
+    attaching.set(key, pending);
+    try {
+      const capabilities = await hub.capabilities(key);
+      if (closed || attaching.get(key) !== pending) throw cancelled();
+      // This attachment's own listener holds events until the reply carrying
+      // the log so far has gone out (see the message handler).
+      let held = [];
+      let attachment;
+      const current = () => !closed && attached.get(key) === attachment;
+      attached.get(key)?.detach();
+      attachment = hub.attach(key, message => {
+        if (!current()) return;
+        if (held === null) push(message);
+        else held.push(message);
+      });
+      attached.set(key, attachment);
+      const { detach, ...view } = attachment;
+      // Iterating the array itself: an event held during the flush is flushed too.
+      const release = () => { for (const message of held) push(message); held = null; };
+      return { ...view, capabilities, [SNAPSHOT]: { current, release } };
+    } finally {
+      if (attaching.get(key) === pending) attaching.delete(key);
+    }
   };
 
-  const commands = createAgentCommands(hub, {
-    attach: (key, capabilities) => ({ ...remember(hub.attach(key, listener)), capabilities }),
-  });
   const ops = {
-    ...commands,
+    ...createAgentCommands(hub, { attach, push }),
     detach(message) {
       const key = str(message.key, 1024) ?? '';
+      attaching.delete(key);
       attached.get(key)?.detach();
       attached.delete(key);
       return {};
     },
-    close(message) {
-      attached.delete(str(message.key, 1024) ?? '');
-      return commands.close(message);
+    async close(message) {
+      const key = str(message.key, 1024) ?? '';
+      attaching.delete(key);
+      attached.delete(key);
+      await hub.close(key);
+      return {};
     },
   };
 
@@ -136,12 +165,17 @@ export function serve(connection, hub) {
       return;
     }
     try {
-      push({ id, ok: true, result: await op(message) });
+      const result = await op(message);
+      const snapshot = result?.[SNAPSHOT];
+      if (snapshot && !snapshot.current()) throw cancelled();
+      push({ id, ok: true, result });
+      snapshot?.release();
     } catch (error) {
       push({ id, ok: false, error: { code: error instanceof AgentError ? error.code : 'failed', message: String(error?.message ?? error) } });
     }
   });
   connection.once('close', () => {
+    closed = true;
     for (const attachment of attached.values()) attachment.detach();
     attached.clear();
   });

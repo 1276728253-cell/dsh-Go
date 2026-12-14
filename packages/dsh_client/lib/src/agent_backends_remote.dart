@@ -96,6 +96,12 @@ class _AgentRemoteChannel {
     final key = asString(args['key']) ?? '';
     if (op == 'detach') { await _detach(key); return <String, Object?>{}; }
     if (op == 'attach') return _attach(key, operation);
+    // Match the channel contract: close removes this observer before the
+    // Host broadcasts its terminal event to the remaining observers.
+    if (op == 'close') {
+      await _detach(key);
+      if (_closed || !operation.current) throw const DshClosedException('agent request is no longer current');
+    }
     final result = await _agentRemoteCall(client, {'op': op, ...args}, timeout);
     if (_closed || !operation.current) throw const DshClosedException('agent request is no longer current');
     if (op == 'open') {
@@ -105,7 +111,6 @@ class _AgentRemoteChannel {
       // The new snapshot also includes events between unary open and watch.
       return _attach(openedKey, operation);
     }
-    if (op == 'close') await _detach(key);
     return result;
   }
 
@@ -167,7 +172,8 @@ class _AgentRemoteChannel {
           _lost(watch, const DshProtocolException('agent watch returned invalid events'));
           return;
         }
-        _publish(watch, AgentEventsPush(watch.key, asListOrEmpty(frame['events']).map(asMapOrEmpty).toList(growable: false)));
+        _publish(watch, AgentEventsPush(watch.key,
+            asListOrEmpty(frame['events']).map(asMapOrEmpty).toList(growable: false), turn: _turnOf(frame)));
       case 'closed':
         watch.terminal = true;
         _publish(watch, AgentClosedPush(watch.key, asString(frame['reason']) ?? 'closed'));
