@@ -28,6 +28,7 @@ import { installClaudeSdk, useInstalledClaudeSdk } from './claude-sdk.js';
 import { AgentError } from './errors.js';
 import { createHandoff } from './handoff.js';
 import { decodeImages, imageLimits, StagedImages } from './image-input.js';
+import { SessionCost } from './session-cost.js';
 
 export { AgentError };
 
@@ -227,11 +228,12 @@ export class AgentHub {
     // Publish only a complete session; map the history and subscribe in one tick.
     const live = {
       key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
-      staged: new StagedImages(), inputImages: new Map(),
+      staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
     };
     this.#live.set(key, live);
     this.#updateTurns(live, history);
+    live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     live.unsubscribe = session.subscribe(batch => this.#receive(live, batch));
     return key;
@@ -471,6 +473,7 @@ export class AgentHub {
       sessionId: live.session.ref.sessionId,
       instanceId: live.instanceId,
       activeTurn: live.activeTurn,
+      cost: live.cost.snapshot(),
       cwd: live.session.cwd,
       status: live.session.status,
       model: ready?.model ?? null,
@@ -481,6 +484,7 @@ export class AgentHub {
   #receive(live, batch) {
     if (this.#live.get(live.key) !== live) return;
     this.#updateTurns(live, batch);
+    live.cost.accept(batch);
     this.#publish(live, batch);
     if (live.session.status === 'disposed') {
       this.#live.delete(live.key);
@@ -514,7 +518,7 @@ export class AgentHub {
       live.log.push(event);
     }
     if (live.log.length > MAX_LOG) live.log.splice(0, live.log.length - MAX_LOG);
-    const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, events };
+    const message = { op: 'events', key: live.key, instanceId: live.instanceId, activeTurn: live.activeTurn, cost: live.cost.snapshot(), events };
     for (const client of live.clients) client(message);
   }
 
