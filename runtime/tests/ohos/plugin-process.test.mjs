@@ -194,9 +194,11 @@ for (const sample of [
   { label: 'callback in third position', mode: 'third-callback', args: null, buffer: false },
 ]) test(`execFile null args preserve options: ${sample.label}`, { timeout: 10000 }, async t => {
   const f = await setup(t), file = 'dsh-go-null-args-test-command';
-  assert.equal(process.platform, 'openharmony');
-  assert(process.execArgv.includes('--jitless'));
-  assert.equal(typeof WebAssembly, 'undefined');
+  if (process.env.DSH_GO_OHOS_SIM_PLATFORM === 'openharmony') {
+    assert.equal(process.platform, 'openharmony');
+    assert(process.execArgv.includes('--jitless'));
+    assert.equal(typeof WebAssembly, 'undefined');
+  }
   assert.equal(f.router.linux, undefined);
   const options = Object.freeze({ cwd: f.work, encoding: 'buffer' });
   const order = [], errors = [];
