@@ -103,6 +103,7 @@ export function createChildProcessFacade(spawnJob) {
   }
 
   function execFile(file, args = [], options = {}, callback) {
+    args ??= [];
     if (typeof args === 'function') { callback = args; args = []; options = {}; }
     else if (!Array.isArray(args)) { callback = typeof options === 'function' ? options : callback; options = args ?? {}; args = []; }
     else if (typeof options === 'function') { callback = options; options = {}; }
