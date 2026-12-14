@@ -17,9 +17,9 @@ function fixture(t, { phone = false, status = 'idle', options = {} } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'agent-host-limits-'));
   const sessions = [];
   const hosts = [];
-  const backend = { id: 'codex', async open(_target, host) {
+  const backend = { id: 'codex', async open(target, host) {
     hosts.push(host);
-    const id = `s${sessions.length + 1}`;
+    const id = target.kind === 'resume' ? target.sessionId : `s${sessions.length + 1}`;
     const session = {
       ref: { backendId: 'codex', sessionId: id }, cwd: '/isolated', status, capabilities: {},
       history: async () => [{ type: 'session.ready', sessionId: id, cwd: '/isolated' }],
@@ -81,12 +81,13 @@ test('explicit limits override the phone defaults', async t => {
   assert.equal(sessions.length, 3);
 });
 
-test('lent MCP servers learn the session key and end with the session', async t => {
-  const contexts = [];
-  const { hub } = fixture(t, { options: { mcpServers: async (_cwd, context) => { contexts.push(context); return []; } } });
+test('a reopened session keeps its MCP key; another session gets its own', async t => {
+  const keys = [];
+  const { hub } = fixture(t, { options: { mcpServers: async (_cwd, key) => { keys.push(key); return []; } } });
   const key = await hub.start(create);
-  assert.equal(contexts[0].key, key);
-  assert.equal(contexts[0].signal.aborted, false);
   await hub.close(key);
-  assert.equal(contexts[0].signal.aborted, true);
+  await hub.start(create);
+  assert.equal(await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 's1' } }), key);
+  assert.equal(keys[2], keys[0]);
+  assert.notEqual(keys[1], keys[0]);
 });

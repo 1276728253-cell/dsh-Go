@@ -78,9 +78,10 @@ export class AgentHub {
   #reaper;
   #load;
   #mcpServers;
+  #mcpKeys = new Map(); // hub key -> the MCP key its reopened sessions keep
   #disposed = false;
 
-  /** `mcpServers(cwd, context)`: MCP servers a session opened in `cwd` gets (dsh-ask.js); `context.key` is set once it opens, `context.signal` ends with it. */
+  /** `mcpServers(cwd, key)`: MCP servers a session opened in `cwd` gets (ask_dsh); `key` survives reopening it in this hub. */
   constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load, mcpServers } = {}) {
     // Native phone launchers set these paths; an observer's platform cannot identify this host.
     this.#phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
@@ -241,7 +242,8 @@ export class AgentHub {
 
   async #start({ backendId, target, locale }) {
     // Removing a registration only prevents future processes, not reattachment.
-    if (target.kind === 'resume' && this.#live.has(`${backendId}/${target.sessionId}`)) return `${backendId}/${target.sessionId}`;
+    const requestedKey = target.kind === 'resume' ? `${backendId}/${target.sessionId}` : undefined;
+    if (this.#live.has(requestedKey)) return requestedKey;
     const backend = (await this.#backends()).backends.get(backendId);
     if (backend === undefined) throw new AgentError('unknown-backend', `unknown backend ${backendId}`);
     // A closing process keeps its slot until its dispose resolves.
@@ -257,24 +259,16 @@ export class AgentHub {
     }
     if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     const cwd = target.kind === 'create' ? target.cwd : target.cwd ?? process.cwd();
-    const mcpScope = new AbortController();
-    const context = { key: undefined, signal: mcpScope.signal };
-    let session;
-    try {
-      session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, context)));
-    } catch (error) {
-      mcpScope.abort();
-      throw error;
-    }
+    const mcpKey = this.#mcpKeys.get(requestedKey) ?? randomUUID();
+    const session = await backend.open(target, this.#host(backendId, cwd, locale, await this.#mcpServers?.(cwd, mcpKey)));
     const key = `${backendId}/${session.ref.sessionId}`;
     if (this.#live.has(key)) {
       // The backend resolved the target to a session that is already live.
-      mcpScope.abort();
       await session.dispose().catch(() => {});
       return key;
     }
     const live = {
-      key, backendId, session, mcpScope, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
+      key, backendId, session, log: [], images: new Map(), submissions: new Map(), clients: new Set(), lastActive: Date.now(),
       staged: new StagedImages(), inputImages: new Map(), cost: new SessionCost(),
       instanceId: randomUUID(), turnToken: 0, activeTurn: null, openTurns: new Map(), cancellation: undefined,
     };
@@ -287,7 +281,6 @@ export class AgentHub {
       history = await session.history();
       if (this.#disposed) throw new AgentError('disposed', 'agent hub is closed');
     } catch (error) {
-      mcpScope.abort();
       live.unsubscribe?.();
       await session.dispose().catch(() => {});
       throw error;
@@ -298,7 +291,7 @@ export class AgentHub {
     live.cost.accept(history);
     live.log = history.map(event => this.#relay(live, event));
     this.#live.set(key, live);
-    context.key = key;
+    this.#mcpKeys.set(key, mcpKey);
     for (const batch of buffered) {
       const fresh = batch.filter(event => event.seq === undefined || event.seq > watermark);
       if (fresh.length) this.#receive(live, fresh);
@@ -570,7 +563,6 @@ export class AgentHub {
 
   /** A session leaving #live keeps its process slot until its backend and staged images are gone. */
   #retire(live, disposeBackend) {
-    live.mcpScope.abort();
     const closing = (async () => {
       if (disposeBackend) await live.session.dispose().catch(() => {});
       await live.staged.dispose().catch(error => this.#logger?.warn?.(`agents: image cleanup failed (${error?.code ?? error})`));
