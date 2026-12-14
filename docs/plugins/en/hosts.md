@@ -5,15 +5,17 @@ dsh-go connects to three kinds of host: the on-device engine, SSH hosts and rela
 | | Tool cards | Capsules · menu · strip · panels | Web plugins (web islands) |
 |---|---|---|---|
 | On-device engine (Android) | ✅ | ✅ the bridge ships with the app's runtime | ✅ |
-| On-device engine (HarmonyOS) | ✅ | ✅ bridge ships bundled; **on-device install/update/remove of third-party plugins is unsupported** (toggle bundled plugins or connect to a desktop host) | ✅ |
+| On-device engine (HarmonyOS) | ✅ | ✅ bridge ships bundled; when the runtime supports package management, use the app for packages within the limits below | ✅ |
 | SSH host | ✅ | Requires a compatible bridge on the host and bridge HTTP routes reachable through the SSH tunnel; live streams also need the WebSocket route | ✅ |
 | Relay host | ✅ (with the log) | ❌ the relay does not pass `/dsh-go/*` | ❌ |
 
 0.3.0-rc.1 requires Node `^24.22.3 || >=26.13.1`. Existing remote hosts keep their own engine versions; choose a manifest range that supports the intended hosts. See [Compatibility and versions](versions.md) for migration differences.
 
+HarmonyOS on-device installs and updates accept prebuilt pure JavaScript packages from an npm registry only. The plugin and its dependencies must have no installation lifecycle scripts, native addons, Wasm or bundled `node_modules`; required peers must be supplied by the host at matching versions. The app enables install, update and removal according to the current engine's capabilities, and removal also requires a removable package. Install Git sources, local directories and direct archives on an Android or desktop host. Check the plugin's actual behavior on the target host after installation.
+
 ## Installing a local plugin
 
-A plugin is an npm package directory. No publishing: install it into the profile by absolute path.
+The local-directory workflow below is for Android on-device engines and desktop hosts. A plugin is an npm package directory; install it into the profile by absolute path without publishing it.
 
 ```sh
 dsh plugin --profile web add /absolute/path/to/my-plugin
@@ -21,7 +23,7 @@ dsh plugin --profile web add /absolute/path/to/my-plugin
 
 | Host | Where | Profile |
 |---|---|---|
-| On-device engine | The app's Terminal (a shell in the on-device environment) | `web` (the app starts the engine with it) |
+| Android on-device engine | The app's Terminal (a shell in the on-device environment) | `web` (the app starts the engine with it) |
 | Remote host | The host's own shell | The profile that host's `dsh` uses, usually `web` |
 
 - Hot installation was measured on DSH 0.2.2-rc.1 / 0.2.1-rc.2: `add` while `dsh web` runs, and the app receives the new manifest within seconds. Validate installation and hot reload on the actual 0.3 profile; the earlier measurements do not establish the new behavior.
@@ -33,7 +35,7 @@ dsh plugin --profile web add /absolute/path/to/my-plugin
 
 ### Getting the folder into the on-device environment
 
-The on-device engine runs in the app's own Linux environment (`/root` is home). Use `/root/.dsh/dsh-go/plugins/<name>/`: it is kept when the engine is reset; if the plugin profile was not kept, `add` it again after the reset.
+The Android on-device engine runs in the app's own Linux environment (`/root` is home). Use `/root/.dsh/dsh-go/plugins/<name>/`: it is kept when the engine is reset; if the plugin profile was not kept, `add` it again after the reset.
 
 | Way | How |
 |---|---|

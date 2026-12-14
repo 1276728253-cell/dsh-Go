@@ -8,7 +8,7 @@ The sequence is: write the bundle, test and check its view, install it on a host
 
 ## 1. Prepare the development environment
 
-The development baseline is **DSH and dsh-tools 0.3.0-rc.1**, whose host requires Node `^24.22.3 || >=26.13.1`. The manifest retains the old 0.2.x range starting at 0.2.1-rc.2; declared admission does not replace validation of the services used on each target host. HarmonyOS does not support installing or removing third-party plugin packages on-device—develop and test on a desktop or Android host.
+The development baseline is **DSH and dsh-tools 0.3.0-rc.1**, whose host requires Node `^24.22.3 || >=26.13.1`. The manifest retains the old 0.2.x range starting at 0.2.1-rc.2; declared admission does not replace validation of the services used on each target host. Use a desktop or Android host for this guide's local-directory development and tarball tests. HarmonyOS can install published pure JavaScript npm packages through the app when the runtime supports it; see [host support](hosts.md) for package limits.
 
 `engines.dsh` and the dsh-tools dependencies name the **version range you intend to support and validate**, the same as the example plugins in this repository: `">=0.2.1-rc.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0"`. DSH compares versions with semver when it installs a plugin, so a single exact version gets the plugin refused as soon as the engine moves on (rc.2 → rc.4, say) even if not a line changed. The lower bound is the oldest version you tested; each range stops before the next minor version, because a 0.x minor may break things. Include an explicit lower bound for prereleases. To support a version outside the range, run the same tests on it first, then widen the range.
 
@@ -279,7 +279,7 @@ dsh --profile web --dump-config
 
 | Host | Where to install and check |
 |---|---|
-| On-device engine | Use the app's local terminal and keep the directory inside that environment |
+| Android on-device engine | Use the app's local terminal and keep the directory inside that environment |
 | SSH host | Use the remote terminal; a development-computer path is not automatically copied there |
 | Relay host | Install on the machine running DSH; tool cards travel with existing tool records and this example needs no additional REST tunnel |
 
