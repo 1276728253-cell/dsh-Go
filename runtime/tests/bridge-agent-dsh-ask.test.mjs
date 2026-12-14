@@ -61,7 +61,8 @@ for (const timing of ['pending', 'already claimed', 'claimed before removal', 'a
     const dsh = {
       async state(_request, signal) {
         signal.throwIfAborted();
-        return { cursor: 4, active: true, running: true, pendingInput: [], queue: structuredClone(queue) };
+        // Other work can arrive between the initial snapshot and our prompt.
+        return { cursor: 4, active: true, running: promptCalls > 0, pendingInput: [], queue: promptCalls ? structuredClone(queue) : [] };
       },
       async prompt(request, signal) {
         promptCalls++;
