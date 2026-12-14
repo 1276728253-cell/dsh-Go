@@ -193,8 +193,6 @@ EDITS = {'runtime/ohos/process/index.mjs': (('  get temporaryRoot() { return thi
                                                            "globalThis[Symbol.for('dsh.go.ios.guest.owner')]?.description?.(metadata) "
                                                            "?? '可选 Linux 环境尚未启用。';\n"
                                                            'import z from "@deepseek-ai/schemastery";'),
-                                                          ('。没有系统进程、PTY、Python 或 WASM；',
-                                                           '。当前虚拟 shell 本身没有系统进程、PTY、Python 或 WASM；'),
                                                           (' + ohos;',
                                                            " + (ohos ? (guestMetadata ? '' : ohos + '\\n') + "
                                                            "guestDescription(guestMetadata) : "
