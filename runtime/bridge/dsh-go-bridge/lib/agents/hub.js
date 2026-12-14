@@ -72,12 +72,14 @@ export class AgentHub {
   #load;
   #disposed = false;
 
-  constructor({ dataRoot, logger, appVersion, maxLive = 4, idleMs = 30 * 60_000, load } = {}) {
+  constructor({ dataRoot, logger, appVersion, maxLive, idleMs, load } = {}) {
+    // Native phone launchers set these paths; an observer's platform cannot identify this host.
+    const phone = Boolean(process.env.DSH_GO_RUNTIME_ROOT?.trim() || process.env.DSH_GO_OHOS_NATIVE_LIBRARY_DIR?.trim());
     this.#dataRoot = dataRoot;
     this.#logger = logger;
     this.#appVersion = appVersion;
-    this.#maxLive = maxLive;
-    this.#idleMs = idleMs;
+    this.#maxLive = maxLive ?? (phone ? 1 : 4);
+    this.#idleMs = idleMs ?? (phone ? 5 : 30) * 60_000;
     this.#load = load ?? (() => import(VENDOR.href));
     this.#reaper = setInterval(() => this.#reap(), 60_000);
     this.#reaper.unref?.();
