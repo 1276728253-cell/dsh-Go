@@ -241,6 +241,12 @@ if ! command -v dsh >/dev/null 2>&1; then printf 'DSHAPP nodsh\n'; exit 127; fi
 printf 'DSHAPP dsh %s\n' "$(command -v dsh)"
 ''';
 
+  /// Git Bash keeps `$!` across `exec` but reports the start time of the
+  /// newest Windows process, so the sample taken right after `&` (before the
+  /// npm shim execs node) goes stale. Once the URL is up, node is the final
+  /// process and its start time is the one later probes will see.
+  String get _restamp => _windows ? '_st "\$P" > "\$D/web.st"; ' : '';
+
   String startScript({bool forceRestart = false}) {
     final seconds = startTimeout.inSeconds.clamp(5, 600);
     final cwd = workingDirectory?.trim();
@@ -273,7 +279,7 @@ fi''');
       ..writeln('i=0')
       ..writeln('while [ \$i -lt $seconds ]; do')
       ..writeln('  L=\$(grep -E \'https?://[^ ]*[?&]token=\' "\$D/web.log" 2>/dev/null | tail -n 1)')
-      ..writeln('  if [ -n "\$L" ]; then printf \'$_tag url %s\\n\' "\$L"; exit 0; fi')
+      ..writeln('  if [ -n "\$L" ]; then ${_restamp}printf \'$_tag url %s\\n\' "\$L"; exit 0; fi')
       ..writeln('  if ! kill -0 "\$P" 2>/dev/null; then')
       ..writeln(
         '    printf \'$_tag exited\\n\'; tail -n 20 "\$D/web.log" 2>/dev/null | sed \'s/^/$_tag log /\'; exit 1',
@@ -427,6 +433,9 @@ fi''');
   }
 
   /// [path] with `~` resolved against the remote [home] (for `session/create`).
+  /// A Windows host reports its home as `C:/Users/me`; there a Git Bash drive
+  /// path such as `/c/work` becomes `C:/work`, which the Windows-native DSH can
+  /// open.
   static String? absolutePath(String? path, String? home) {
     final p = path?.trim();
     if (p == null || p.isEmpty) return null;
@@ -434,6 +443,10 @@ fi''');
     if (p == '~') return home;
     if (p.startsWith('~/')) {
       return '${home.endsWith('/') ? home.substring(0, home.length - 1) : home}/${p.substring(2)}';
+    }
+    final drive = RegExp(r'^/([A-Za-z])(/.*)?$').firstMatch(p);
+    if (drive != null && RegExp(r'^[A-Za-z]:/').hasMatch(home)) {
+      return '${drive[1]!.toUpperCase()}:${drive[2] ?? '/'}';
     }
     return p;
   }

@@ -21,6 +21,8 @@ case "$FAKE_DSH_MODE" in
   crash) echo "Error: listen EACCES" >&2; exit 3 ;;
   silent) i=0; while [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done; exit 0 ;;
   fast) ;;
+  # Git Bash: after the npm shim execs node, the same pid reports a new start time.
+  restamp) sleep 1; printf 'before-exec\n' > "$HOME/.dsh-app-remote/web.st" ;;
   *) sleep 1 ;;
 esac
 echo "dsh web: http://127.0.0.1:4${FAKE_DSH_PORT:-1234}/?token=tok-$$"
@@ -167,6 +169,19 @@ DSHAPP url dsh web: http://127.0.0.1:51234/?token=launch-tok
         expect(script, contains('cygpath -m "\$HOME"'));
       }
       expect(RemoteDshBootstrap.absolutePath('~/Documents/dsh', 'C:/Users/me'), 'C:/Users/me/Documents/dsh');
+      expect(RemoteDshBootstrap.absolutePath('/c/Users/me/proj', 'C:/Users/me'), 'C:/Users/me/proj');
+      expect(RemoteDshBootstrap.absolutePath('/d', 'C:/Users/me'), 'D:/');
+      expect(RemoteDshBootstrap.absolutePath('C:/work', 'C:/Users/me'), 'C:/work');
+      expect(RemoteDshBootstrap.absolutePath('/c/x', '/home/me'), '/c/x', reason: 'POSIX hosts unchanged');
+    });
+
+    test('only a Windows host records the start time again once the URL is up', () {
+      const url = "printf 'DSHAPP url %s\\n' \"\$L\"; exit 0; fi\n";
+      expect(RemoteDshBootstrap(LocalProcessShell()).startScript(), contains('; then $url'));
+      expect(
+        RemoteDshBootstrap(_WindowsShell()).startScript(),
+        contains('; then _st "\$P" > "\$D/web.st"; $url'),
+      );
     });
   });
 
@@ -368,6 +383,19 @@ DSHAPP url dsh web: http://127.0.0.1:51234/?token=launch-tok
         ..writeAsStringSync('#!/bin/sh\n[ "\$1" = -m ] && printf \'C:/Users/me\\n\'\n');
       Process.runSync('chmod', ['+x', cygpath.path]);
       expect((await windows.probe()).home, 'C:/Users/me');
+    });
+
+    test('a Windows host still reuses its instance after the launcher execs node', () async {
+      RemoteDshBootstrap windows() => RemoteDshBootstrap(
+        _WindowsShell(environment: {...env, 'FAKE_DSH_MODE': 'restamp'}),
+        startTimeout: const Duration(seconds: 8),
+      );
+      final first = await windows().ensureRunning();
+      expect(first.reused, isFalse);
+      final second = await windows().ensureRunning();
+      expect(second.reused, isTrue);
+      expect(second.pid, first.pid);
+      expect(File('${home.path}/dsh-args.txt').readAsLinesSync(), hasLength(1));
     });
   });
 }
