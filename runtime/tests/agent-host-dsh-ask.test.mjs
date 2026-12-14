@@ -221,6 +221,45 @@ test('empty continuation retains its cursor and cancellation target until a term
   }
 });
 
+test('resuming an agent retains its unfinished DSH question and default conversation', { timeout: 10_000 }, async t => {
+  for (const explicit of [false, true]) await t.test(explicit ? 'explicit session_id' : 'default conversation', async t => {
+    const f = dshHome(t), dsh = longTask(t), hosts = [];
+    await f.start(dsh, { maxWaitMs: 25 });
+    const backend = { id: 'codex', async open(_target, host) {
+      hosts.push(host);
+      return { ref: { sessionId: 'saved' }, status: 'idle', history: async () => [], subscribe: () => () => {}, async dispose() {} };
+    } };
+    const hub = new AgentHub({ dataRoot: f.home, mcpServers,
+      load: async () => ({ claudeBackend: { id: 'claude' }, codexBackend: backend, ACP_PRESETS: [] }) });
+    t.after(() => hub.dispose());
+    const key = await hub.start({ backendId: 'codex', target: { kind: 'create', cwd: f.home } });
+    const first = mcpClient(hosts[0].mcpServers[0], t);
+    await first.call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+    const initial = (await first.call(2, 'tools/call', { name: 'ask_dsh', arguments: { prompt: 'long job' } })).result;
+    assert.match(initial.content[0].text, /still working/);
+    const firstClosed = once(first.child, 'close');
+    first.child.stdin.end();
+    await firstClosed;
+    await hub.close(key);
+    dsh.finish();
+    assert.equal(await hub.start({ backendId: 'codex', target: { kind: 'resume', sessionId: 'saved', cwd: f.home } }), key);
+    const resumed = mcpClient(hosts[1].mcpServers[0], t);
+    await resumed.call(1, 'initialize', { protocolVersion: '2025-11-25', capabilities: {} });
+    const result = (await resumed.call(2, 'tools/call', {
+      name: 'ask_dsh', arguments: { prompt: '', ...(explicit ? { session_id: 's1' } : {}) },
+    })).result;
+    assert.notEqual(result.isError, true);
+    assert.equal(result.content[0].text, 'finished during the gap\n\n(DSH session_id: s1)');
+    assert.equal(dsh.calls.filter(call => call[0] === 'create').length, 1);
+    assert.equal(dsh.calls.filter(call => call[0] === 'prompt').length, 1);
+    assert.deepEqual(dsh.calls.filter(call => call[0] === 'wait'), [['wait', 4], ['wait', 4]]);
+    assert.deepEqual(dsh.calls.filter(call => ['cancel', 'remove'].includes(call[0])), []);
+    const resumedClosed = once(resumed.child, 'close');
+    resumed.child.stdin.end();
+    await resumedClosed;
+  });
+});
+
 test('a scope serializes its calls and keeps its DSH session independently of other scopes', async t => {
   const dsh = controller(Array.from({ length: 5 }, (_, i) => idle(8 + i * 4, `reply ${i}`)), [8, 12, 16, 20, 24].map(seq => ended(seq)));
   await dshHome(t).start(dsh);
