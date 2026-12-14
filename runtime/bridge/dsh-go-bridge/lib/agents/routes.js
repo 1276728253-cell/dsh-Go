@@ -124,13 +124,27 @@ export function createAgentRoutes(ctx, { send, hub: injected } = {}) {
 /** One client's channel: its attachments end with the socket, the sessions do not. */
 export function serve(connection, hub) {
   const attached = new Map();
-  const push = message => { connection.send(JSON.stringify(message)); };
+  // Per key, the newest attach still waiting for capabilities: a later
+  // attach, detach or close supersedes it.
+  const attaching = new Map();
+  let closed = false;
+  const push = message => { if (!closed) connection.send(JSON.stringify(message)); };
   const listener = message => push(message);
-  const remember = attachment => {
-    attached.get(attachment.key)?.detach();
-    attached.set(attachment.key, attachment);
-    const { detach, ...view } = attachment;
-    return view;
+  const attach = async key => {
+    const pending = {};
+    attaching.set(key, pending);
+    try {
+      const capabilities = await hub.capabilities(key);
+      if (closed || attaching.get(key) !== pending) throw new AgentError('attachment-cancelled', 'the attachment was cancelled or replaced');
+      // Detach first: the hub keeps listeners in a Set and this channel reuses one.
+      attached.get(key)?.detach();
+      const attachment = hub.attach(key, listener);
+      attached.set(key, attachment);
+      const { detach, ...view } = attachment;
+      return { ...view, capabilities };
+    } finally {
+      if (attaching.get(key) === pending) attaching.delete(key);
+    }
   };
 
   const ops = {
@@ -144,24 +158,21 @@ export function serve(connection, hub) {
       const backendId = str(message.backend, 128);
       if (!backendId) throw bad('backend is required');
       const key = await hub.start({ backendId, target: targetOf(message.target), locale: message.lang });
-      // Capabilities first, then attach and reply with no await in between:
-      // the reply (with the log so far) goes out before any later event push.
-      const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
+      return attach(key);
     },
     async attach(message) {
-      const key = str(message.key, 1024) ?? '';
-      const capabilities = await hub.capabilities(key);
-      return { ...remember(hub.attach(key, listener)), capabilities };
+      return attach(str(message.key, 1024) ?? '');
     },
     detach(message) {
       const key = str(message.key, 1024) ?? '';
+      attaching.delete(key);
       attached.get(key)?.detach();
       attached.delete(key);
       return {};
     },
     async close(message) {
       const key = str(message.key, 1024) ?? '';
+      attaching.delete(key);
       attached.delete(key);
       await hub.close(key);
       return {};
@@ -251,6 +262,7 @@ export function serve(connection, hub) {
     }
   });
   connection.once('close', () => {
+    closed = true;
     for (const attachment of attached.values()) attachment.detach();
     attached.clear();
   });
