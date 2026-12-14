@@ -86,15 +86,17 @@ export class AgentHub {
   async list({ locale, refresh = false, cwd = process.cwd() } = {}) {
     const { module, backends } = await this.#backends();
     const rows = await Promise.all([...backends.values()].map(async backend => {
+      const host = this.#host(backend.id, cwd, locale);
       const cached = this.#detected.get(backend.id);
-      let detection = !refresh && cached && Date.now() - cached.at < DETECT_TTL_MS ? cached.detection : undefined;
+      let detection = !refresh && cached?.cwd === cwd && cached.locale === host.locale()
+        && Date.now() - cached.at < DETECT_TTL_MS ? cached.detection : undefined;
       if (detection === undefined) {
         detection = await withTimeout(
-          backend.detect(this.#host(backend.id, cwd, locale)).catch(() => ({ installed: false })),
+          backend.detect(host).catch(() => ({ installed: false })),
           DETECT_TIMEOUT_MS,
           { installed: false, hint: 'detection timed out' },
         );
-        this.#detected.set(backend.id, { at: Date.now(), detection });
+        this.#detected.set(backend.id, { at: Date.now(), cwd, locale: host.locale(), detection });
       }
       return {
         id: backend.id,
