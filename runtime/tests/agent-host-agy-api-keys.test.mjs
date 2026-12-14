@@ -152,12 +152,12 @@ for (const implementation of implementations) {
     let finished;
     const ended = new Promise(resolve => { finished = resolve; });
     const listener = message => { if (message.events?.some(event => event.type === 'turn.end')) finished(); };
-    f.hub.attach(first, listener);
+    const attachment = f.hub.attach(first, listener);
     try {
       assert.equal((await f.hub.submit(first, { text: 'observe synthetic environment', clientMessageId: 'first' })).accepted, true);
       await ended;
       assert.equal(f.last('session/prompt').key, KEY_A);
-    } finally { f.hub.detach(first, listener); }
+    } finally { attachment.detach(); }
     const custom = await f.custom();
     await f.hub.start({ backendId: custom.id, target: { kind: 'create', cwd: f.root } });
     assert.equal(f.last('session/new').tag, 'custom');
